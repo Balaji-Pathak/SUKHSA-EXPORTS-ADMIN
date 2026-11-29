@@ -8,6 +8,7 @@ import {
   CalendarCheck,
   ClipboardList,
   DoorOpen,
+  FileSpreadsheet,
   History,
   IndianRupee,
   LayoutDashboard,
@@ -36,6 +37,7 @@ function navFor(role: AppRole): Section[] {
     { href: "/admin/employees", label: "Employees", icon: Users },
     { href: "/admin/attendance", label: "Attendance", short: "Attend.", icon: CalendarCheck },
     { href: "/admin/payroll", label: "Payroll", icon: IndianRupee, badge: "payroll" },
+    { href: "/admin/sheets", label: "Sheets & Export", short: "Sheets", icon: FileSpreadsheet },
     { href: "/admin/teams", label: "Teams", icon: Network },
     { href: "/admin/guards", label: "Guards", icon: ShieldCheck },
   ];

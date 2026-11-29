@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import { ArrowLeft, CalendarCheck, Download, IndianRupee, Clock, Hourglass, Lock, Timer } from "lucide-react";
+import { ArrowLeft, CalendarCheck, Download, ExternalLink, FileSpreadsheet, IndianRupee, Clock, Hourglass, Lock, Timer } from "lucide-react";
 import { ApiError } from "@/lib/api/errors";
 import { getEmployee, getThekaForEmployee, listDepartments } from "@/lib/services/employees";
 import { employeeSheet } from "@/lib/services/employee-sheet";
@@ -144,8 +144,16 @@ export default async function EmployeePage({ params, searchParams }: { params: P
         <div className="flex flex-wrap items-center gap-2">
           <MonthPicker month={month} basePath={`/admin/employees/${id}`} />
           <a href={`/api/v1/employees/${id}/sheet?month=${month}&format=csv`} className={btn.secondary}>
-            <Download className="size-4" /> Export CSV
+            <Download className="size-4" /> CSV
           </a>
+          <a href={`/api/v1/exports?kind=employee&employeeId=${id}&format=xlsx`} className={btn.secondary} title="Excel workbook: summary + a tab per month">
+            <FileSpreadsheet className="size-4" /> Excel
+          </a>
+          {(e as { sheets?: { googleUrl?: string } }).sheets?.googleUrl && (
+            <a href={(e as { sheets?: { googleUrl?: string } }).sheets!.googleUrl} target="_blank" rel="noreferrer" className={btn.secondary}>
+              <ExternalLink className="size-4" /> Google Sheet
+            </a>
+          )}
           {e.active && !lock && (
             <FillAttendance
               employees={[{ id: e._id, name: e.name, empCode: e.empCode, hourlyRate: e.hourlyRate, breakMinutes: e.breakMinutes }]}

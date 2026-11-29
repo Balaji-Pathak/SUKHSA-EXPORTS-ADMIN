@@ -89,7 +89,7 @@ export default async function Welcome() {
 
         <footer className="flex flex-col gap-2 border-t border-line py-6 text-xs text-ink-faint sm:flex-row sm:items-center sm:justify-between">
           <span>© {new Date().getFullYear()} Sukhsa Exports. Company-owned system.</span>
-          <span>Need access? Contact your Super Admin.</span>
+          <span className="flex gap-4"><span>Need access? Contact your Super Admin.</span><a href="/privacy" className="hover:text-ink">Privacy</a><a href="/terms" className="hover:text-ink">Terms</a></span>
         </footer>
       </div>
     </div>

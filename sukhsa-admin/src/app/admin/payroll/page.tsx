@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { Download, IndianRupee, Lock, Users, Clock, CalendarCheck, TriangleAlert, MessageSquareWarning } from "lucide-react";
+import { Download, FileSpreadsheet, IndianRupee, Lock, Users, Clock, CalendarCheck, TriangleAlert, MessageSquareWarning } from "lucide-react";
 import { auth } from "@/auth";
 import { monthlyPayroll } from "@/lib/services/payroll";
 import { allowedActions } from "@/lib/services/payroll-runs";
@@ -56,8 +56,12 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
           <>
             <MonthPicker month={month} basePath="/admin/payroll" params={{ category, worked: sp.worked }} />
             <a href={csv} className={btn.secondary}>
-              <Download className="size-4" /> Excel (CSV)
+              <Download className="size-4" /> CSV
             </a>
+            <a href={`/api/v1/exports?kind=mega&month=${month}&format=xlsx${category ? `&category=${category}` : ""}`} className={btn.secondary}>
+              <FileSpreadsheet className="size-4" /> Excel
+            </a>
+            <Link href="/admin/sheets" className={btn.ghost}>Sheets &amp; import</Link>
           </>
         }
       />

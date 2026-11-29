@@ -17,6 +17,9 @@ export interface PayrollRow {
   presentDays: number;
   thekaHours: number;
   normalHours: number;
+  overtimeHours: number;
+  grossPayable: number;
+  thekaDeductionAmount: number;
   netPayableHours: number;
   payableAmount: number;
   openShifts: number;
@@ -61,6 +64,9 @@ export async function monthlyPayroll(month: string, category?: "permanent" | "te
       presentDays: m.presentDays,
       thekaHours: minutesToHours(m.thekaMinutes),
       normalHours: minutesToHours(m.normalHMinutes),
+      overtimeHours: minutesToHours(m.overtimeMinutes),
+      grossPayable: m.grossPayable,
+      thekaDeductionAmount: m.thekaDeductionAmount,
       netPayableHours: m.netPayableHours,
       payableAmount: m.payableAmount,
       openShifts: recs.length - done.length,
