@@ -5,6 +5,7 @@ import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { gfetch } from "@/lib/services/google";
 import { logChange } from "@/lib/services/audit";
 import { individualWorkbook, megaWorkbook, type ColKind, type SheetTab, type Workbook } from "./layout";
+import { applyParsed, parseGrids, previewParsed, type Grid } from "./import";
 
 /**
  * Writes the same workbooks as the Excel export into Google Sheets owned by the company account.
@@ -149,8 +150,10 @@ async function writeWorkbook(wb: Workbook, existingId: string | null | undefined
   return { id, url: meta.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${id}/edit`, created };
 }
 
+const DRIVE = "https://www.googleapis.com/drive/v3/files";
+
 async function shareFile(fileId: string, email: string) {
-  await gfetch(`https://www.googleapis.com/drive/v3/files/${fileId}/permissions?sendNotificationEmail=false`, {
+  await gfetch(`${DRIVE}/${fileId}/permissions?sendNotificationEmail=false`, {
     body: { role: "writer", type: "user", emailAddress: email },
   });
 }
@@ -202,31 +205,131 @@ export async function syncMaster(category: Cat, actor: Actor) {
   return { ...res, title: wb.title, tabs: wb.tabs.length };
 }
 
-export async function syncEmployee(employeeId: string, actor: Actor) {
+/** Every tab of a Google Sheet as raw cell values (dates/times as serial numbers, like Excel). */
+async function readSheetGrids(id: string): Promise<Grid[] | null> {
+  const meta = await getMeta(id);
+  if (!meta) return null;
+  const ranges = meta.sheets.map((t) => `ranges=${encodeURIComponent(`'${t.properties.title.replace(/'/g, "''")}'`)}`).join("&");
+  const res = await gfetch<{ valueRanges?: { values?: unknown[][] }[] }>(
+    `${SHEETS}/${id}/values:batchGet?${ranges}&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`,
+  );
+  return meta.sheets.map((t, i) => ({ name: t.properties.title, rows: res.valueRanges?.[i]?.values ?? [] }));
+}
+
+async function employeeSheetId(employeeId: string) {
   const db = await getDb();
   const emp = await db.collection<Employee>(COLLECTIONS.employees).findOne({ _id: employeeId });
   if (!emp) throw notFound("Employee");
+  return { emp, id: (emp.sheets as { googleId?: string } | undefined)?.googleId ?? null };
+}
+
+/** Parse a Google Sheet's tabs, keeping only this employee's rows (anyone else's are reported, not imported). */
+async function parseEmployeeGrids(grids: Grid[], employeeId: string, label: string) {
+  const parsed = await parseGrids(grids, label);
+  const foreign = parsed.entries.filter((e) => e.employeeId !== employeeId);
+  parsed.entries = parsed.entries.filter((e) => e.employeeId === employeeId);
+  for (const f of foreign) parsed.issues.push({ where: f.where, message: `${f.empCode} belongs to another employee, so this row was skipped` });
+  return parsed;
+}
+
+/**
+ * Read an employee's Google Sheet and compare it with the database (preview), or save the edits (apply).
+ * After saving, the sheet is rebuilt so its totals and ₹ match the new times.
+ */
+export async function pullEmployee(employeeId: string, mode: "preview" | "apply", actor: Actor) {
+  const { emp, id } = await employeeSheetId(employeeId);
+  if (!id) throw new ApiError(404, `${emp.empCode} has no Google Sheet yet. Create it first.`);
+  const grids = await readSheetGrids(id);
+  if (!grids) throw new ApiError(404, `${emp.empCode}'s Google Sheet was deleted from Drive. Use Create to make a new one.`);
+  const label = `Google Sheet ${emp.empCode} ${emp.name}`;
+  const parsed = await parseEmployeeGrids(grids, employeeId, label);
+  if (mode === "preview") return { ...(await previewParsed(parsed, label)), employeeId };
+  const res = await applyParsed(parsed, label, actor);
+  const synced = await syncEmployee(employeeId, actor, { force: true });
+  return { ...res, url: synced.url };
+}
+
+/** Days edited in Google that are not in the database yet (0 if the sheet no longer reads as attendance). */
+async function pendingEdits(employeeId: string, id: string) {
+  try {
+    const grids = await readSheetGrids(id);
+    if (!grids) return 0;
+    const parsed = await parseEmployeeGrids(grids, employeeId, employeeId);
+    const p = await previewParsed(parsed, employeeId);
+    return p.groups.filter((g) => !g.blocked).reduce((n, g) => n + g.newDays + g.changedDays, 0);
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 400) return 0; // layout broken: rebuilding it is the fix
+    throw e;
+  }
+}
+
+/**
+ * Rebuild an employee's sheet from the database. If an admin edited times in the Google Sheet and those
+ * edits are not saved yet, nothing is overwritten unless force is set: { skipped: true, pending }.
+ */
+export async function syncEmployee(employeeId: string, actor: Actor, opts: { force?: boolean } = {}) {
+  const db = await getDb();
+  const { emp, id: prev } = await employeeSheetId(employeeId);
+  if (prev && !opts.force) {
+    const pending = await pendingEdits(employeeId, prev);
+    if (pending) return { skipped: true as const, pending, empCode: emp.empCode, url: (emp.sheets as { googleUrl?: string }).googleUrl ?? "" };
+  }
   const wb = await individualWorkbook(employeeId);
-  const prev = (emp.sheets as { googleId?: string } | undefined)?.googleId;
   const res = await writeWorkbook(wb, prev, await adminEmails(await connectedEmail()));
   await db.collection<Employee>(COLLECTIONS.employees).updateOne(
     { _id: employeeId },
     { $set: { "sheets.googleId": res.id, "sheets.googleUrl": res.url, "sheets.googleSyncedAt": new Date() } as never },
   );
   if (res.created) await logChange(actor, { action: "sheets.sync", entity: "employee", entityId: employeeId, changes: { sheet: { from: null, to: wb.title } } });
-  return { ...res, title: wb.title, tabs: wb.tabs.length };
+  return { skipped: false as const, ...res, title: wb.title, tabs: wb.tabs.length };
 }
 
-/** Give every Admin / CEO edit access to all sheets created so far (safe to repeat). */
+interface Permission {
+  id: string;
+  type: string;
+  role: string;
+  emailAddress?: string;
+}
+
+/**
+ * Make access match the panel: every active Admin / CEO can edit every sheet, and nobody else can open them
+ * (people who lost the Admin role, supervisors, "anyone with the link" are removed). The owner is never touched.
+ */
 export async function shareAll(actor: Actor) {
   const state = await sheetsState();
   const ids = [...Object.values(state.masters).map((m) => m!.id), ...state.employees.filter((e) => e.url).map((e) => /\/d\/([^/]+)/.exec(e.url!)?.[1]).filter(Boolean)] as string[];
-  const emails = await adminEmails(await connectedEmail());
-  let done = 0;
-  for (const id of ids) for (const email of emails) {
-    await shareFile(id, email);
-    done++;
+  const owner = (await connectedEmail())?.toLowerCase();
+  const emails = await adminEmails(owner);
+  const allowed = new Set(emails.map((e) => e.toLowerCase()));
+  let added = 0;
+  let removed = 0;
+  for (const id of ids) {
+    let perms: Permission[];
+    try {
+      perms = (await gfetch<{ permissions?: Permission[] }>(`${DRIVE}/${id}/permissions?fields=permissions(id,type,role,emailAddress)`)).permissions ?? [];
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) continue; // deleted in Drive
+      throw e;
+    }
+    const has = new Set(perms.filter((p) => p.type === "user").map((p) => (p.emailAddress ?? "").toLowerCase()));
+    for (const email of emails) {
+      if (has.has(email.toLowerCase())) continue;
+      await shareFile(id, email);
+      added++;
+    }
+    for (const p of perms) {
+      const mail = (p.emailAddress ?? "").toLowerCase();
+      if (p.role === "owner" || mail === owner) continue;
+      if (p.type === "user" && allowed.has(mail)) continue;
+      await gfetch(`${DRIVE}/${id}/permissions/${p.id}`, { method: "DELETE" });
+      removed++;
+    }
   }
-  await logChange(actor, { action: "sheets.share", entity: "user", entityId: "google", changes: { sheets: { from: null, to: ids.length }, people: { from: null, to: emails.length } } });
-  return { sheets: ids.length, people: emails, shares: done };
+  await logChange(actor, {
+    action: "sheets.share",
+    entity: "user",
+    entityId: "google",
+    changes: { sheets: { from: null, to: ids.length }, "access added": { from: null, to: added }, "access removed": { from: null, to: removed } },
+  });
+  return { sheets: ids.length, people: emails, added, removed };
 }

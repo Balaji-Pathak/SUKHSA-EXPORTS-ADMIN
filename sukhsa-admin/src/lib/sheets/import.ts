@@ -142,7 +142,7 @@ function minutes(raw: Raw): number {
 
 // ---------- reading files ----------
 
-interface Grid {
+export interface Grid {
   name: string;
   rows: Raw[][];
 }
@@ -228,7 +228,13 @@ function findHeader(rows: Raw[][]): { index: number; cols: Record<string, number
 }
 
 export async function parseAttendanceFile(buf: Buffer, file: string) {
-  const grids = await readGrids(buf, file);
+  return parseGrids(await readGrids(buf, file), file);
+}
+
+type Parsed = Awaited<ReturnType<typeof parseGrids>>;
+
+/** Read attendance from sheet grids (an uploaded file's tabs, or a Google Sheet's tabs). */
+export async function parseGrids(grids: Grid[], file: string) {
   const db = await getDb();
   const emps = await db.collection<Employee>(COLLECTIONS.employees).find({}, { projection: { empCode: 1, name: 1, active: 1 } }).toArray();
   const byCode = new Map<string, Employee>();
@@ -328,7 +334,10 @@ export async function parseAttendanceFile(buf: Buffer, file: string) {
 
 /** Compare the file with what is saved, per employee and month. */
 export async function previewImport(buf: Buffer, file: string): Promise<ImportPreview> {
-  const parsed = await parseAttendanceFile(buf, file);
+  return previewParsed(await parseAttendanceFile(buf, file), file);
+}
+
+export async function previewParsed(parsed: Parsed, file: string): Promise<ImportPreview> {
   const db = await getDb();
   const groups = new Map<string, ImportGroup & { _entries: ImportEntry[] }>();
   for (const e of parsed.entries) {
@@ -381,7 +390,10 @@ export async function previewImport(buf: Buffer, file: string): Promise<ImportPr
 
 /** Save the file's days (create or update only). Months with frozen payroll are skipped. */
 export async function applyImport(buf: Buffer, file: string, actor: Actor) {
-  const parsed = await parseAttendanceFile(buf, file);
+  return applyParsed(await parseAttendanceFile(buf, file), file, actor);
+}
+
+export async function applyParsed(parsed: Parsed, file: string, actor: Actor) {
   const groups = new Map<string, ImportEntry[]>();
   for (const e of parsed.entries) {
     const k = `${e.employeeId}|${e.date.slice(0, 7)}`;

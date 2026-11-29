@@ -2,7 +2,7 @@ import { z } from "zod";
 import { withAuth, parse, readJson } from "@/lib/api/http";
 import { ADMIN_ROLES } from "@/lib/access";
 import { disconnect, googleStatus } from "@/lib/services/google";
-import { shareAll, sheetsState, syncEmployee, syncMaster } from "@/lib/sheets/google-sync";
+import { pullEmployee, shareAll, sheetsState, syncEmployee, syncMaster } from "@/lib/sheets/google-sync";
 import { logChange } from "@/lib/services/audit";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +13,8 @@ export const GET = withAuth(ADMIN_ROLES, async () => ({ google: await googleStat
 
 const body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("sync_master"), category: z.enum(["permanent", "temporary"]) }),
-  z.object({ action: z.literal("sync_employee"), employeeId: z.string().min(1) }),
+  z.object({ action: z.literal("sync_employee"), employeeId: z.string().min(1), force: z.boolean().optional() }),
+  z.object({ action: z.literal("pull_employee"), employeeId: z.string().min(1), mode: z.enum(["preview", "apply"]) }),
   z.object({ action: z.literal("share_all") }),
   z.object({ action: z.literal("disconnect") }),
 ]);
@@ -21,15 +22,18 @@ const body = z.discriminatedUnion("action", [
 /**
  * POST /api/v1/sheets
  *   { action: "sync_master", category }     create/update that category's master sheet
- *   { action: "sync_employee", employeeId }  create/update one employee's sheet
- *   { action: "share_all" }                  give every Admin / CEO edit access to all sheets
+ *   { action: "sync_employee", employeeId, force? }  create/update one employee's sheet
+ *        (if someone edited the Google Sheet and that isn't saved yet: { skipped: true, pending } unless force)
+ *   { action: "pull_employee", employeeId, mode }  read edits made in the Google Sheet: preview, or save them
+ *   { action: "share_all" }                  only active Admins / CEO can open the sheets (adds and removes access)
  *   { action: "disconnect" }                 remove the company Google account connection
  * (The panel syncs everything by calling these one at a time, with a progress bar.)
  */
 export const POST = withAuth(ADMIN_ROLES, async (req, _ctx, actor) => {
   const b = parse(body, await readJson(req));
   if (b.action === "sync_master") return syncMaster(b.category, actor);
-  if (b.action === "sync_employee") return syncEmployee(b.employeeId, actor);
+  if (b.action === "sync_employee") return syncEmployee(b.employeeId, actor, { force: b.force });
+  if (b.action === "pull_employee") return pullEmployee(b.employeeId, b.mode, actor);
   if (b.action === "share_all") return shareAll(actor);
   await disconnect();
   await logChange(actor, { action: "sheets.disconnect", entity: "user", entityId: "google" });

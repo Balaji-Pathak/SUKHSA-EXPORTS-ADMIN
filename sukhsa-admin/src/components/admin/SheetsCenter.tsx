@@ -37,6 +37,68 @@ interface Props {
   notice: { kind: "ok" | "error"; text: string } | null;
 }
 
+type Preview = {
+  file: string;
+  sheetsRead: number;
+  rowsRead: number;
+  entries: number;
+  groups: { employeeId: string; empCode: string; name: string; month: string; label: string; days: number; newDays: number; changedDays: number; sameDays: number; blocked: string | null; changes: { date: string; from: string | null; to: string }[] }[];
+  issues: { where: string; message: string }[];
+};
+const pendingCount = (p: Preview) => p.groups.filter((g) => !g.blocked).reduce((s, g) => s + g.newDays + g.changedDays, 0);
+
+/** What an import would change: per employee + month, expandable to each day; plus rows that could not be read. */
+function PreviewDetails({ preview }: { preview: Preview }) {
+  const [open, setOpen] = useState<string | null>(null);
+  return (
+    <>
+      {preview.groups.length > 0 && (
+        <ul className="divide-y divide-line">
+          {preview.groups.map((g) => {
+            const k = `${g.employeeId}|${g.month}`;
+            return (
+              <li key={k} className="px-4 py-2.5 text-sm">
+                <button type="button" onClick={() => setOpen(open === k ? null : k)} className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-left">
+                  <ChevronDown className={`size-4 text-ink-faint transition ${open === k ? "rotate-180" : ""}`} />
+                  <span className="font-semibold text-ink">{g.empCode} · {g.name}</span>
+                  <span className="text-ink-soft">{g.label}</span>
+                  {g.blocked ? (
+                    <span className="rounded-full bg-red-500/10 px-2 py-0.5 text-xs font-semibold text-red-600">Skipped: {g.blocked}</span>
+                  ) : (
+                    <span className="text-xs text-ink-soft">
+                      <b className="text-brand">{g.newDays} new</b> · <b className="text-accent">{g.changedDays} changed</b> · {g.sameDays} unchanged
+                    </span>
+                  )}
+                </button>
+                {open === k && g.changes.length > 0 && (
+                  <ul className="mt-2 space-y-1 pl-7 text-xs">
+                    {g.changes.map((c) => (
+                      <li key={c.date} className="font-mono text-ink-soft">
+                        {c.date}: {c.from ? <><s className="text-red-600">{c.from}</s> → </> : <span className="text-brand">new </span>}
+                        <b className="text-ink">{c.to}</b>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {preview.issues.length > 0 && (
+        <div className="border-t border-line px-4 py-3">
+          <div className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-accent"><AlertTriangle className="size-4" /> {preview.issues.length} row(s) need attention (not imported)</div>
+          <ul className="max-h-48 space-y-1 overflow-y-auto text-xs text-ink-soft">
+            {preview.issues.map((i, n) => (
+              <li key={n}><b className="text-ink">{i.where}:</b> {i.message}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
+  );
+}
+
 const when = (d?: string | null) => (d ? new Date(d).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }) : "never");
 
 async function post<T>(body: unknown): Promise<T> {
@@ -79,18 +141,10 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
   // ---------- import ----------
   const fileRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<null | {
-    file: string;
-    sheetsRead: number;
-    rowsRead: number;
-    entries: number;
-    groups: { employeeId: string; empCode: string; name: string; month: string; label: string; days: number; newDays: number; changedDays: number; sameDays: number; blocked: string | null; changes: { date: string; from: string | null; to: string }[] }[];
-    issues: { where: string; message: string }[];
-  }>(null);
+  const [preview, setPreview] = useState<Preview | null>(null);
   const [imported, setImported] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [importing, startImport] = useTransition();
-  const [openGroup, setOpenGroup] = useState<string | null>(null);
 
   const sendFile = (mode: "preview" | "apply") => {
     if (!file) return;
@@ -117,7 +171,7 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
       }
     });
   };
-  const toImport = preview ? preview.groups.filter((g) => !g.blocked).reduce((s, g) => s + g.newDays + g.changedDays, 0) : 0;
+  const toImport = preview ? pendingCount(preview) : 0;
 
   // ---------- google ----------
   const [busy, setBusy] = useState<string | null>(null);
@@ -125,6 +179,10 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
   const [gError, setGError] = useState<string | null>(null);
   const [gDone, setGDone] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
+  /** Edits found in one employee's Google Sheet, waiting for "Save" */
+  const [pull, setPull] = useState<{ emp: Emp; preview: Preview } | null>(null);
+  /** Sheets that were not rebuilt because someone edited them in Google and the edits aren't saved yet */
+  const [held, setHeld] = useState<{ id: string; empCode: string; pending: number }[]>([]);
 
   const run = async (key: string, fn: () => Promise<unknown>, ok?: string) => {
     setBusy(key);
@@ -141,20 +199,57 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
     }
   };
 
+  type SyncResult = { skipped?: boolean; pending?: number; empCode?: string };
   const syncEverything = () =>
     run("all", async () => {
-      const targets: { label: string; body: unknown }[] = [
+      const targets: { label: string; id?: string; body: unknown }[] = [
         { label: "Permanent master sheet", body: { action: "sync_master", category: "permanent" } },
         { label: "Temporary master sheet", body: { action: "sync_master", category: "temporary" } },
-        ...withData.map((e) => ({ label: `${e.empCode} ${e.name}`, body: { action: "sync_employee", employeeId: e.id } })),
+        ...withData.map((e) => ({ label: `${e.empCode} ${e.name}`, id: e.id, body: { action: "sync_employee", employeeId: e.id } })),
+        { label: "access (Admins and CEO only)", body: { action: "share_all" } },
       ];
-      for (let i = 0; i < targets.length; i++) {
-        setProgress({ done: i, total: targets.length, label: targets[i].label });
-        await post(targets[i].body);
+      const kept: typeof held = [];
+      try {
+        for (let i = 0; i < targets.length; i++) {
+          setProgress({ done: i, total: targets.length, label: targets[i].label });
+          const r = await post<SyncResult>(targets[i].body);
+          if (r.skipped && targets[i].id) kept.push({ id: targets[i].id!, empCode: r.empCode ?? "", pending: r.pending ?? 0 });
+        }
+      } finally {
+        setProgress(null);
+        setHeld(kept);
       }
-      setProgress(null);
-      setGDone(`All ${targets.length} sheets are up to date.`);
+      setGDone(kept.length ? `Updated ${targets.length - 1 - kept.length} sheet(s). ${kept.length} not updated because they have edits made in Google (below).` : `All ${targets.length - 1} sheets are up to date, and only Admins / CEO can open them.`);
     });
+
+  const syncOne = (e: Emp, force = false) =>
+    run(e.id, async () => {
+      const r = await post<SyncResult>({ action: "sync_employee", employeeId: e.id, force });
+      setHeld((h) => h.filter((x) => x.id !== e.id));
+      if (r.skipped) {
+        setHeld((h) => [...h, { id: e.id, empCode: e.empCode, pending: r.pending ?? 0 }]);
+        setGDone(null);
+        throw new Error(`${e.empCode}'s Google Sheet has ${r.pending} edited day(s) that aren't saved yet. Use “Pull edits” to save them, or “Overwrite” to discard them.`);
+      }
+      setGDone(`${e.empCode} sheet ${force ? "rebuilt (Google edits discarded)" : "updated"}.`);
+    });
+
+  const pullPreview = (e: Emp) =>
+    run(`pull-${e.id}`, async () => {
+      const p = await post<Preview>({ action: "pull_employee", employeeId: e.id, mode: "preview" });
+      setPull({ emp: e, preview: p });
+    });
+
+  const pullApply = () => {
+    if (!pull) return;
+    const e = pull.emp;
+    return run(`pull-${e.id}`, async () => {
+      const r = await post<{ created: number; updated: number; unchanged: number; skipped: string[] }>({ action: "pull_employee", employeeId: e.id, mode: "apply" });
+      setPull(null);
+      setHeld((h) => h.filter((x) => x.id !== e.id));
+      setGDone(`${e.empCode}: saved ${r.created} new and ${r.updated} changed day(s) from Google${r.skipped.length ? ` (skipped, payroll frozen: ${r.skipped.join(", ")})` : ""}. The sheet's totals were recalculated.`);
+    });
+  };
 
   const visible = useMemo(() => (showAll ? employees : withData), [showAll, employees, withData]);
 
@@ -272,49 +367,7 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
                   {importing ? "Saving…" : toImport ? `Save ${toImport} change(s)` : "Nothing to change"}
                 </button>
               </div>
-              {preview.groups.length > 0 && (
-                <ul className="divide-y divide-line">
-                  {preview.groups.map((g) => {
-                    const k = `${g.employeeId}|${g.month}`;
-                    return (
-                      <li key={k} className="px-4 py-2.5 text-sm">
-                        <button type="button" onClick={() => setOpenGroup(openGroup === k ? null : k)} className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-left">
-                          <ChevronDown className={`size-4 text-ink-faint transition ${openGroup === k ? "rotate-180" : ""}`} />
-                          <span className="font-semibold text-ink">{g.empCode} · {g.name}</span>
-                          <span className="text-ink-soft">{g.label}</span>
-                          {g.blocked ? (
-                            <span className="rounded-full bg-red-500/10 px-2 py-0.5 text-xs font-semibold text-red-600">Skipped: {g.blocked}</span>
-                          ) : (
-                            <span className="text-xs text-ink-soft">
-                              <b className="text-brand">{g.newDays} new</b> · <b className="text-accent">{g.changedDays} changed</b> · {g.sameDays} unchanged
-                            </span>
-                          )}
-                        </button>
-                        {openGroup === k && g.changes.length > 0 && (
-                          <ul className="mt-2 space-y-1 pl-7 text-xs">
-                            {g.changes.map((c) => (
-                              <li key={c.date} className="font-mono text-ink-soft">
-                                {c.date}: {c.from ? <><s className="text-red-600">{c.from}</s> → </> : <span className="text-brand">new </span>}
-                                <b className="text-ink">{c.to}</b>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-              {preview.issues.length > 0 && (
-                <div className="border-t border-line px-4 py-3">
-                  <div className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-accent"><AlertTriangle className="size-4" /> {preview.issues.length} row(s) need attention (not imported)</div>
-                  <ul className="max-h-48 space-y-1 overflow-y-auto text-xs text-ink-soft">
-                    {preview.issues.map((i, n) => (
-                      <li key={n}><b className="text-ink">{i.where}:</b> {i.message}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+              <PreviewDetails preview={preview} />
             </div>
           )}
         </div>
@@ -339,8 +392,19 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
                 <button type="button" disabled={!!busy} onClick={syncEverything} className={btn.primary}>
                   <RefreshCw className={`size-4 ${busy === "all" ? "animate-spin" : ""}`} /> Sync everything
                 </button>
-                <button type="button" disabled={!!busy} onClick={() => run("share", () => post({ action: "share_all" }), "Every Admin and the CEO now has edit access to all sheets.")} className={btn.secondary}>
-                  <Share2 className="size-4" /> Share with admins
+                <button
+                  type="button"
+                  disabled={!!busy}
+                  title="Every active Admin and the CEO can edit every sheet; anyone else (old admins, supervisors, link sharing) is removed"
+                  onClick={() =>
+                    run("share", async () => {
+                      const r = await post<{ sheets: number; added: number; removed: number }>({ action: "share_all" });
+                      setGDone(`Access checked on ${r.sheets} sheet(s): ${r.added} added, ${r.removed} removed. Only Admins and the CEO can open them.`);
+                    })
+                  }
+                  className={btn.secondary}
+                >
+                  <Share2 className="size-4" /> Admins-only access
                 </button>
                 <button
                   type="button"
@@ -361,6 +425,40 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
             )}
             {gError && <div className="rounded-xl bg-red-500/10 px-3 py-2.5 text-sm text-red-600">{gError}</div>}
             {gDone && <div className="flex items-center gap-2 rounded-xl bg-brand-soft px-3 py-2.5 text-sm text-brand"><CheckCircle2 className="size-4" /> {gDone}</div>}
+
+            <div className="rounded-xl border border-line px-4 py-3 text-sm text-ink-soft">
+              <div className="mb-1 font-semibold text-ink">How editing works</div>
+              <ul className="list-disc space-y-0.5 pl-5 text-xs">
+                <li>Only active <b className="text-ink">Admins and the CEO</b> can open the sheets (Google sign-in with their own Gmail). Supervisors and anyone else cannot.</li>
+                <li>In an employee&apos;s sheet you may change <b className="text-ink">Date, In Time, Out Time and Away (mins)</b>, or fill an empty day. Totals and ₹ are recalculated by the panel.</li>
+                <li>Then click <b className="text-ink">Pull edits</b> next to that employee: you&apos;ll see each changed day before saving. Edits are never overwritten by a sync until they are pulled or you choose Overwrite.</li>
+                <li>Master sheets are summaries: change times in the employee&apos;s sheet, not there.</li>
+              </ul>
+            </div>
+
+            {held.length > 0 && (
+              <div className="rounded-xl bg-accent/10 px-4 py-3 text-sm text-ink">
+                <div className="flex items-center gap-1.5 font-semibold text-accent"><AlertTriangle className="size-4" /> Not updated: these sheets have edits made in Google</div>
+                <div className="mt-1 text-xs text-ink-soft">{held.map((h) => `${h.empCode} (${h.pending} day${h.pending === 1 ? "" : "s"})`).join(" · ")}. Use “Pull edits” on each one below.</div>
+              </div>
+            )}
+
+            {pull && (
+              <div className="rounded-xl border-2 border-brand/40">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3 text-sm">
+                  <span className="text-ink-soft">
+                    Edits in <b className="text-ink">{pull.emp.empCode} · {pull.emp.name}</b>&apos;s Google Sheet · {pull.preview.entries} day(s) read
+                  </span>
+                  <span className="flex gap-2">
+                    <button type="button" disabled={!!busy || pendingCount(pull.preview) === 0} onClick={pullApply} className={btn.primary}>
+                      {busy === `pull-${pull.emp.id}` ? "Saving…" : pendingCount(pull.preview) ? `Save ${pendingCount(pull.preview)} change(s)` : "No edits to save"}
+                    </button>
+                    <button type="button" disabled={!!busy} onClick={() => setPull(null)} className={btn.ghost}>Close</button>
+                  </span>
+                </div>
+                <PreviewDetails preview={pull.preview} />
+              </div>
+            )}
 
             <div>
               <h3 className="mb-2 text-sm font-bold text-ink">Master sheets</h3>
@@ -399,18 +497,27 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
                       <span className="font-semibold text-ink">{e.empCode} · {e.name}</span>
                       <span className="ml-2 text-xs text-ink-faint">{e.url ? `updated ${when(e.syncedAt)}` : e.hasData ? "no sheet yet" : "no attendance yet"}</span>
                     </span>
-                    <span className="flex gap-1.5">
+                    <span className="flex flex-wrap gap-1.5">
                       {e.url && <a href={e.url} target="_blank" rel="noreferrer" className={btn.ghost}><ExternalLink className="size-3.5" /> Open</a>}
-                      <button type="button" disabled={!!busy} onClick={() => run(e.id, () => post({ action: "sync_employee", employeeId: e.id }), `${e.empCode} sheet updated.`)} className={btn.ghost}>
+                      {e.url && (
+                        <button type="button" disabled={!!busy} onClick={() => pullPreview(e)} className={btn.ghost} title="Read times edited in the Google Sheet and save them here">
+                          <Download className={`size-3.5 ${busy === `pull-${e.id}` ? "animate-pulse" : ""}`} /> Pull edits
+                        </button>
+                      )}
+                      <button type="button" disabled={!!busy} onClick={() => syncOne(e)} className={btn.ghost}>
                         <RefreshCw className={`size-3.5 ${busy === e.id ? "animate-spin" : ""}`} /> {e.url ? "Update" : "Create"}
                       </button>
+                      {held.some((h) => h.id === e.id) && (
+                        <button type="button" disabled={!!busy} onClick={() => confirm(`Rebuild ${e.empCode}'s sheet from the panel and DISCARD the edits made in Google?`) && syncOne(e, true)} className={`${btn.ghost} text-red-600`}>
+                          Overwrite
+                        </button>
+                      )}
                     </span>
                   </li>
                 ))}
                 {visible.length === 0 && <li className="px-4 py-3 text-sm text-ink-soft">No employees with attendance yet.</li>}
               </ul>
             </div>
-            <p className="text-xs text-ink-faint">Sheets are rebuilt from the database each time you update them. Edit attendance here (or import a file), not in the Google Sheet, so nothing is overwritten.</p>
           </div>
         )}
       </Section>
