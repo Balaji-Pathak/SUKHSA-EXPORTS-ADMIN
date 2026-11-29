@@ -83,7 +83,7 @@ export async function monthlyPayroll(month: string, category?: "permanent" | "te
     month,
     label: monthLabel(month),
     category: category ?? "all",
-    run: { status, statusLabel: STATUS_LABEL[status], frozen: status === "submitted" || status === "approved" || status === "paid", submitted: run?.submitted ?? null, approved: run?.approved ?? null, paid: run?.paid ?? null, note: run?.note ?? null, events: run?.events ?? [] },
+    run: { status, statusLabel: STATUS_LABEL[status], frozen: status === "submitted" || status === "approved" || status === "paid", submitted: run?.submitted ?? null, approved: run?.approved ?? null, paid: run?.paid ?? null, note: run?.note ?? null, events: run?.events ?? [], remarks: run?.remarks ?? [] },
     rows,
     totals,
   };

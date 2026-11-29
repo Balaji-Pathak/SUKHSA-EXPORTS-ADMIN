@@ -5,7 +5,7 @@ import { ArrowLeft, CalendarCheck, Download, IndianRupee, Clock, Hourglass, Lock
 import { ApiError } from "@/lib/api/errors";
 import { getEmployee, getThekaForEmployee, listDepartments } from "@/lib/services/employees";
 import { employeeSheet } from "@/lib/services/employee-sheet";
-import { getLock } from "@/lib/services/locks";
+import { getLock, getRun } from "@/lib/services/locks";
 import { listAudit } from "@/lib/services/audit";
 import { fmtRate, fmtRupees, isValidMonth, monthLabel } from "@/lib/dates";
 import { Badge, Card, CardHeader, EmptyState, MonthPicker, StatCard, btn, table } from "@/components/ui/ui";
@@ -41,6 +41,7 @@ export default async function EmployeePage({ params, searchParams }: { params: P
     listAudit({ entity: "theka", entityId: id, limit: 20 }),
   ]);
   const m = sheet.summary;
+  const notes = ((await getRun(month))?.remarks ?? []).filter((r) => r.employeeId === id && r.status === "open");
   const totalRecords = sheet.months.reduce((s, x) => s + x.entries, 0);
   const changes = [...history, ...thekaHistory].sort((a, b) => +new Date(b.at) - +new Date(a.at)).slice(0, 20);
 
@@ -116,6 +117,23 @@ export default async function EmployeePage({ params, searchParams }: { params: P
           </div>
         )}
       </Card>
+
+      {notes.length > 0 && (
+        <div className="rounded-2xl border border-accent/40 bg-accent-soft px-5 py-4">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-sm font-bold text-ink">CEO asked for {notes.length} change(s) in {monthLabel(month)}</span>
+            <Link href={`/admin/payroll?month=${month}`} className="text-xs font-semibold text-brand">Mark done in Payroll</Link>
+          </div>
+          <ul className="space-y-1.5">
+            {notes.map((n) => (
+              <li key={n.id} className="text-sm text-ink">
+                {n.date && <b className="mr-1.5 font-mono text-xs">{n.date}</b>}
+                {n.text}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* Selected month */}
       <div className="flex flex-wrap items-center justify-between gap-3">

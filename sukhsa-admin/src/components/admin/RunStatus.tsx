@@ -4,7 +4,7 @@ import type { PayrollRunStatus } from "@/lib/schema";
 const MAP: Record<PayrollRunStatus, { label: string; cls: string; Icon: typeof Clock }> = {
   draft: { label: "Draft", cls: "bg-surface-2 text-ink-soft", Icon: FileEdit },
   submitted: { label: "Waiting for approval", cls: "bg-accent-soft text-accent", Icon: Clock },
-  rejected: { label: "Sent back", cls: "bg-red-500/10 text-red-600", Icon: Undo2 },
+  rejected: { label: "Pending · changes requested", cls: "bg-red-500/10 text-red-600", Icon: Undo2 },
   approved: { label: "Approved", cls: "bg-brand-soft text-brand", Icon: BadgeCheck },
   paid: { label: "Paid", cls: "bg-sky-500/10 text-sky-600", Icon: Banknote },
 };

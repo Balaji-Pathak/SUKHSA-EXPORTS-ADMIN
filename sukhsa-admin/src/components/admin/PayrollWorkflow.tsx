@@ -10,9 +10,9 @@ import { api } from "@/lib/client/api";
 type Action = "submit" | "approve" | "reject" | "mark_paid" | "reopen";
 
 const META: Record<Action, { label: string; icon: typeof Send; cls: string; confirm: string; note?: "required" | "optional" }> = {
-  submit: { label: "Submit for approval", icon: Send, cls: btn.primary, confirm: "Send this month's payroll to the CEO for approval? Attendance and Theka for the month will be frozen.", note: "optional" },
+  submit: { label: "Submit for approval", icon: Send, cls: btn.primary, confirm: "Send this month's payroll to the CEO for approval? Attendance and Theka for the month will be frozen while the CEO reviews.", note: "optional" },
   approve: { label: "Approve payroll", icon: BadgeCheck, cls: btn.primary, confirm: "Approve this payroll for payment?", note: "optional" },
-  reject: { label: "Send back", icon: Undo2, cls: btn.secondary, confirm: "Send this payroll back to Accounts for changes?", note: "required" },
+  reject: { label: "Request changes", icon: Undo2, cls: btn.secondary, confirm: "Ask Accounts to change something? The month stays unapproved and becomes editable for Accounts until they resubmit.", note: "required" },
   mark_paid: { label: "Mark as paid", icon: Banknote, cls: btn.primary, confirm: "Confirm the wages for this month have been paid?", note: "optional" },
   reopen: { label: "Reopen month", icon: RotateCcw, cls: btn.secondary, confirm: "Reopen this month? It goes back to Draft and becomes editable.", note: "required" },
 };

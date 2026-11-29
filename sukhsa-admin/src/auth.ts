@@ -73,18 +73,27 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       const stale = !token.checkedAt || Date.now() - token.checkedAt > RECHECK_MS;
       if (token.role && !stale) return token;
 
-      if (token.role === "guard") {
-        const g = token.uid ? await guardStillActive(token.uid) : null;
-        if (!g) return null; // deactivated or deleted -> signed out
+      try {
+        if (token.role === "guard") {
+          const g = token.uid ? await guardStillActive(token.uid) : null;
+          if (!g) return null; // deactivated or deleted -> signed out
+          token.checkedAt = Date.now();
+          return token;
+        }
+        const panel = await findPanelUser(token.email);
+        if (!panel) return null; // removed or deactivated -> signed out
+        token.uid = panel.id;
+        token.role = panel.role;
         token.checkedAt = Date.now();
         return token;
+      } catch (err) {
+        // The database could not be reached (internet / DNS drop). That says nothing about the person,
+        // so keep their session and try the check again in a minute instead of signing them out.
+        console.warn("[auth] role re-check skipped, database unreachable:", (err as Error).message);
+        if (!token.role) return null;
+        token.checkedAt = Date.now() - RECHECK_MS + 60_000;
+        return token;
       }
-      const panel = await findPanelUser(token.email);
-      if (!panel) return null;
-      token.uid = panel.id;
-      token.role = panel.role;
-      token.checkedAt = Date.now();
-      return token;
     },
   },
 });

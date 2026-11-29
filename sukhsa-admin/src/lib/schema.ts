@@ -43,6 +43,22 @@ export interface PayrollRunStamp {
   total: number;
   employees: number;
 }
+/** A change the CEO asks for while reviewing a month. Accounts marks it done; resubmitting needs all done. */
+export interface PayrollRemark {
+  id: string;
+  employeeId: string | null;
+  empCode: string | null;
+  employeeName: string | null;
+  date: string | null; // YYYY-MM-DD within the month
+  text: string;
+  by: string;
+  at: Date;
+  status: "open" | "done";
+  doneBy?: string | null;
+  doneAt?: Date | null;
+  reply?: string | null;
+}
+
 export interface PayrollRun {
   _id: string; // "YYYY-MM"
   status: PayrollRunStatus;
@@ -51,6 +67,8 @@ export interface PayrollRun {
   paid?: PayrollRunStamp | null;
   /** Latest note from the CEO (e.g. why it was sent back). */
   note?: string | null;
+  /** CEO review notes: on the whole month, or on one employee (and optionally one date). */
+  remarks?: PayrollRemark[];
   events: { action: string; by: string; role: string; at: Date; note?: string | null; total?: number }[];
   updatedAt: Date;
 }

@@ -1,8 +1,9 @@
 import "server-only";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { getDb } from "@/lib/mongodb";
-import { COLLECTIONS, type PayrollRun, type PayrollRunStatus } from "@/lib/schema";
-import { ApiError, type Actor } from "@/lib/api/errors";
+import { COLLECTIONS, type Employee, type PayrollRemark, type PayrollRun, type PayrollRunStatus } from "@/lib/schema";
+import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { monthLabel } from "@/lib/dates";
 import { monthlyPayroll } from "./payroll";
 import { logChange } from "./audit";
@@ -18,6 +19,7 @@ export type RunAction = z.infer<typeof runAction>["action"];
 const RULES: Record<RunAction, { from: PayrollRunStatus[]; to: PayrollRunStatus; roles: Actor["role"][]; needsNote?: boolean }> = {
   submit: { from: ["draft", "rejected"], to: "submitted", roles: ["admin", "super_admin"] },
   approve: { from: ["submitted"], to: "approved", roles: ["super_admin"] },
+  // "Request changes": the month stays unapproved and becomes editable for Accounts.
   reject: { from: ["submitted"], to: "rejected", roles: ["super_admin"], needsNote: true },
   mark_paid: { from: ["approved"], to: "paid", roles: ["admin", "super_admin"] },
   reopen: { from: ["submitted", "approved", "paid"], to: "draft", roles: ["super_admin"], needsNote: true },
@@ -45,6 +47,8 @@ export async function transitionRun(month: string, action: RunAction, note: stri
 
   const p = await monthlyPayroll(month);
   if (action === "submit") {
+    const open = ((await col.findOne({ _id: month }))?.remarks ?? []).filter((r) => r.status === "open").length;
+    if (open) throw new ApiError(400, `${open} CEO note(s) are still open. Fix them and mark each one done before resubmitting.`);
     if (p.totals.openShifts > 0) throw new ApiError(400, `${p.totals.openShifts} shift(s) in ${monthLabel(month)} have no Out time. Fix them in Attendance before submitting.`);
     if (p.totals.payableAmount <= 0) throw new ApiError(400, `Nothing is payable in ${monthLabel(month)}`);
   }
@@ -61,14 +65,10 @@ export async function transitionRun(month: string, action: RunAction, note: stri
   if (action === "mark_paid") set.paid = stamp;
   if (action === "reopen") Object.assign(set, { approved: null, paid: null });
 
-  await col.updateOne(
-    { _id: month },
-    {
-      $set: set,
-      $push: { events: { action, by: actor.email, role: actor.role, at: new Date(), note: note ?? null, total: p.totals.payableAmount } },
-    },
-    { upsert: true },
-  );
+  // "Request changes" with a written note also files it as an open month-level note for Accounts.
+  const push: Record<string, unknown> = { events: { action, by: actor.email, role: actor.role, at: new Date(), note: note ?? null, total: p.totals.payableAmount } };
+  if (action === "reject" && note) push.remarks = newRemark({ text: note }, null, actor);
+  await col.updateOne({ _id: month }, { $set: set, $push: push }, { upsert: true });
   await logChange(actor, {
     action: `payroll.${action}`,
     entity: "payroll",
@@ -83,4 +83,104 @@ export async function listRuns(filter: { status?: PayrollRunStatus[]; limit?: nu
   const db = await getDb();
   const q = filter.status ? { status: { $in: filter.status } } : {};
   return db.collection<PayrollRun>(COLLECTIONS.payrollRuns).find(q).sort({ _id: -1 }).limit(filter.limit ?? 24).toArray();
+}
+
+// ---------- CEO review notes ----------
+
+export const remarkInput = z.object({
+  text: z.string({ error: "write what needs to change" }).trim().min(3, "write what needs to change").max(1000),
+  employeeId: z.string().min(1).optional(),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "use YYYY-MM-DD").optional(),
+});
+export const remarkAction = z.object({
+  action: z.enum(["done", "reopen", "delete"]),
+  reply: z.string().trim().max(1000).optional(),
+});
+
+function newRemark(input: { text: string; date?: string }, emp: { _id: string; empCode: string; name: string } | null, actor: Actor): PayrollRemark {
+  return {
+    id: randomUUID().slice(0, 8),
+    employeeId: emp?._id ?? null,
+    empCode: emp?.empCode ?? null,
+    employeeName: emp?.name ?? null,
+    date: input.date ?? null,
+    text: input.text,
+    by: actor.email,
+    at: new Date(),
+    status: "open",
+    doneBy: null,
+    doneAt: null,
+    reply: null,
+  };
+}
+
+/**
+ * CEO adds a note while reviewing (on the month, an employee, or an employee + date).
+ * The month stays unapproved: "Waiting for approval" becomes "Pending · changes requested",
+ * which unlocks editing so Accounts can fix it.
+ */
+export async function addRemark(month: string, input: z.infer<typeof remarkInput>, actor: Actor) {
+  if (actor.role !== "super_admin") throw new ApiError(403, "Only the Super Admin (CEO) can add review notes");
+  if (input.date && input.date.slice(0, 7) !== month) throw new ApiError(400, `The date must be in ${monthLabel(month)}`);
+  const db = await getDb();
+  const col = db.collection<PayrollRun>(COLLECTIONS.payrollRuns);
+  const run = await col.findOne({ _id: month });
+  if (!run || (run.status !== "submitted" && run.status !== "rejected")) {
+    throw new ApiError(409, "Notes can be added while a month is waiting for approval");
+  }
+  let emp = null;
+  if (input.employeeId) {
+    emp = await db.collection<Employee>(COLLECTIONS.employees).findOne({ _id: input.employeeId }, { projection: { empCode: 1, name: 1 } });
+    if (!emp) throw notFound("Employee");
+  }
+  const remark = newRemark(input, emp, actor);
+  const set: Partial<PayrollRun> = { updatedAt: new Date() };
+  const push: Record<string, unknown> = { remarks: remark };
+  if (run.status === "submitted") {
+    set.status = "rejected";
+    push.events = { action: "request_changes", by: actor.email, role: actor.role, at: new Date(), note: input.text, total: run.submitted?.total };
+  }
+  await col.updateOne({ _id: month }, { $set: set, $push: push });
+  await logChange(actor, {
+    action: "payroll.note",
+    entity: "payroll",
+    entityId: month,
+    reason: input.text,
+    changes: { about: { from: null, to: emp ? `${emp.empCode}${input.date ? ` on ${input.date}` : ""}` : "whole month" } },
+  });
+  return remark;
+}
+
+/** Accounts marks a note done (with an optional reply); the CEO can reopen or delete a note. */
+export async function updateRemark(month: string, id: string, input: z.infer<typeof remarkAction>, actor: Actor) {
+  const db = await getDb();
+  const col = db.collection<PayrollRun>(COLLECTIONS.payrollRuns);
+  const run = await col.findOne({ _id: month });
+  const remark = run?.remarks?.find((r) => r.id === id);
+  if (!run || !remark) throw notFound("Note");
+  if (run.status !== "rejected" && input.action !== "delete") {
+    throw new ApiError(409, "Notes can only be changed while the month is pending with changes requested");
+  }
+  if ((input.action === "reopen" || input.action === "delete") && actor.role !== "super_admin") {
+    throw new ApiError(403, "Only the Super Admin (CEO) can reopen or delete a note");
+  }
+  if (input.action === "delete") {
+    await col.updateOne({ _id: month }, { $pull: { remarks: { id } }, $set: { updatedAt: new Date() } });
+  } else {
+    const done = input.action === "done";
+    await col.updateOne(
+      { _id: month, "remarks.id": id },
+      {
+        $set: {
+          "remarks.$.status": done ? "done" : "open",
+          "remarks.$.doneBy": done ? actor.email : null,
+          "remarks.$.doneAt": done ? new Date() : null,
+          "remarks.$.reply": done ? (input.reply ?? null) : remark.reply ?? null,
+          updatedAt: new Date(),
+        },
+      },
+    );
+  }
+  await logChange(actor, { action: `payroll.note_${input.action}`, entity: "payroll", entityId: month, reason: input.reply ?? remark.text });
+  return { id, action: input.action };
 }

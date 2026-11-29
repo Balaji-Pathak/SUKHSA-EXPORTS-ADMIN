@@ -13,7 +13,13 @@ export function getClient(): Promise<MongoClient> {
     if (!uri) {
       throw new Error("MONGODB_URI is not set. Copy .env.example to .env.local and fill it in.");
     }
-    globalForMongo._mongoClient = new MongoClient(uri, { appName: "sukhsa-admin", maxPoolSize: 10 })
+    globalForMongo._mongoClient = new MongoClient(uri, {
+      appName: "sukhsa-admin",
+      maxPoolSize: 10,
+      // If Atlas can't be reached (internet / DNS drop), fail in seconds instead of hanging a page for 30s+.
+      serverSelectionTimeoutMS: 8000,
+      connectTimeoutMS: 8000,
+    })
       .connect()
       .catch((err) => {
         globalForMongo._mongoClient = undefined; // allow a retry on the next request

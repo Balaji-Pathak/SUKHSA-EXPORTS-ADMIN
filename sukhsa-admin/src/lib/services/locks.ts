@@ -10,7 +10,7 @@ export const FROZEN: PayrollRunStatus[] = ["submitted", "approved", "paid"];
 export const STATUS_LABEL: Record<PayrollRunStatus, string> = {
   draft: "Draft",
   submitted: "Waiting for approval",
-  rejected: "Sent back",
+  rejected: "Pending · changes requested",
   approved: "Approved",
   paid: "Paid",
 };

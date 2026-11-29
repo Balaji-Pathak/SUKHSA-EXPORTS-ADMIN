@@ -8,6 +8,7 @@ import { currentMonthIST, fmtRate, fmtRupees, isValidMonth } from "@/lib/dates";
 import { Badge, Card, EmptyState, MonthPicker, PageHeader, StatCard, btn, table } from "@/components/ui/ui";
 import { PayrollWorkflow } from "@/components/admin/PayrollWorkflow";
 import { RunStatus, stampText } from "@/components/admin/RunStatus";
+import { AddRemark, RemarksPanel, type RemarkView } from "@/components/admin/PayrollRemarks";
 
 export const metadata: Metadata = { title: "Payroll · Sukhsa Exports Admin" };
 
@@ -24,6 +25,13 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
   const run = p.run;
   const actions = session?.user?.role ? allowedActions(run.status, session.user.role) : [];
   const rows = onlyWorked ? p.rows.filter((r) => r.days > 0) : p.rows;
+  const role = session?.user?.role ?? "";
+  const reviewing = run.status === "submitted" || run.status === "rejected";
+  const canNote = role === "super_admin" && reviewing;
+  const remarks: RemarkView[] = run.remarks.map((r) => ({ ...r, at: new Date(r.at).toISOString(), doneAt: r.doneAt ? new Date(r.doneAt).toISOString() : null }));
+  const openNotes = new Map<string, number>();
+  for (const r of run.remarks) if (r.status === "open" && r.employeeId) openNotes.set(r.employeeId, (openNotes.get(r.employeeId) ?? 0) + 1);
+  const people = full.rows.map((r) => ({ id: r.employeeId, name: r.name, empCode: r.empCode }));
 
   const tab = (label: string, c?: string) => {
     const q = new URLSearchParams(Object.entries({ month, category: c, worked: sp.worked }).filter(([, v]) => v) as [string, string][]);
@@ -67,7 +75,7 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
               ))}
               {run.status === "draft" && <div>Accounts prepares the month, then submits it to the CEO for approval.</div>}
             </div>
-            {run.note && (run.status === "rejected" || run.status === "draft") && (
+            {run.note && run.status === "draft" && (
               <div className="flex items-start gap-2 rounded-xl bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-400">
                 <MessageSquareWarning className="mt-0.5 size-4 shrink-0" /> CEO note: {run.note}
               </div>
@@ -78,6 +86,12 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
           </div>
         </div>
       </Card>
+
+      {(remarks.length > 0 || canNote) && (
+        <div className="mb-4">
+          <RemarksPanel month={month} remarks={remarks} role={role} editable={run.status === "rejected" || canNote} employees={people} />
+        </div>
+      )}
       {p.totals.openShifts > 0 && (
         <Link href={`/admin/attendance?month=${month}&status=open`} className="mb-4 flex items-center gap-2 rounded-2xl border border-red-200 bg-red-500/5 px-4 py-3 text-sm text-ink">
           <TriangleAlert className="size-4 text-red-600" /> {p.totals.openShifts} shift(s) without an Out time are not counted. Fix them in Attendance.
@@ -128,6 +142,8 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
                     <td className={table.tdStrong}>
                       <Link href={`/admin/employees/${r.employeeId}?month=${month}`} className="hover:text-brand">{r.name}</Link>
                       {r.openShifts > 0 && <span className="ml-2"><Badge tone="red">{r.openShifts} open</Badge></span>}
+                      {openNotes.get(r.employeeId) ? <span className="ml-2"><Badge tone="amber">{openNotes.get(r.employeeId)} CEO note</Badge></span> : null}
+                      {canNote && <span className="ml-1 inline-block align-middle"><AddRemark month={month} employees={people} employeeId={r.employeeId} compact /></span>}
                     </td>
                     <td className={table.td}>{r.department || "—"}</td>
                     <td className={table.num}>{fmtRate(r.hourlyRate)}</td>
