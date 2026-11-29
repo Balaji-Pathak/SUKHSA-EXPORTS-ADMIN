@@ -62,9 +62,17 @@ async function writeWorkbook(wb: Workbook, existingId: string | null | undefined
   let meta = existingId ? await getMeta(existingId) : null;
   const created = !meta;
   if (!meta) {
-    meta = await gfetch<SpreadsheetMeta>(SHEETS, {
-      body: { properties: { title: wb.title, locale: "en_IN", timeZone: "Asia/Kolkata" }, sheets: [{ properties: { title: wb.tabs[0].name } }] },
-    });
+    // Google doesn't accept "en_IN"; en_GB gives Indian-style dd/mm/yyyy dates. Retry without a locale if refused.
+    const create = (locale?: string) =>
+      gfetch<SpreadsheetMeta>(SHEETS, {
+        body: { properties: { title: wb.title, timeZone: "Asia/Kolkata", ...(locale ? { locale } : {}) }, sheets: [{ properties: { title: wb.tabs[0].name } }] },
+      });
+    try {
+      meta = await create("en_GB");
+    } catch (e) {
+      if (!(e instanceof ApiError && /locale/i.test(e.message))) throw e;
+      meta = await create();
+    }
     for (const email of shareWith) await shareFile(meta.spreadsheetId, email).catch(() => undefined);
   }
   const id = meta.spreadsheetId;
