@@ -42,17 +42,20 @@ export async function monthlyPayroll(month: string, category?: "permanent" | "te
   if (category) empFilter.category = category;
   const employees = await db.collection<Employee>(COLLECTIONS.employees).find(empFilter).sort({ empCode: 1 }).toArray();
 
+  // A submitted / approved / paid month keeps the rates it was submitted with.
+  const frozenRates = run && ["submitted", "approved", "paid"].includes(run.status) ? (run.rates ?? null) : null;
   const rows: PayrollRow[] = employees.map((e) => {
     const recs = byEmp.get(e._id) ?? [];
     const done = recs.filter((r) => r.calc).map((r) => r.calc!);
-    const m = calculateMonth(month, done, thekaBy.get(e._id) ?? 0, e.hourlyRate);
+    const rate = frozenRates?.[e._id] ?? e.hourlyRate;
+    const m = calculateMonth(month, done, thekaBy.get(e._id) ?? 0, rate);
     return {
       employeeId: e._id,
       empCode: e.empCode,
       name: e.name,
       department: e.department,
       category: e.category,
-      hourlyRate: e.hourlyRate,
+      hourlyRate: rate,
       days: m.days,
       workingHours: minutesToHours(m.workingMinutes),
       presentDays: m.presentDays,

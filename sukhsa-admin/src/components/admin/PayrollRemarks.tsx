@@ -143,7 +143,7 @@ export function RemarksPanel({
   };
 
   return (
-    <div className="rounded-2xl border border-line bg-surface shadow-soft">
+    <div id="notes" className="scroll-mt-20 rounded-2xl border border-line bg-surface shadow-soft">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
         <h2 className="flex items-center gap-2 text-sm font-bold text-ink">
           <StickyNote className="size-4 text-accent" /> CEO notes

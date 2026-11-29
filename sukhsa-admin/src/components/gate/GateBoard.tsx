@@ -237,7 +237,7 @@ export function GateBoard({ initial }: { initial: Board }) {
 
                 <div className="mt-3 grid grid-cols-2 gap-2">
                   {r.state === "not_in" && (
-                    <Btn className="col-span-2 bg-brand text-white" onClick={() => act(r, "in")} disabled={isBusy} icon={LogIn}>
+                    <Btn className="col-span-2 bg-brand text-on-brand" onClick={() => act(r, "in")} disabled={isBusy} icon={LogIn}>
                       Mark IN
                     </Btn>
                   )}
@@ -247,7 +247,7 @@ export function GateBoard({ initial }: { initial: Board }) {
                     </Btn>
                   )}
                   {r.state === "paused" && (
-                    <Btn className="bg-brand text-white" onClick={() => act(r, "resume")} disabled={isBusy} icon={Play}>
+                    <Btn className="bg-brand text-on-brand" onClick={() => act(r, "resume")} disabled={isBusy} icon={Play}>
                       Resume
                     </Btn>
                   )}

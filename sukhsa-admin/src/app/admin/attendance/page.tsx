@@ -6,7 +6,8 @@ import { listEmployees } from "@/lib/services/employees";
 import { getLock } from "@/lib/services/locks";
 import { currentMonthIST, dayLabel, fmtMinutes, isValidMonth, monthLabel, todayIST } from "@/lib/dates";
 import { Badge, Card, EmptyState, MonthPicker, PageHeader, field, table } from "@/components/ui/ui";
-import { AddAttendance, EditAttendance } from "@/components/admin/AttendanceDialog";
+import { EditAttendance } from "@/components/admin/AttendanceDialog";
+import { FillAttendance } from "@/components/admin/FillAttendance";
 
 export const metadata: Metadata = { title: "Attendance · Sukhsa Exports Admin" };
 
@@ -40,7 +41,13 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
         actions={
           <>
             <MonthPicker month={pickerMonth} basePath="/admin/attendance" params={{ employeeId: sp.employeeId, status }} />
-            <AddAttendance employees={employees.filter((e) => e.active)} defaultDate={month && today.startsWith(month) ? today : `${pickerMonth}-01`} disabled={!!lock} />
+            {!lock && (
+              <FillAttendance
+                employees={employees.filter((e) => e.active).map((e) => ({ id: e._id, name: e.name, empCode: e.empCode, hourlyRate: e.hourlyRate, breakMinutes: e.breakMinutes }))}
+                employeeId={sp.employeeId || undefined}
+                defaultMonth={pickerMonth}
+              />
+            )}
           </>
         }
       />

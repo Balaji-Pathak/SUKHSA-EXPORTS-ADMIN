@@ -38,7 +38,7 @@ export default async function AuthErrorPage({ searchParams }: { searchParams: Pr
         <p className="mt-2 text-sm leading-relaxed text-ink-soft">{msg.body}</p>
         <Link
           href="/"
-          className="mt-6 inline-flex items-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90"
+          className="mt-6 inline-flex items-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-sm font-semibold text-on-brand transition hover:opacity-90"
         >
           <ArrowLeft className="size-4" />
           Back to welcome

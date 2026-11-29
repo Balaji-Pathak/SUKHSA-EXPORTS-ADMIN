@@ -12,6 +12,7 @@ import { Badge, Card, CardHeader, EmptyState, MonthPicker, StatCard, btn, table 
 import { DeleteEmployeeButton, EmployeeDialog, ToggleActiveButton } from "@/components/admin/EmployeeDialog";
 import { EditAttendance } from "@/components/admin/AttendanceDialog";
 import { ThekaForm } from "@/components/admin/ThekaForm";
+import { FillAttendance } from "@/components/admin/FillAttendance";
 import { AuditList } from "@/components/admin/AuditList";
 
 export const metadata: Metadata = { title: "Employee · Sukhsa Exports Admin" };
@@ -140,11 +141,18 @@ export default async function EmployeePage({ params, searchParams }: { params: P
         <h2 className="flex items-center gap-2 text-lg font-bold text-ink">
           History attendance · {monthLabel(month)} {lock && <Badge><Lock className="size-3" /> Locked</Badge>}
         </h2>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <MonthPicker month={month} basePath={`/admin/employees/${id}`} />
           <a href={`/api/v1/employees/${id}/sheet?month=${month}&format=csv`} className={btn.secondary}>
             <Download className="size-4" /> Export CSV
           </a>
+          {e.active && !lock && (
+            <FillAttendance
+              employees={[{ id: e._id, name: e.name, empCode: e.empCode, hourlyRate: e.hourlyRate, breakMinutes: e.breakMinutes }]}
+              employeeId={e._id}
+              defaultMonth={month}
+            />
+          )}
         </div>
       </div>
 
@@ -158,7 +166,7 @@ export default async function EmployeePage({ params, searchParams }: { params: P
 
       <div className="grid gap-6 2xl:grid-cols-[1fr_340px]">
         <Card>
-          <CardHeader title="Day sheet" action={<Link href={`/admin/attendance?month=${month}&employeeId=${id}`} className="text-xs font-semibold text-brand">Add a missing day</Link>} />
+          <CardHeader title="Day sheet" action={<Link href={`/admin/attendance?month=${month}&employeeId=${id}`} className="text-xs font-semibold text-brand">Fill attendance</Link>} />
           {sheet.days.length === 0 ? (
             <EmptyState icon={CalendarCheck} title={`No attendance in ${monthLabel(month)}`} />
           ) : (

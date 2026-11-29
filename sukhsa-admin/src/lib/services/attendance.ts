@@ -143,3 +143,83 @@ export async function deleteAttendance(id: string, reason: string, actor: Actor)
   await logChange(actor, { action: "attendance.delete", entity: "attendance", entityId: id, reason, changes: diff(before, null) });
   return { deleted: id };
 }
+
+// ---------- Build Monthly Attendance (back-fill a whole month for one employee) ----------
+
+export const buildMonthInput = z.object({
+  month: z.string().regex(MONTH_RE, "use YYYY-MM"),
+  days: z
+    .array(
+      z.object({
+        date: z.string().regex(DATE_RE, "use YYYY-MM-DD"),
+        inTime: z.string().regex(TIME_RE, "use HH:MM"),
+        outTime: z.string().regex(TIME_RE, "use HH:MM"),
+        pausedMinutes: z.coerce.number().int().min(0).max(1440).default(0),
+      }),
+    )
+    .max(31),
+  /** Days in the month that already have a record but are now unticked: delete them. */
+  removeDates: z.array(z.string().regex(DATE_RE)).max(31).default([]),
+});
+
+/**
+ * Save a whole month for one employee in one go: creates missing days, updates changed days,
+ * removes days that were unticked. Payroll is recalculated for every saved day. One activity-log entry.
+ */
+export async function buildMonth(employeeId: string, input: z.infer<typeof buildMonthInput>, actor: Actor) {
+  if (!input.days.length && !input.removeDates.length) throw new ApiError(400, "Tick at least one day");
+  const db = await getDb();
+  await assertMonthOpen(input.month);
+  const emp = await db.collection<Employee>(COLLECTIONS.employees).findOne({ _id: employeeId });
+  if (!emp) throw notFound("Employee");
+  const dates = new Set<string>();
+  for (const d of input.days) {
+    if (d.date.slice(0, 7) !== input.month) throw new ApiError(400, `${d.date} is not in ${input.month}`);
+    if (dates.has(d.date)) throw new ApiError(400, `${d.date} appears twice`);
+    dates.add(d.date);
+  }
+  const col = db.collection<AttendanceRecord>(COLLECTIONS.attendance);
+  const existing = new Map(
+    (await col.find({ employeeId, month: input.month }, { projection: { _id: 1, date: 1, inTime: 1, outTime: 1, pausedSeconds: 1 } }).toArray()).map((r) => [r.date, r]),
+  );
+
+  const now = new Date();
+  let created = 0;
+  let updated = 0;
+  let unchanged = 0;
+  const ops = input.days.map((d) => {
+    const pausedSeconds = d.pausedMinutes * 60;
+    const { calc, status } = compute(emp, d.date, d.inTime, d.outTime, pausedSeconds);
+    const prev = existing.get(d.date);
+    if (!prev) created++;
+    else if (prev.inTime === d.inTime && prev.outTime === d.outTime && (prev.pausedSeconds ?? 0) === pausedSeconds) unchanged++;
+    else updated++;
+    return {
+      updateOne: {
+        filter: { employeeId, date: d.date },
+        update: {
+          $set: { inTime: d.inTime, outTime: d.outTime, pausedSeconds, calc, status, isPaused: false, pausedAtMs: null, empCode: emp.empCode, updatedAt: now },
+          $setOnInsert: { _id: `${d.date}_${employeeId}`, employeeId, date: d.date, month: input.month, syncedToSheet: false, createdAt: now },
+        },
+        upsert: true,
+      },
+    };
+  });
+  if (ops.length) await col.bulkWrite(ops as never, { ordered: true });
+
+  const toRemove = input.removeDates.filter((d) => d.slice(0, 7) === input.month && !dates.has(d) && existing.has(d));
+  if (toRemove.length) await col.deleteMany({ employeeId, date: { $in: toRemove } });
+
+  await logChange(actor, {
+    action: "attendance.build_month",
+    entity: "attendance",
+    entityId: `${input.month}_${employeeId}`,
+    reason: `Built monthly attendance for ${emp.empCode}`,
+    changes: {
+      "days added": { from: null, to: created },
+      "days changed": { from: null, to: updated },
+      "days removed": { from: null, to: toRemove.length },
+    },
+  });
+  return { created, updated, unchanged, removed: toRemove.length };
+}

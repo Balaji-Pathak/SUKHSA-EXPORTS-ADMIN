@@ -1,0 +1,332 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { CalendarPlus, Wand2 } from "lucide-react";
+import { Modal, FormError } from "@/components/ui/Modal";
+import { btn, field } from "@/components/ui/ui";
+import { api } from "@/lib/client/api";
+import { calculateDay, calculateMonth, minutesToHours } from "@/lib/payroll";
+import { daysInMonth, fmtRupees, monthLabel, todayIST } from "@/lib/dates";
+
+interface Row {
+  date: string;
+  dayName: string;
+  isSunday: boolean;
+  present: boolean;
+  inTime: string;
+  outTime: string;
+  away: number;
+  saved: boolean; // already has a record in the database
+}
+
+export interface FillEmployee {
+  id: string;
+  name: string;
+  empCode: string;
+  hourlyRate: number;
+  breakMinutes: number;
+}
+
+interface Props {
+  /** One employee (employee page) or a list to pick from (Attendance page). */
+  employees: FillEmployee[];
+  /** Pre-selected employee; with a single employee the picker is hidden. */
+  employeeId?: string;
+  defaultMonth: string;
+}
+
+const DAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+function blankRows(month: string, inTime: string, outTime: string): Row[] {
+  const [y, m] = month.split("-").map(Number);
+  return Array.from({ length: daysInMonth(month) }, (_, i) => {
+    const d = i + 1;
+    const date = `${month}-${String(d).padStart(2, "0")}`;
+    const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    return { date, dayName: DAY[wd], isSunday: wd === 0, present: false, inTime, outTime, away: 0, saved: false };
+  });
+}
+
+/**
+ * Fill attendance: enter or correct a whole month (past or current) for one employee at once,
+ * with the same live payroll numbers the month will produce. Already-saved days are loaded for editing.
+ */
+export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
+  const router = useRouter();
+  const single = employees.length === 1;
+  const [open, setOpen] = useState(false);
+  const [empId, setEmpId] = useState(employeeId ?? (single ? employees[0].id : ""));
+  const [month, setMonth] = useState(defaultMonth);
+  const [defIn, setDefIn] = useState("09:00");
+  const [defOut, setDefOut] = useState("17:30");
+  const [defAway, setDefAway] = useState(0);
+  const [sundays, setSundays] = useState(false);
+  const [rows, setRows] = useState<Row[]>([]);
+  const [thekaByMonth, setThekaByMonth] = useState<Record<string, number>>({});
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const today = todayIST();
+  const employee = employees.find((e) => e.id === empId) ?? null;
+
+  const load = useCallback(
+    async (id: string, m: string) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const [{ attendance }, emp] = await Promise.all([
+          api<{ attendance: { date: string; inTime: string; outTime: string | null; pausedSeconds: number }[] }>(
+            `/api/v1/attendance?month=${m}&employeeId=${encodeURIComponent(id)}`,
+          ),
+          api<{ theka?: { month: string; thekaMinutes: number }[] }>(`/api/v1/employees/${encodeURIComponent(id)}`),
+        ]);
+        setThekaByMonth(Object.fromEntries((emp.theka ?? []).map((t) => [t.month, t.thekaMinutes])));
+        const byDate = new Map(attendance.map((a) => [a.date, a]));
+        setRows(
+          blankRows(m, defIn, defOut).map((r) => {
+            const a = byDate.get(r.date);
+            return a
+              ? { ...r, present: true, saved: true, inTime: a.inTime.padStart(5, "0"), outTime: (a.outTime ?? defOut).padStart(5, "0"), away: Math.round((a.pausedSeconds ?? 0) / 60) }
+              : r;
+          }),
+        );
+      } catch (e) {
+        setError((e as Error).message);
+        setRows(blankRows(m, defIn, defOut));
+      } finally {
+        setLoading(false);
+      }
+    },
+    // the default times only matter for days with no record; reloads follow employee / month
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  useEffect(() => {
+    if (open && empId) load(empId, month);
+    if (open && !empId) setRows([]);
+  }, [open, empId, month, load]);
+
+  const update = (date: string, patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.date === date ? { ...r, ...patch } : r)));
+
+  /** Fill every day up to today (Sundays only if ticked) with the default times. */
+  const applyDefaults = () =>
+    setRows((rs) => rs.map((r) => (r.date > today ? r : { ...r, present: r.isSunday ? sundays : true, inTime: defIn, outTime: defOut, away: defAway })));
+
+  // Live numbers, same rules as payroll.
+  const calc = useMemo(() => {
+    const per = new Map<string, ReturnType<typeof calculateDay> | null>();
+    for (const r of rows) {
+      if (!r.present) continue;
+      try {
+        per.set(r.date, calculateDay({ date: r.date, inTime: r.inTime, outTime: r.outTime, pausedSeconds: r.away * 60, breakMinutes: employee?.breakMinutes }));
+      } catch {
+        per.set(r.date, null);
+      }
+    }
+    const ok = [...per.values()].filter(Boolean) as ReturnType<typeof calculateDay>[];
+    const m = calculateMonth(month, ok, thekaByMonth[month] ?? 0, employee?.hourlyRate ?? 0);
+    return { per, month: m, invalid: [...per.values()].filter((v) => v === null).length };
+  }, [rows, month, thekaByMonth, employee?.breakMinutes, employee?.hourlyRate]);
+
+  const ticked = rows.filter((r) => r.present);
+  const removing = rows.filter((r) => r.saved && !r.present);
+
+  const save = () => {
+    if (!employee) return;
+    if (removing.length && !confirm(`${removing.length} day(s) that are already saved are now unticked and will be deleted:\n${removing.map((r) => r.date).join(", ")}\n\nContinue?`)) return;
+    setError(null);
+    start(async () => {
+      try {
+        const res = await api<{ created: number; updated: number; removed: number }>(`/api/v1/employees/${encodeURIComponent(employee.id)}/month`, {
+          method: "PUT",
+          body: {
+            month,
+            days: ticked.map((r) => ({ date: r.date, inTime: r.inTime, outTime: r.outTime, pausedMinutes: r.away })),
+            removeDates: removing.map((r) => r.date),
+          },
+        });
+        setDone(`${employee.name} · ${monthLabel(month)} saved: ${res.created} added, ${res.updated} changed, ${res.removed} removed.`);
+        setOpen(false);
+        router.refresh();
+      } catch (e) {
+        setError((e as Error).message);
+      }
+    });
+  };
+
+  const timeCls = "w-[8.75rem] min-w-[8.75rem] rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink outline-none focus:border-brand disabled:opacity-40";
+  const m = calc.month;
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          setDone(null);
+          setMonth(defaultMonth);
+          if (employeeId) setEmpId(employeeId);
+          setOpen(true);
+        }}
+        className={btn.primary}
+      >
+        <CalendarPlus className="size-4" /> Fill attendance
+      </button>
+      {done && <span className="text-sm font-medium text-brand">{done}</span>}
+
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        size="xl"
+        title={employee && single ? `Fill attendance · ${employee.name} (${employee.empCode})` : "Fill attendance"}
+        subtitle="Enter or correct a whole month. 8h+ Mon–Sat = 1 Present (P); under 8h, extra hours and Sundays count as Normal Hours (H)."
+      >
+        {/* Who, which month, defaults */}
+        <div className="flex flex-wrap items-end gap-3 border-b border-line px-6 py-4">
+          {!single && (
+            <label>
+              <span className={field.label}>Employee</span>
+              <select value={empId} onChange={(e) => setEmpId(e.target.value)} className={`${field.input} w-64`}>
+                <option value="">Choose employee…</option>
+                {employees.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.empCode} · {e.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label>
+            <span className={field.label}>Month</span>
+            <input type="month" value={month} max={today.slice(0, 7)} onChange={(e) => e.target.value && setMonth(e.target.value)} className={`${field.input} w-44`} />
+          </label>
+          <label>
+            <span className={field.label}>Default In</span>
+            <input type="time" value={defIn} onChange={(e) => setDefIn(e.target.value)} className={`${field.input} w-[9.5rem]`} />
+          </label>
+          <label>
+            <span className={field.label}>Default Out</span>
+            <input type="time" value={defOut} onChange={(e) => setDefOut(e.target.value)} className={`${field.input} w-[9.5rem]`} />
+          </label>
+          <label>
+            <span className={field.label}>Away (min)</span>
+            <input type="number" min={0} value={defAway} onChange={(e) => setDefAway(Math.max(0, Number(e.target.value) || 0))} className={`${field.input} w-24`} />
+          </label>
+          <label className="flex items-center gap-2 pb-2.5 text-sm font-medium text-ink">
+            <input type="checkbox" checked={sundays} onChange={(e) => setSundays(e.target.checked)} className="size-4 accent-[var(--brand)]" />
+            Include Sundays
+          </label>
+          <button type="button" onClick={applyDefaults} disabled={!employee} className={`${btn.secondary} ml-auto`}>
+            <Wand2 className="size-4" /> Apply defaults
+          </button>
+        </div>
+
+        {/* Days */}
+        <div className="no-scrollbar max-h-[52dvh] overflow-auto">
+          {!employee ? (
+            <p className="px-6 py-12 text-center text-sm text-ink-soft">Choose an employee to fill their attendance.</p>
+          ) : loading ? (
+            <p className="px-6 py-12 text-center text-sm text-ink-soft">Loading {employee.name} · {monthLabel(month)}…</p>
+          ) : (
+            <table className="w-full min-w-[900px] text-left text-sm">
+              <thead className="sticky top-0 z-10 bg-surface">
+                <tr className="border-b border-line text-xs font-semibold uppercase tracking-wider text-ink-faint">
+                  <th className="px-4 py-2.5">Date</th>
+                  <th className="px-2 py-2.5">Day</th>
+                  <th className="px-2 py-2.5 text-center">Present</th>
+                  <th className="px-2 py-2.5">In time</th>
+                  <th className="px-2 py-2.5">Out time</th>
+                  <th className="px-2 py-2.5">Away (m)</th>
+                  <th className="px-2 py-2.5 text-right">Working</th>
+                  <th className="px-2 py-2.5 text-right">P</th>
+                  <th className="px-4 py-2.5 text-right">Normal (H)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => {
+                  const c = calc.per.get(r.date);
+                  const future = r.date > today;
+                  return (
+                    <tr key={r.date} className={`border-b border-line ${r.isSunday ? "bg-accent-soft/40" : ""} ${future ? "opacity-40" : ""}`}>
+                      <td className="whitespace-nowrap px-4 py-2 font-mono text-xs text-ink-soft">{r.date}</td>
+                      <td className={`whitespace-nowrap px-2 py-2 ${r.isSunday ? "font-semibold text-accent" : "text-ink-soft"}`}>
+                        {r.dayName}
+                        {r.isSunday && <span className="ml-1 text-[11px] font-normal">(H)</span>}
+                        {r.saved && <span className="ml-1.5 rounded bg-brand-soft px-1 text-[10px] font-semibold text-brand">saved</span>}
+                      </td>
+                      <td className="px-2 py-2 text-center">
+                        <input
+                          type="checkbox"
+                          checked={r.present}
+                          disabled={future}
+                          onChange={(e) => update(r.date, { present: e.target.checked })}
+                          className="size-4 accent-[var(--brand)]"
+                          aria-label={`Present on ${r.date}`}
+                        />
+                      </td>
+                      <td className="px-2 py-1.5">
+                        <input type="time" value={r.inTime} disabled={!r.present} onChange={(e) => update(r.date, { inTime: e.target.value })} className={timeCls} aria-label={`In time ${r.date}`} />
+                      </td>
+                      <td className="px-2 py-1.5">
+                        <input type="time" value={r.outTime} disabled={!r.present} onChange={(e) => update(r.date, { outTime: e.target.value })} className={timeCls} aria-label={`Out time ${r.date}`} />
+                      </td>
+                      <td className="px-2 py-1.5">
+                        <input
+                          type="number"
+                          min={0}
+                          value={r.away}
+                          disabled={!r.present}
+                          onChange={(e) => update(r.date, { away: Math.max(0, Number(e.target.value) || 0) })}
+                          className="w-20 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-sm text-ink outline-none focus:border-brand disabled:opacity-40"
+                          aria-label={`Away minutes ${r.date}`}
+                        />
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-2 text-right font-semibold tabular-nums text-ink">
+                        {!r.present ? <span className="font-normal text-ink-faint">Off</span> : c ? `${minutesToHours(c.netMinutes).toFixed(2)}h` : <span className="text-red-600">check times</span>}
+                      </td>
+                      <td className="px-2 py-2 text-right tabular-nums text-brand">{r.present && c ? c.presentDays : "—"}</td>
+                      <td className={`whitespace-nowrap px-4 py-2 text-right tabular-nums ${c?.hMinutes ? "text-accent" : "text-ink-faint"}`}>
+                        {r.present && c ? `${minutesToHours(c.hMinutes).toFixed(2)}h` : "—"}
+                        {c?.isOvernight && <span className="ml-1 text-[10px]">+1d</span>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+
+        {/* Totals + save */}
+        <div className="flex flex-col gap-3 border-t border-line px-6 py-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-ink-soft">
+            <span>Present (P): <b className="tabular-nums text-brand">{m.presentDays}</b></span>
+            <span>Working: <b className="tabular-nums text-ink">{minutesToHours(m.workingMinutes).toFixed(2)}h</b></span>
+            <span>Theka: <b className="tabular-nums text-ink">{minutesToHours(m.thekaMinutes).toFixed(2)}h</b></span>
+            <span>Normal (H): <b className="tabular-nums text-accent">{minutesToHours(m.normalHMinutes).toFixed(2)}h</b></span>
+            <span>Payable: <b className="tabular-nums text-ink">{fmtRupees(m.payableAmount)}</b></span>
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {removing.length > 0 && <span className="text-xs font-medium text-red-600">{removing.length} saved day(s) will be removed</span>}
+            <button type="button" onClick={() => setOpen(false)} className={btn.secondary}>Cancel</button>
+            <button
+              type="button"
+              onClick={save}
+              disabled={!employee || pending || loading || calc.invalid > 0 || (ticked.length === 0 && removing.length === 0)}
+              className={btn.primary}
+            >
+              {pending ? "Saving…" : `Save ${ticked.length} day(s)`}
+            </button>
+          </div>
+        </div>
+        {error && (
+          <div className="px-6 pb-4">
+            <FormError message={error} />
+          </div>
+        )}
+      </Modal>
+    </>
+  );
+}

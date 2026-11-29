@@ -14,7 +14,22 @@ export const COLLECTIONS = {
   settings: "settings",
   auditLog: "audit_log",
   payrollRuns: "payroll_runs",
+  notifications: "notifications",
 } as const;
+
+/** One notification for one person (bell in the top bar). Removed automatically after 90 days. */
+export interface Notification {
+  _id?: import("mongodb").ObjectId;
+  userId: string; // users._id of the recipient
+  kind: string; // e.g. "payroll.submitted"
+  title: string;
+  body?: string | null;
+  /** Where clicking it goes, e.g. "/admin/payroll?month=2026-10#notes" */
+  link: string;
+  actor?: string | null;
+  createdAt: Date;
+  readAt: Date | null;
+}
 
 /** One entry per change made through the panel: who, what, when, before/after. */
 export interface AuditEntry {
@@ -69,6 +84,8 @@ export interface PayrollRun {
   note?: string | null;
   /** CEO review notes: on the whole month, or on one employee (and optionally one date). */
   remarks?: PayrollRemark[];
+  /** employeeId -> hourly rate, frozen when the month is submitted or approved. */
+  rates?: Record<string, number> | null;
   events: { action: string; by: string; role: string; at: Date; note?: string | null; total?: number }[];
   updatedAt: Date;
 }
@@ -221,6 +238,11 @@ export const VALIDATORS: Record<string, Document> = {
 };
 
 export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][]> = {
+  [COLLECTIONS.notifications]: [
+    [{ userId: 1, createdAt: -1 }, { name: "inbox" }],
+    [{ userId: 1, readAt: 1 }, { name: "unread" }],
+    [{ createdAt: 1 }, { name: "expire_90d", expireAfterSeconds: 60 * 60 * 24 * 90 }],
+  ],
   [COLLECTIONS.auditLog]: [
     [{ entity: 1, entityId: 1, at: -1 }, { name: "entity_history" }],
     [{ at: -1 }, { name: "recent" }],

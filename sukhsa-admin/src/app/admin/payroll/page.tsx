@@ -23,7 +23,9 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
   // Approval always covers the whole month (both categories), even when a tab filter is on.
   const full = category ? await monthlyPayroll(month) : p;
   const run = p.run;
-  const actions = session?.user?.role ? allowedActions(run.status, session.user.role) : [];
+  const openNoteCount = run.remarks.filter((r) => r.status === "open").length;
+  // Approve appears only when nothing is left open (a submitted month is checked when it is approved).
+  const actions = (session?.user?.role ? allowedActions(run.status, session.user.role) : []).filter((a) => !(a === "approve" && run.status !== "submitted" && openNoteCount > 0));
   const rows = onlyWorked ? p.rows.filter((r) => r.days > 0) : p.rows;
   const role = session?.user?.role ?? "";
   const reviewing = run.status === "submitted" || run.status === "rejected";
@@ -74,6 +76,15 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
                 <div key={t}>{t}</div>
               ))}
               {run.status === "draft" && <div>Accounts prepares the month, then submits it to the CEO for approval.</div>}
+              {run.status === "rejected" && (
+                <div>
+                  {openNoteCount > 0
+                    ? `${openNoteCount} note(s) still open. Accounts fixes them and marks each one done.`
+                    : role === "super_admin"
+                      ? "All notes are done. You can approve now, or wait for Accounts to resubmit."
+                      : "All notes are done. Resubmit for approval."}
+                </div>
+              )}
             </div>
             {run.note && run.status === "draft" && (
               <div className="flex items-start gap-2 rounded-xl bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-400">
@@ -82,7 +93,7 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
             )}
           </div>
           <div className="flex flex-wrap gap-2">
-            <PayrollWorkflow month={month} label={p.label} actions={actions} total={fmtRupees(full.totals.payableAmount)} />
+            <PayrollWorkflow month={month} label={p.label} actions={actions} status={run.status} total={fmtRupees(full.totals.payableAmount)} />
           </div>
         </div>
       </Card>

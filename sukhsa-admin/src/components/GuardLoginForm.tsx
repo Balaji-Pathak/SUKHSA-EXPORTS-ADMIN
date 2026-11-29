@@ -46,7 +46,7 @@ export function GuardLoginForm() {
       <button
         type="submit"
         disabled={pending}
-        className="w-full rounded-xl bg-brand px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-60"
+        className="w-full rounded-xl bg-brand px-4 py-3 text-sm font-semibold text-on-brand shadow-sm transition hover:opacity-90 disabled:opacity-60"
       >
         {pending ? "Signing in…" : "Sign in to Gate Desk"}
       </button>

@@ -18,7 +18,9 @@ const META: Record<Action, { label: string; icon: typeof Send; cls: string; conf
 };
 
 /** The buttons for the next step of a month's payroll. The server decides which actions this person may take. */
-export function PayrollWorkflow({ month, label, actions, total }: { month: string; label: string; actions: Action[]; total: string }) {
+export function PayrollWorkflow({ month, label, actions, total, status }: { month: string; label: string; actions: Action[]; total: string; status?: string }) {
+  // Same action, clearer words for where the month is.
+  const labelFor = (a: Action) => (a === "submit" && status === "rejected" ? "Resubmit for approval" : META[a].label);
   const router = useRouter();
   const [current, setCurrent] = useState<Action | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -47,11 +49,11 @@ export function PayrollWorkflow({ month, label, actions, total }: { month: strin
         const Icon = META[a].icon;
         return (
           <button key={a} type="button" onClick={() => { setError(null); setCurrent(a); }} className={META[a].cls}>
-            <Icon className="size-4" /> {META[a].label}
+            <Icon className="size-4" /> {labelFor(a)}
           </button>
         );
       })}
-      <Modal open={!!current} onClose={() => setCurrent(null)} title={m ? `${m.label} · ${label}` : ""}>
+      <Modal open={!!current} onClose={() => setCurrent(null)} title={current ? `${labelFor(current)} · ${label}` : ""}>
         {m && (
           <form action={run} className="space-y-4">
             <p className="text-sm text-ink-soft">{m.confirm}</p>
@@ -68,7 +70,7 @@ export function PayrollWorkflow({ month, label, actions, total }: { month: strin
             <FormError message={error} />
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setCurrent(null)} className={btn.secondary}>Cancel</button>
-              <button type="submit" disabled={pending} className={btn.primary}>{pending ? "Saving…" : m.label}</button>
+              <button type="submit" disabled={pending} className={btn.primary}>{pending ? "Saving…" : labelFor(current!)}</button>
             </div>
           </form>
         )}

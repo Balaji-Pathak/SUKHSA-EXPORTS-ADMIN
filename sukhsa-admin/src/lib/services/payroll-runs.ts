@@ -4,9 +4,10 @@ import { z } from "zod";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type Employee, type PayrollRemark, type PayrollRun, type PayrollRunStatus } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
-import { monthLabel } from "@/lib/dates";
+import { fmtRupees, monthLabel } from "@/lib/dates";
 import { monthlyPayroll } from "./payroll";
 import { logChange } from "./audit";
+import { notifyRoles } from "./notifications";
 import { STATUS_LABEL } from "./locks";
 
 export const runAction = z.object({
@@ -17,8 +18,10 @@ export type RunAction = z.infer<typeof runAction>["action"];
 
 /** Who may do what, from which status. */
 const RULES: Record<RunAction, { from: PayrollRunStatus[]; to: PayrollRunStatus; roles: Actor["role"][]; needsNote?: boolean }> = {
-  submit: { from: ["draft", "rejected"], to: "submitted", roles: ["admin", "super_admin"] },
-  approve: { from: ["submitted"], to: "approved", roles: ["super_admin"] },
+  // Accounts prepares and submits; the CEO never needs to "submit" to themselves.
+  submit: { from: ["draft", "rejected"], to: "submitted", roles: ["admin"] },
+  // The CEO approves a submitted month, or approves directly once all their notes are done (or on a draft).
+  approve: { from: ["submitted", "rejected", "draft"], to: "approved", roles: ["super_admin"] },
   // "Request changes": the month stays unapproved and becomes editable for Accounts.
   reject: { from: ["submitted"], to: "rejected", roles: ["super_admin"], needsNote: true },
   mark_paid: { from: ["approved"], to: "paid", roles: ["admin", "super_admin"] },
@@ -46,24 +49,31 @@ export async function transitionRun(month: string, action: RunAction, note: stri
   }
 
   const p = await monthlyPayroll(month);
-  if (action === "submit") {
+  // Submitting, or approving a month that wasn't submitted, needs a clean month.
+  if (action === "submit" || (action === "approve" && current !== "submitted")) {
     const open = ((await col.findOne({ _id: month }))?.remarks ?? []).filter((r) => r.status === "open").length;
-    if (open) throw new ApiError(400, `${open} CEO note(s) are still open. Fix them and mark each one done before resubmitting.`);
-    if (p.totals.openShifts > 0) throw new ApiError(400, `${p.totals.openShifts} shift(s) in ${monthLabel(month)} have no Out time. Fix them in Attendance before submitting.`);
+    if (open) throw new ApiError(400, `${open} CEO note(s) are still open. They must be marked done first.`);
+    if (p.totals.openShifts > 0) throw new ApiError(400, `${p.totals.openShifts} shift(s) in ${monthLabel(month)} have no Out time. Fix them in Attendance first.`);
     if (p.totals.payableAmount <= 0) throw new ApiError(400, `Nothing is payable in ${monthLabel(month)}`);
   }
   const stamp = { by: actor.email, at: new Date(), total: p.totals.payableAmount, employees: p.rows.filter((r) => r.days > 0).length };
+  // Hourly rates are frozen with the month, so a later rate change never alters a submitted/approved/paid month.
+  const rates = Object.fromEntries(p.rows.map((r) => [r.employeeId, r.hourlyRate]));
   const set: Partial<PayrollRun> = { status: rule.to, updatedAt: new Date(), note: note ?? null };
-  if (action === "submit") Object.assign(set, { submitted: stamp, approved: null, paid: null });
+  if (action === "submit") Object.assign(set, { submitted: stamp, approved: null, paid: null, rates });
   if (action === "approve") {
-    const submittedTotal = (await col.findOne({ _id: month }))?.submitted?.total;
-    if (submittedTotal !== undefined && Math.abs(submittedTotal - p.totals.payableAmount) > 0.005) {
-      throw new ApiError(409, "The totals changed after submission. Send it back so the Admin can re-check and submit again.");
+    if (current === "submitted") {
+      const submittedTotal = (await col.findOne({ _id: month }))?.submitted?.total;
+      if (submittedTotal !== undefined && Math.abs(submittedTotal - p.totals.payableAmount) > 0.005) {
+        throw new ApiError(409, "The totals changed after submission. Request changes so Accounts can re-check and submit again.");
+      }
+    } else {
+      Object.assign(set, { rates });
     }
     set.approved = stamp;
   }
   if (action === "mark_paid") set.paid = stamp;
-  if (action === "reopen") Object.assign(set, { approved: null, paid: null });
+  if (action === "reopen") Object.assign(set, { approved: null, paid: null, rates: null });
 
   // "Request changes" with a written note also files it as an open month-level note for Accounts.
   const push: Record<string, unknown> = { events: { action, by: actor.email, role: actor.role, at: new Date(), note: note ?? null, total: p.totals.payableAmount } };
@@ -76,6 +86,16 @@ export async function transitionRun(month: string, action: RunAction, note: stri
     reason: note,
     changes: { status: { from: current, to: rule.to }, "total ₹": { from: null, to: p.totals.payableAmount } },
   });
+  // Tell the person who acts next. Clicking opens this month's payroll.
+  const label = monthLabel(month);
+  const link = `/admin/payroll?month=${month}`;
+  const amount = fmtRupees(p.totals.payableAmount);
+  const quoted = note ? ` · "${note}"` : "";
+  if (action === "submit") await notifyRoles(["super_admin"], { kind: "payroll.submitted", title: `${label} payroll is waiting for your approval`, body: `${amount} for ${stamp.employees} staff${quoted}`, link }, actor);
+  if (action === "approve") await notifyRoles(["admin"], { kind: "payroll.approved", title: `${label} payroll approved: ready to pay`, body: `${amount}${quoted}`, link }, actor);
+  if (action === "reject") await notifyRoles(["admin"], { kind: "payroll.changes", title: `CEO requested changes to ${label} payroll`, body: note ?? null, link: `${link}#notes` }, actor);
+  if (action === "mark_paid") await notifyRoles(["super_admin"], { kind: "payroll.paid", title: `${label} payroll marked as paid`, body: amount, link }, actor);
+  if (action === "reopen") await notifyRoles(["admin"], { kind: "payroll.reopened", title: `CEO reopened ${label} payroll`, body: note ?? null, link }, actor);
   return db.collection<PayrollRun>(COLLECTIONS.payrollRuns).findOne({ _id: month });
 }
 
@@ -148,6 +168,16 @@ export async function addRemark(month: string, input: z.infer<typeof remarkInput
     reason: input.text,
     changes: { about: { from: null, to: emp ? `${emp.empCode}${input.date ? ` on ${input.date}` : ""}` : "whole month" } },
   });
+  await notifyRoles(
+    ["admin"],
+    {
+      kind: "payroll.note",
+      title: `CEO note on ${monthLabel(month)} payroll`,
+      body: `${emp ? `${emp.empCode} ${emp.name}${input.date ? `, ${input.date}` : ""}: ` : ""}${input.text}`,
+      link: `/admin/payroll?month=${month}#notes`,
+    },
+    actor,
+  );
   return remark;
 }
 
@@ -182,5 +212,17 @@ export async function updateRemark(month: string, id: string, input: z.infer<typ
     );
   }
   await logChange(actor, { action: `payroll.note_${input.action}`, entity: "payroll", entityId: month, reason: input.reply ?? remark.text });
+  if (input.action === "done") {
+    await notifyRoles(
+      ["super_admin"],
+      {
+        kind: "payroll.note_done",
+        title: `Accounts fixed a note on ${monthLabel(month)} payroll`,
+        body: `${remark.empCode ? `${remark.empCode} ${remark.employeeName ?? ""}: ` : ""}${input.reply || remark.text}`,
+        link: `/admin/payroll?month=${month}#notes`,
+      },
+      actor,
+    );
+  }
   return { id, action: input.action };
 }

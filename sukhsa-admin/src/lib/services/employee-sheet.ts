@@ -1,6 +1,6 @@
 import "server-only";
 import { getDb } from "@/lib/mongodb";
-import { COLLECTIONS, type AttendanceRecord, type Employee, type MonthlyTheka } from "@/lib/schema";
+import { COLLECTIONS, type AttendanceRecord, type Employee, type MonthlyTheka, type PayrollRun } from "@/lib/schema";
 import { calculateMonth, dayPayable, minutesToHours } from "@/lib/payroll";
 import { dayLabel, monthLabel } from "@/lib/dates";
 import { notFound } from "@/lib/api/errors";
@@ -23,10 +23,18 @@ export async function employeeSheet(employeeId: string, month?: string) {
   for (const r of records) byMonth.set(r.month, [...(byMonth.get(r.month) ?? []), r]);
   for (const m of thekaBy.keys()) if (!byMonth.has(m)) byMonth.set(m, []);
 
+  // Months already submitted / approved / paid keep the rate they were submitted with.
+  const runs = await db
+    .collection<PayrollRun>(COLLECTIONS.payrollRuns)
+    .find({ _id: { $in: [...byMonth.keys()] }, status: { $in: ["submitted", "approved", "paid"] } }, { projection: { rates: 1 } })
+    .toArray();
+  const frozen = new Map(runs.map((r) => [r._id, r.rates?.[employeeId]]));
+  const rateFor = (m: string) => frozen.get(m) ?? emp.hourlyRate;
+
   const summarize = (m: string) => {
     const recs = byMonth.get(m) ?? [];
     const done = recs.filter((r) => r.calc).map((r) => r.calc!);
-    const s = calculateMonth(m, done, thekaBy.get(m) ?? 0, emp.hourlyRate);
+    const s = calculateMonth(m, done, thekaBy.get(m) ?? 0, rateFor(m));
     return {
       month: m,
       label: monthLabel(m),
@@ -60,7 +68,7 @@ export async function employeeSheet(employeeId: string, month?: string) {
         present: r.calc?.presentDays ?? null,
         overtimeHours: r.calc ? minutesToHours(r.calc.overtimeMinutes ?? 0) : null,
         normalHours: r.calc ? minutesToHours(r.calc.hMinutes) : null,
-        payable: r.calc ? dayPayable(r.calc.netMinutes, emp.hourlyRate) : null,
+        payable: r.calc ? dayPayable(r.calc.netMinutes, rateFor(selected)) : null,
         status: r.status,
         isSunday: r.calc?.isSunday ?? false,
         isOvernight: r.calc?.isOvernight ?? false,
@@ -68,7 +76,7 @@ export async function employeeSheet(employeeId: string, month?: string) {
     : [];
 
   return {
-    employee: { id: emp._id, empCode: emp.empCode, name: emp.name, department: emp.department, category: emp.category, hourlyRate: emp.hourlyRate },
+    employee: { id: emp._id, empCode: emp.empCode, name: emp.name, department: emp.department, category: emp.category, hourlyRate: selected ? rateFor(selected) : emp.hourlyRate },
     months,
     month: selected,
     summary: selected ? (months.find((m) => m.month === selected) ?? summarize(selected)) : null,

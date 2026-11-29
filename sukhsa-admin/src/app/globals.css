@@ -11,6 +11,7 @@
   --line: #e3e0d8;
   --brand: #0f6b5c; /* deep teal */
   --brand-soft: #dcefe9;
+  --on-brand: #ffffff; /* text on the brand colour (buttons, active menu) */
   --accent: #d98e04; /* export amber */
   --accent-soft: #fbefd6;
   --glass: rgba(255, 255, 255, 0.72);
@@ -30,6 +31,7 @@
     --line: #223049;
     --brand: #3cc4a6;
     --brand-soft: #123a35;
+    --on-brand: #05241f; /* dark text on the light teal used in dark mode */
     --accent: #f5b544;
     --accent-soft: #3a2c10;
     --glass: rgba(17, 26, 43, 0.72);
@@ -48,6 +50,7 @@
   --color-line: var(--line);
   --color-brand: var(--brand);
   --color-brand-soft: var(--brand-soft);
+  --color-on-brand: var(--on-brand);
   --color-accent: var(--accent);
   --color-accent-soft: var(--accent-soft);
   --color-glass: var(--glass);

@@ -4,6 +4,7 @@ import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type Employee, type User } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { logChange } from "./audit";
+import { notifyUser } from "./notifications";
 
 /**
  * Teams: each employee can belong to one supervisor (employees.supervisorId).
@@ -55,6 +56,14 @@ export async function setTeam(supervisorId: string, employeeIds: string[], actor
       entityId: supervisorId,
       changes: { "team size": { from: before.length, to: employeeIds.length }, added: { from: null, to: added.length }, removed: { from: null, to: removed.length } },
     });
+  }
+  if (added.length || removed.length) {
+    await notifyUser(supervisorId, {
+      kind: "team.updated",
+      title: "Your team was updated",
+      body: `${added.length} added, ${removed.length} removed · ${employeeIds.length} worker(s) in your team now`,
+      link: "/supervisor",
+    }, actor);
   }
   return { supervisorId, teamSize: employeeIds.length, added: added.length, removed: removed.length };
 }

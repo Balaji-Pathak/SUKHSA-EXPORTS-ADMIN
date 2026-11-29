@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { signOutAction } from "@/app/actions";
+import { NotificationBell } from "./NotificationBell";
 import type { AppRole } from "@/lib/access";
 
 type Item = { href: string; label: string; short?: string; icon: LucideIcon; exact?: boolean; badge?: string };
@@ -124,12 +125,12 @@ export function AppFrame({ user, badges = {}, children }: { user: FrameUser; bad
                     href={i.href}
                     aria-current={on ? "page" : undefined}
                     className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${
-                      on ? "bg-brand text-white shadow-sm" : "text-ink-soft hover:bg-surface-2 hover:text-ink"
+                      on ? "bg-brand text-on-brand shadow-sm" : "text-ink-soft hover:bg-surface-2 hover:text-ink"
                     }`}
                   >
                     <i.icon className="size-[18px] shrink-0" />
                     <span className="flex-1">{i.label}</span>
-                    {count(i.badge ? badges[i.badge] : 0, on ? "bg-white text-brand" : "")}
+                    {count(i.badge ? badges[i.badge] : 0, on ? "bg-on-brand! text-brand!" : "")}
                   </Link>
                 </li>
               );
@@ -157,6 +158,7 @@ export function AppFrame({ user, badges = {}, children }: { user: FrameUser; bad
             <Logo priority />
           </div>
           <div className="flex items-center gap-2.5">
+            <NotificationBell />
             <div className="hidden text-right leading-tight sm:block">
               <div className="max-w-48 truncate text-sm font-semibold text-ink">{user.name ?? user.email}</div>
               <div className="text-xs text-ink-faint">{ROLE_NAME[user.role]}</div>
@@ -199,7 +201,7 @@ export function AppFrame({ user, badges = {}, children }: { user: FrameUser; bad
                       title={i.label}
                       aria-current={on ? "page" : undefined}
                       className={`relative mb-1 flex flex-col items-center gap-1 rounded-xl px-1 py-2.5 text-center transition ${
-                        on ? "bg-brand text-white shadow-sm" : "text-ink-soft hover:bg-surface-2 hover:text-ink"
+                        on ? "bg-brand text-on-brand shadow-sm" : "text-ink-soft hover:bg-surface-2 hover:text-ink"
                       }`}
                     >
                       <i.icon className="size-5" />

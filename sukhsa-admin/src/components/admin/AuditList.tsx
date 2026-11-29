@@ -19,6 +19,7 @@ const ACTION_LABEL: Record<string, string> = {
   "attendance.create": "Added attendance",
   "attendance.correct": "Corrected attendance",
   "attendance.delete": "Deleted attendance",
+  "attendance.build_month": "Built monthly attendance",
   "payroll.submit": "Submitted payroll for approval",
   "payroll.approve": "Approved payroll",
   "payroll.reject": "CEO requested changes",
