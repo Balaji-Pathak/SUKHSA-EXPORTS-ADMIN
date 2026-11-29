@@ -77,7 +77,8 @@ export async function transitionRun(month: string, action: RunAction, note: stri
 
   // "Request changes" with a written note also files it as an open month-level note for Accounts.
   const push: Record<string, unknown> = { events: { action, by: actor.email, role: actor.role, at: new Date(), note: note ?? null, total: p.totals.payableAmount } };
-  if (action === "reject" && note) push.remarks = newRemark({ text: note }, null, actor);
+  const filed = action === "reject" && note ? newRemark({ text: note }, null, actor) : null;
+  if (filed) push.remarks = filed;
   await col.updateOne({ _id: month }, { $set: set, $push: push }, { upsert: true });
   await logChange(actor, {
     action: `payroll.${action}`,
@@ -93,7 +94,7 @@ export async function transitionRun(month: string, action: RunAction, note: stri
   const quoted = note ? ` · "${note}"` : "";
   if (action === "submit") await notifyRoles(["super_admin"], { kind: "payroll.submitted", title: `${label} payroll is waiting for your approval`, body: `${amount} for ${stamp.employees} staff${quoted}`, link }, actor);
   if (action === "approve") await notifyRoles(["admin"], { kind: "payroll.approved", title: `${label} payroll approved: ready to pay`, body: `${amount}${quoted}`, link }, actor);
-  if (action === "reject") await notifyRoles(["admin"], { kind: "payroll.changes", title: `CEO requested changes to ${label} payroll`, body: note ?? null, link: `${link}#notes` }, actor);
+  if (action === "reject") await notifyRoles(["admin"], { kind: "payroll.changes", title: `CEO requested changes to ${label} payroll`, body: note ?? null, link: `${link}#${filed ? `note-${filed.id}` : "notes"}` }, actor);
   if (action === "mark_paid") await notifyRoles(["super_admin"], { kind: "payroll.paid", title: `${label} payroll marked as paid`, body: amount, link }, actor);
   if (action === "reopen") await notifyRoles(["admin"], { kind: "payroll.reopened", title: `CEO reopened ${label} payroll`, body: note ?? null, link }, actor);
   return db.collection<PayrollRun>(COLLECTIONS.payrollRuns).findOne({ _id: month });
@@ -174,7 +175,7 @@ export async function addRemark(month: string, input: z.infer<typeof remarkInput
       kind: "payroll.note",
       title: `CEO note on ${monthLabel(month)} payroll`,
       body: `${emp ? `${emp.empCode} ${emp.name}${input.date ? `, ${input.date}` : ""}: ` : ""}${input.text}`,
-      link: `/admin/payroll?month=${month}#notes`,
+      link: `/admin/payroll?month=${month}#note-${remark.id}`,
     },
     actor,
   );
@@ -219,7 +220,7 @@ export async function updateRemark(month: string, id: string, input: z.infer<typ
         kind: "payroll.note_done",
         title: `Accounts fixed a note on ${monthLabel(month)} payroll`,
         body: `${remark.empCode ? `${remark.empCode} ${remark.employeeName ?? ""}: ` : ""}${input.reply || remark.text}`,
-        link: `/admin/payroll?month=${month}#notes`,
+        link: `/admin/payroll?month=${month}#note-${id}`,
       },
       actor,
     );

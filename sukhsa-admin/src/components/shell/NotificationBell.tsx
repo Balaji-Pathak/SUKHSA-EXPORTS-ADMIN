@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createPortal } from "react-dom";
-import { BadgeCheck, Banknote, Bell, CheckCheck, MessageSquareWarning, RotateCcw, Send, StickyNote, Users, type LucideIcon } from "lucide-react";
+import { BadgeCheck, Banknote, Bell, CheckCheck, MessageSquareWarning, RotateCcw, Send, StickyNote, Users, X, type LucideIcon } from "lucide-react";
 
 interface Item {
   id: string;
@@ -49,7 +49,9 @@ export function NotificationBell() {
   const router = useRouter();
   const [inbox, setInbox] = useState<Inbox>({ unread: 0, items: [] });
   const [open, setOpen] = useState(false);
-  const [toast, setToast] = useState<Item | null>(null);
+  const [toast, setToast] = useState<{ item: Item; more: number; key: number } | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const [paused, setPaused] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const seen = useRef<Set<string> | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -64,8 +66,12 @@ export function NotificationBell() {
       setNow(Date.now());
       // Pop up the newest unread item that arrived since the last check (not on first load).
       if (seen.current) {
-        const fresh = data.items.find((i) => !i.read && !seen.current!.has(i.id));
-        if (fresh) setToast(fresh);
+        const fresh = data.items.filter((i) => !i.read && !seen.current!.has(i.id));
+        if (fresh.length) {
+          setLeaving(false);
+          setPaused(false);
+          setToast({ item: fresh[0], more: fresh.length - 1, key: Date.now() });
+        }
       }
       seen.current = new Set(data.items.map((i) => i.id));
     } catch {
@@ -93,11 +99,14 @@ export function NotificationBell() {
     document.title = inbox.unread ? `(${inbox.unread}) ${baseTitle.current}` : baseTitle.current;
   }, [inbox.unread]);
 
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 6000);
-    return () => clearTimeout(t);
-  }, [toast]);
+  /** Slide the pop-up out to the left, then remove it. */
+  const dismiss = useCallback(() => {
+    setLeaving(true);
+    setTimeout(() => {
+      setToast(null);
+      setLeaving(false);
+    }, 320);
+  }, []);
 
   // Close the list on outside click / Escape.
   useEffect(() => {
@@ -120,11 +129,15 @@ export function NotificationBell() {
     await fetch("/api/v1/notifications", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(ids ? { ids } : {}) }).catch(() => {});
   };
 
+  /** Open the exact place: the page, and (for notes) the specific note, which then highlights itself. */
   const go = (i: Item) => {
     setOpen(false);
     setToast(null);
     if (!i.read) markRead([i.id]);
     router.push(i.link);
+    const hash = i.link.split("#")[1];
+    // Same page: Next.js doesn't fire "hashchange", so tell the page which item to show.
+    if (hash) setTimeout(() => window.dispatchEvent(new CustomEvent("sukhsa:focus", { detail: hash })), 350);
   };
 
   const iconFor = (kind: string) => ICON[kind] ?? { Icon: Bell, cls: "bg-surface-2 text-ink-soft" };
@@ -192,28 +205,69 @@ export function NotificationBell() {
         </div>
       )}
 
-      {/* Drawn on <body>: the top bar's blur would otherwise trap this "fixed" pop-up inside the 64px bar. */}
+      {/*
+        Live pop-up, at the TOP of the screen (full width on phones, top-right on larger screens) so it is never missed.
+        Stays 5 s with a countdown bar, pauses while hovered, then slides away to the left.
+        Drawn on <body>: the top bar's blur would otherwise trap a "fixed" element inside the 64px bar.
+      */}
       {toast && !open && typeof document !== "undefined" && createPortal(
-        <button
-          type="button"
-          onClick={() => go(toast)}
+        <div
+          key={toast.key}
           role="status"
-          className="animate-rise fixed bottom-5 right-4 z-50 flex w-[min(24rem,calc(100vw-2rem))] gap-3 rounded-2xl border border-line bg-surface p-4 text-left shadow-soft"
+          aria-live="polite"
+          onMouseEnter={() => setPaused(true)}
+          onMouseLeave={() => setPaused(false)}
+          onFocus={() => setPaused(true)}
+          onBlur={() => setPaused(false)}
+          className={`group fixed inset-x-3 top-[72px] z-[60] mx-auto max-w-md sm:inset-x-auto sm:right-5 sm:mx-0 sm:w-[24rem] ${leaving ? "animate-toast-out" : "animate-toast-in"}`}
         >
-          {(() => {
-            const { Icon, cls } = iconFor(toast.kind);
-            return (
-              <span className={`grid size-9 shrink-0 place-items-center rounded-xl ${cls}`}>
-                <Icon className="size-4" />
+          <div className="relative overflow-hidden rounded-2xl border border-line bg-surface shadow-[0_12px_40px_-8px_rgba(15,27,45,0.35)] ring-1 ring-black/5">
+            <button type="button" onClick={() => go(toast.item)} className="flex w-full gap-3 p-4 pr-10 text-left">
+              {(() => {
+                const { Icon, cls } = iconFor(toast.item.kind);
+                return (
+                  <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${cls}`}>
+                    <Icon className="size-5" />
+                  </span>
+                );
+              })()}
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-bold leading-snug text-ink">{toast.item.title}</span>
+                {toast.item.body && <span className="mt-0.5 line-clamp-2 block text-xs text-ink-soft">{toast.item.body}</span>}
+                <span className="mt-1.5 flex items-center gap-3 text-[11px]">
+                  <span className="font-bold text-brand">Open →</span>
+                  {toast.item.actor && <span className="truncate text-ink-faint">from {toast.item.actor}</span>}
+                </span>
               </span>
-            );
-          })()}
-          <span className="min-w-0">
-            <span className="block text-sm font-semibold text-ink">{toast.title}</span>
-            {toast.body && <span className="mt-0.5 line-clamp-2 block text-xs text-ink-soft">{toast.body}</span>}
-            <span className="mt-1 block text-[11px] font-semibold text-brand">Open</span>
-          </span>
-        </button>,
+            </button>
+            {toast.more > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setToast(null);
+                  setOpen(true);
+                }}
+                className="block w-full border-t border-line bg-surface-2/60 px-4 py-1.5 text-left text-xs font-semibold text-ink-soft hover:text-ink"
+              >
+                +{toast.more} more notification{toast.more > 1 ? "s" : ""} · see all
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={dismiss}
+              className="absolute right-2 top-2 grid size-7 place-items-center rounded-lg text-ink-faint hover:bg-surface-2 hover:text-ink"
+              aria-label="Dismiss notification"
+            >
+              <X className="size-4" />
+            </button>
+            {/* Countdown: when it runs out the pop-up leaves; hovering pauses it. */}
+            <span
+              className="animate-toast-timer absolute bottom-0 left-0 h-[3px] w-full origin-left bg-brand"
+              style={{ animationPlayState: paused ? "paused" : "running" }}
+              onAnimationEnd={dismiss}
+            />
+          </div>
+        </div>,
         document.body,
       )}
     </div>

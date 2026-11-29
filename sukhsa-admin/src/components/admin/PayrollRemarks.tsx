@@ -157,7 +157,7 @@ export function RemarksPanel({
       ) : (
         <ul className="divide-y divide-line">
           {list.map((r) => (
-            <li key={r.id} className={`px-5 py-3.5 ${r.status === "done" ? "opacity-70" : ""}`}>
+            <li key={r.id} id={`note-${r.id}`} className={`scroll-mt-24 px-5 py-3.5 ${r.status === "done" ? "opacity-70" : ""}`}>
               <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2 text-xs">

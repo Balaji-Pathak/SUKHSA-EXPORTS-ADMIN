@@ -23,6 +23,7 @@ import {
 import { Logo } from "@/components/Logo";
 import { signOutAction } from "@/app/actions";
 import { NotificationBell } from "./NotificationBell";
+import { FocusOnHash } from "./FocusOnHash";
 import type { AppRole } from "@/lib/access";
 
 type Item = { href: string; label: string; short?: string; icon: LucideIcon; exact?: boolean; badge?: string };
@@ -215,7 +216,10 @@ export function AppFrame({ user, badges = {}, children }: { user: FrameUser; bad
           </nav>
         </aside>
 
-        <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">{children}</main>
+        <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
+          <FocusOnHash />
+          {children}
+        </main>
       </div>
 
       {/* Phone drawer */}
