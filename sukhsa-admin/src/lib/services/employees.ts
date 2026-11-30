@@ -7,6 +7,7 @@ import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { MONTH_RE } from "@/lib/dates";
 import { diff, logChange } from "./audit";
 import { assertMonthOpen } from "./locks";
+import { notifyTeamChange } from "./teams";
 
 // ---------- validation ----------
 
@@ -30,6 +31,8 @@ const employeeFields = {
   basicPay: money2(1000000),
   fatherName: z.string().trim().max(120),
   active: z.boolean(),
+  /** Supervisor whose team this worker is in (users._id), or null for no team. */
+  supervisorId: z.string().min(1).nullable(),
 };
 
 /** New employee: missing optional fields get their defaults. */
@@ -40,6 +43,7 @@ export const employeeInput = z.object({
   basicPay: employeeFields.basicPay.optional(),
   fatherName: employeeFields.fatherName.optional(),
   active: employeeFields.active.default(true),
+  supervisorId: employeeFields.supervisorId.optional(),
 });
 /** Edit: only the fields sent are changed (no defaults, so Deactivate never resets Department / Break). */
 export const employeePatch = z.object(employeeFields).partial();
@@ -113,7 +117,15 @@ export async function getThekaForEmployee(employeeId: string) {
 
 // ---------- writes ----------
 
+async function assertSupervisor(supervisorId: string | null | undefined) {
+  if (!supervisorId) return;
+  const db = await getDb();
+  const sup = await db.collection(COLLECTIONS.users).findOne({ _id: supervisorId as never, role: "supervisor" });
+  if (!sup) throw new ApiError(400, "That supervisor no longer exists. Refresh and choose again.");
+}
+
 export async function createEmployee(input: EmployeeInput, actor: Actor) {
+  await assertSupervisor(input.supervisorId);
   const db = await getDb();
   const now = new Date();
   const doc: Employee = {
@@ -125,6 +137,7 @@ export async function createEmployee(input: EmployeeInput, actor: Actor) {
   };
   await db.collection<Employee>(COLLECTIONS.employees).insertOne(doc).catch(codeTaken(input.empCode));
   await logChange(actor, { action: "employee.create", entity: "employee", entityId: doc._id, changes: diff(null, doc) });
+  if (doc.supervisorId) await notifyTeamChange(doc.supervisorId, [doc._id], [], actor);
   return doc;
 }
 
@@ -133,6 +146,7 @@ export async function updateEmployee(id: string, patch: Partial<EmployeeInput>, 
   const col = db.collection<Employee>(COLLECTIONS.employees);
   const before = await col.findOne({ _id: id });
   if (!before) throw notFound("Employee");
+  if (patch.supervisorId !== undefined && patch.supervisorId !== (before.supervisorId ?? null)) await assertSupervisor(patch.supervisorId);
 
   const set: Partial<Employee> = { ...patch, updatedAt: new Date() };
   if (patch.category) set.companyCategory = CATEGORY_LABEL[patch.category];
@@ -143,6 +157,11 @@ export async function updateEmployee(id: string, patch: Partial<EmployeeInput>, 
   if (Object.keys(changes).length) {
     const action = patch.active === false && before.active ? "employee.deactivate" : patch.active === true && !before.active ? "employee.reactivate" : "employee.update";
     await logChange(actor, { action, entity: "employee", entityId: id, changes });
+  }
+  // Team change from the employee form: tell the new and the old supervisor.
+  if (patch.supervisorId !== undefined && patch.supervisorId !== (before.supervisorId ?? null)) {
+    if (patch.supervisorId) await notifyTeamChange(patch.supervisorId, [id], [], actor);
+    if (before.supervisorId) await notifyTeamChange(before.supervisorId, [], [id], actor);
   }
   // empCode is copied onto attendance for display; keep it current.
   if (patch.empCode && patch.empCode !== before.empCode) {

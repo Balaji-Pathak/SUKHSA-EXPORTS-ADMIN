@@ -129,6 +129,12 @@ export function NotificationBell() {
     await fetch("/api/v1/notifications", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(ids ? { ids } : {}) }).catch(() => {});
   };
 
+  /** Remove every notification from this person's bell (only their own). */
+  const clearAll = async () => {
+    setInbox({ unread: 0, items: [] });
+    await fetch("/api/v1/notifications", { method: "DELETE" }).catch(() => {});
+  };
+
   /** Open the exact place: the page, and (for notes) the specific note, which then highlights itself. */
   const go = (i: Item) => {
     setOpen(false);
@@ -166,11 +172,18 @@ export function NotificationBell() {
         <div className="fixed inset-x-2 top-[68px] z-50 overflow-hidden rounded-2xl border border-line bg-surface shadow-soft sm:absolute sm:inset-x-auto sm:right-0 sm:top-12 sm:w-[24rem]">
           <div className="flex items-center justify-between border-b border-line px-4 py-3">
             <span className="text-sm font-bold text-ink">Notifications</span>
-            {inbox.unread > 0 && (
-              <button type="button" onClick={() => markRead()} className="text-xs font-semibold text-brand hover:underline">
-                Mark all as read
-              </button>
-            )}
+            <span className="flex items-center gap-3">
+              {inbox.unread > 0 && (
+                <button type="button" onClick={() => markRead()} className="text-xs font-semibold text-brand hover:underline">
+                  Mark all as read
+                </button>
+              )}
+              {inbox.items.length > 0 && (
+                <button type="button" onClick={clearAll} className="text-xs font-semibold text-ink-soft hover:text-red-600 hover:underline">
+                  Clear all
+                </button>
+              )}
+            </span>
           </div>
           {inbox.items.length === 0 ? (
             <div className="px-4 py-10 text-center text-sm text-ink-soft">

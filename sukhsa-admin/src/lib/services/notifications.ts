@@ -54,17 +54,35 @@ export async function notifyUser(userId: string, n: NewNotification, actor?: Act
   }
 }
 
-export async function listNotifications(userId: string, limit = 20) {
+/**
+ * Which notifications a role may see. Payroll talk is between Accounts (admin) and the CEO; supervisors only
+ * hear about their own team. Filtering on read also hides anything sent while the person had another role.
+ */
+export function kindsFilter(role: string | undefined): Record<string, unknown> {
+  if (role === "supervisor") return { kind: { $regex: "^team\\." } };
+  if (role === "admin" || role === "super_admin") return { kind: { $not: { $regex: "^team\\." } } };
+  return { kind: "__none__" };
+}
+
+export async function listNotifications(userId: string, role: string | undefined, limit = 20) {
   const db = await getDb();
   const col = db.collection<Notification>(COLLECTIONS.notifications);
+  const mine = { userId, ...kindsFilter(role) };
   const [items, unread] = await Promise.all([
-    col.find({ userId }).sort({ createdAt: -1 }).limit(Math.min(limit, 50)).toArray(),
-    col.countDocuments({ userId, readAt: null }),
+    col.find(mine).sort({ createdAt: -1 }).limit(Math.min(limit, 50)).toArray(),
+    col.countDocuments({ ...mine, readAt: null }),
   ]);
   return {
     unread,
     items: items.map((n) => ({ id: String(n._id), kind: n.kind, title: n.title, body: n.body ?? null, link: n.link, actor: n.actor ?? null, createdAt: n.createdAt, read: !!n.readAt })),
   };
+}
+
+/** Clear a person's bell: removes all of their own notifications (never anyone else's). */
+export async function clearAll(userId: string) {
+  const db = await getDb();
+  const res = await db.collection<Notification>(COLLECTIONS.notifications).deleteMany({ userId });
+  return { cleared: res.deletedCount };
 }
 
 /** Mark some (ids) or all of a person's notifications as read. Only ever touches their own. */

@@ -13,6 +13,31 @@ import { notifyUser } from "./notifications";
 
 export const teamInput = z.object({ employeeIds: z.array(z.string().min(1)).max(1000) });
 
+const names = (list: { empCode: string; name: string }[]) => {
+  const shown = list.slice(0, 4).map((e) => `${e.empCode} ${e.name}`).join(", ");
+  return list.length > 4 ? `${shown} and ${list.length - 4} more` : shown;
+};
+
+/** Tell a supervisor which workers joined or left their team. */
+export async function notifyTeamChange(supervisorId: string, addedIds: string[], removedIds: string[], actor: Actor) {
+  if (!addedIds.length && !removedIds.length) return;
+  const db = await getDb();
+  const emps = await db.collection<Employee>(COLLECTIONS.employees).find({ _id: { $in: [...addedIds, ...removedIds] } }, { projection: { empCode: 1, name: 1 } }).toArray();
+  const pick = (ids: string[]) => emps.filter((e) => ids.includes(e._id)).sort((a, b) => a.empCode.localeCompare(b.empCode));
+  const added = pick(addedIds);
+  const removed = pick(removedIds);
+  const size = await db.collection<Employee>(COLLECTIONS.employees).countDocuments({ supervisorId, active: true });
+  const w = (n: number) => `${n} worker${n === 1 ? "" : "s"}`;
+  const title =
+    added.length && removed.length
+      ? `Your team changed: ${w(added.length)} added, ${w(removed.length)} moved out`
+      : added.length
+        ? `${w(added.length)} added to your team`
+        : `${w(removed.length)} moved out of your team`;
+  const body = [added.length ? `Added: ${names(added)}` : "", removed.length ? `Moved out: ${names(removed)}` : "", `${w(size)} in your team now. Click to see your team.`].filter(Boolean).join(" · ");
+  await notifyUser(supervisorId, { kind: "team.updated", title, body, link: "/supervisor" }, actor);
+}
+
 export async function listSupervisors() {
   const db = await getDb();
   const [sups, counts] = await Promise.all([
@@ -43,6 +68,10 @@ export async function setTeam(supervisorId: string, employeeIds: string[], actor
   if (found !== employeeIds.length) throw new ApiError(400, "Some selected employees no longer exist. Refresh and try again.");
 
   const before = await teamEmployeeIds(supervisorId);
+  // workers taken from another supervisor's team: that supervisor is told too
+  const movedFrom = await emps
+    .find({ _id: { $in: employeeIds }, supervisorId: { $nin: [supervisorId, null] }, active: true }, { projection: { supervisorId: 1 } })
+    .toArray();
   const now = new Date();
   await emps.updateMany({ supervisorId, _id: { $nin: employeeIds } }, { $set: { supervisorId: null, updatedAt: now } });
   if (employeeIds.length) await emps.updateMany({ _id: { $in: employeeIds } }, { $set: { supervisorId, updatedAt: now } });
@@ -57,13 +86,9 @@ export async function setTeam(supervisorId: string, employeeIds: string[], actor
       changes: { "team size": { from: before.length, to: employeeIds.length }, added: { from: null, to: added.length }, removed: { from: null, to: removed.length } },
     });
   }
-  if (added.length || removed.length) {
-    await notifyUser(supervisorId, {
-      kind: "team.updated",
-      title: "Your team was updated",
-      body: `${added.length} added, ${removed.length} removed · ${employeeIds.length} worker(s) in your team now`,
-      link: "/supervisor",
-    }, actor);
-  }
+  await notifyTeamChange(supervisorId, added, removed, actor);
+  const lost = new Map<string, string[]>();
+  for (const m of movedFrom) if (m.supervisorId) lost.set(m.supervisorId, [...(lost.get(m.supervisorId) ?? []), m._id]);
+  for (const [other, ids] of lost) await notifyTeamChange(other, [], ids, actor);
   return { supervisorId, teamSize: employeeIds.length, added: added.length, removed: removed.length };
 }
