@@ -6,6 +6,7 @@ import { todayIST } from "@/lib/dates";
 import { compute } from "./attendance";
 import { assertMonthOpen } from "./locks";
 import { logChange } from "./audit";
+import { onGate } from "./work";
 
 /**
  * Guard Gate Desk (spec §4.5). One attendance record per employee per day.
@@ -106,7 +107,6 @@ export async function gateAction(employeeId: string, action: GateAction, actor: 
   const emp = await db.collection<Employee>(COLLECTIONS.employees).findOne({ _id: employeeId });
   if (!emp) throw notFound("Employee");
   if (!emp.active) throw new ApiError(400, `${emp.name} is inactive`);
-  if (actor.role === "supervisor" && emp.supervisorId !== actor.id) throw new ApiError(403, `${emp.name} is not in your team`);
 
   const now = Date.now();
   const today = todayIST();
@@ -140,6 +140,7 @@ export async function gateAction(employeeId: string, action: GateAction, actor: 
       throw err;
     }
     await logChange(actor, { action: "gate.in", entity: "attendance", entityId: doc._id, changes: { in: { from: null, to: doc.inTime } } });
+    await onGate(emp._id, "in", actor);
     return { state: "on_duty" as const, record: doc };
   }
 
@@ -150,6 +151,7 @@ export async function gateAction(employeeId: string, action: GateAction, actor: 
     if (open.isPaused) throw new ApiError(409, `${emp.name} is already on a break`);
     await att.updateOne({ _id: open._id }, { $set: { isPaused: true, pausedAtMs: now, updatedAt: new Date(now) } });
     await logChange(actor, { action: "gate.pause", entity: "attendance", entityId: open._id, changes: { pausedAt: { from: null, to: nowHHMM() } } });
+    await onGate(emp._id, "pause", actor);
     return { state: "paused" as const };
   }
 
@@ -161,6 +163,7 @@ export async function gateAction(employeeId: string, action: GateAction, actor: 
     if (!open.isPaused) throw new ApiError(409, `${emp.name} is not on a break`);
     await att.updateOne({ _id: open._id }, { $set: { isPaused: false, pausedAtMs: null, pausedSeconds, updatedAt: new Date(now) } });
     await logChange(actor, { action: "gate.resume", entity: "attendance", entityId: open._id, changes: { "away (min)": { from: Math.round((open.pausedSeconds ?? 0) / 60), to: Math.round(pausedSeconds / 60) } } });
+    await onGate(emp._id, "resume", actor);
     return { state: "on_duty" as const };
   }
 
@@ -171,6 +174,7 @@ export async function gateAction(employeeId: string, action: GateAction, actor: 
     { _id: open._id },
     { $set: { outTime, pausedSeconds, isPaused: false, pausedAtMs: null, calc, status, updatedAt: new Date(now) } },
   );
+  await onGate(emp._id, "out", actor);
   await logChange(actor, { action: "gate.out", entity: "attendance", entityId: open._id, changes: { out: { from: null, to: outTime }, "net (min)": { from: null, to: calc?.netMinutes ?? 0 } } });
   return { state: "done" as const, netMinutes: calc?.netMinutes ?? 0, status };
 }

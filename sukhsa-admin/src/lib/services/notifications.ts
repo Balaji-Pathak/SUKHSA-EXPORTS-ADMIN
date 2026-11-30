@@ -56,11 +56,12 @@ export async function notifyUser(userId: string, n: NewNotification, actor?: Act
 
 /**
  * Which notifications a role may see. Payroll talk is between Accounts (admin) and the CEO; supervisors only
- * hear about their own team. Filtering on read also hides anything sent while the person had another role.
+ * hear about work (over time, worker went home, taken over). Filtering on read also hides anything sent while
+ * the person had another role.
  */
 export function kindsFilter(role: string | undefined): Record<string, unknown> {
-  if (role === "supervisor") return { kind: { $regex: "^team\\." } };
-  if (role === "admin" || role === "super_admin") return { kind: { $not: { $regex: "^team\\." } } };
+  if (role === "supervisor") return { kind: { $regex: "^(team|work)\\." } };
+  if (role === "admin" || role === "super_admin") return { kind: { $not: { $regex: "^(team|work)\\." } } };
   return { kind: "__none__" };
 }
 

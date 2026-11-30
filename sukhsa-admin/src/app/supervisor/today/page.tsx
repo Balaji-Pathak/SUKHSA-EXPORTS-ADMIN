@@ -2,13 +2,12 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { ArrowRight, CheckCircle2, ClipboardList, Coffee, DoorOpen, LogIn, UserRound, Users } from "lucide-react";
 import { auth } from "@/auth";
-import { teamEmployeeIds } from "@/lib/services/teams";
 import { gateBoard } from "@/lib/services/gate";
 import { listAttendance } from "@/lib/services/attendance";
 import { currentMonthIST, dayLabel, fmtMinutes, monthLabel } from "@/lib/dates";
 import { Badge, Card, CardHeader, EmptyState, PageHeader, StatCard, btn, table } from "@/components/ui/ui";
 
-export const metadata: Metadata = { title: "Team today · Sukhsa Exports" };
+export const metadata: Metadata = { title: "Today at the gate · Sukhsa Exports" };
 export const dynamic = "force-dynamic";
 
 const STATE = {
@@ -22,9 +21,9 @@ const STATE = {
 export default async function SupervisorHome() {
   const session = await auth();
   const user = session!.user;
-  const team = await teamEmployeeIds(user.id);
   const month = currentMonthIST();
-  const [board, monthRecs] = await Promise.all([gateBoard(team), team.length ? listAttendance({ month }, team) : Promise.resolve([])]);
+  const [board, monthRecs] = await Promise.all([gateBoard(), listAttendance({ month })]);
+  const total = board.rows.length;
 
   const byEmp = new Map<string, { days: number; present: number; minutes: number }>();
   for (const r of monthRecs) {
@@ -39,10 +38,10 @@ export default async function SupervisorHome() {
   return (
     <div className="animate-rise space-y-6">
       <PageHeader
-        title="Team today"
+        title="Today at the gate"
         subtitle={`Hello, ${first} · ${dayLabel(board.today)}`}
         actions={
-          team.length ? (
+          total ? (
             <Link href="/gate" className={btn.primary}>
               <DoorOpen className="size-4" /> Open Gate Desk
             </Link>
@@ -50,14 +49,14 @@ export default async function SupervisorHome() {
         }
       />
 
-      {team.length === 0 ? (
+      {total === 0 ? (
         <Card>
-          <EmptyState icon={Users} title="No workers in your team yet">Ask Accounts (Admin) to add your workers to your team under Supervisors.</EmptyState>
+          <EmptyState icon={Users} title="No active workers yet">Accounts (Admin) adds workers under Employees.</EmptyState>
         </Card>
       ) : (
         <>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard icon={Users} label="Team size" value={team.length} tone="ink" />
+            <StatCard icon={Users} label="Workers" value={total} tone="ink" />
             <StatCard icon={LogIn} label="Inside now" value={board.counts.inside} />
             <StatCard icon={Coffee} label="On break" value={board.counts.paused} tone="accent" />
             <StatCard icon={CheckCircle2} label="Done today" value={board.counts.done} hint={`${board.counts.notIn} not in yet`} tone="ink" />

@@ -141,11 +141,7 @@ export async function megaMonthTab(month: string, category?: "permanent" | "temp
 export async function employeesTab(category?: "permanent" | "temporary"): Promise<SheetTab> {
   const db = await getDb();
   const filter: Record<string, unknown> = category ? { category } : {};
-  const [emps, sups] = await Promise.all([
-    db.collection<Employee>(COLLECTIONS.employees).find(filter).sort({ empCode: 1 }).toArray(),
-    db.collection(COLLECTIONS.users).find({ role: "supervisor" }, { projection: { email: 1, displayName: 1 } }).toArray(),
-  ]);
-  const supName = new Map(sups.map((s) => [String(s._id), String(s.displayName || s.email)]));
+  const emps = await db.collection<Employee>(COLLECTIONS.employees).find(filter).sort({ empCode: 1 }).toArray();
   return {
     name: "Employees",
     title: [`Sukhsa Exports · Employee directory · ${category ? CATEGORY[category] : "All employees"}`, generated()],
@@ -156,7 +152,6 @@ export async function employeesTab(category?: "permanent" | "temporary"): Promis
       { header: "Category", kind: "text", width: 24 },
       { header: "Hourly Rate (₹)", kind: "rate", width: 14 },
       { header: "Break (min)", kind: "int", width: 11 },
-      { header: "Supervisor", kind: "text", width: 22 },
       { header: "Status", kind: "text", width: 10 },
       { header: "Basic Pay / Month (₹)", kind: "money", width: 20 },
       { header: "Father's Name", kind: "text", width: 24 },
@@ -168,7 +163,6 @@ export async function employeesTab(category?: "permanent" | "temporary"): Promis
       CATEGORY[e.category],
       e.hourlyRate,
       e.breakMinutes,
-      e.supervisorId ? (supName.get(e.supervisorId) ?? "") : "",
       e.active ? "Active" : "Inactive",
       e.category === "permanent" ? (e.basicPay ?? 0) : null,
       e.fatherName ?? "",

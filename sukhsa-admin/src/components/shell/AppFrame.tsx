@@ -15,7 +15,6 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
-  Network,
   ShieldCheck,
   UserCog,
   Users,
@@ -39,7 +38,6 @@ function navFor(role: AppRole): Section[] {
     { href: "/admin/attendance", label: "Attendance", short: "Attend.", icon: CalendarCheck },
     { href: "/admin/payroll", label: "Payroll", icon: IndianRupee, badge: "payroll" },
     { href: "/admin/sheets", label: "Sheets & Export", short: "Sheets", icon: FileSpreadsheet },
-    { href: "/admin/teams", label: "Supervisors", short: "Supervis.", icon: Network },
     { href: "/admin/work", label: "Work allotment", short: "Work", icon: ClipboardCheck },
     { href: "/admin/guards", label: "Guards", icon: ShieldCheck },
   ];
@@ -70,8 +68,8 @@ function navFor(role: AppRole): Section[] {
     {
       items: [
         { href: "/supervisor", label: "Work allotment", short: "Work", icon: ClipboardCheck, exact: true },
-        { href: "/supervisor/today", label: "Team today", short: "Today", icon: Users },
-        { href: "/supervisor/attendance", label: "Team attendance", short: "Attend.", icon: ClipboardList },
+        { href: "/supervisor/today", label: "Today at the gate", short: "Today", icon: Users },
+        { href: "/supervisor/attendance", label: "Attendance", short: "Attend.", icon: ClipboardList },
         { href: "/gate", label: "Gate Desk", short: "Gate", icon: DoorOpen },
       ],
     },

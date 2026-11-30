@@ -19,7 +19,7 @@ export const COLLECTIONS = {
 } as const;
 
 /**
- * Work allotment: a supervisor gives one of their workers a task with a time limit.
+ * Work allotment: any supervisor gives any worker a task with a time limit.
  * "working" until the supervisor marks it done with a remark; the result compares the finish time with the due time.
  */
 export type WorkResult = "early" | "on_time" | "late";
@@ -35,13 +35,22 @@ export interface WorkTask {
   date: string;
   startAt: Date;
   durationMin: number;
+  /** start + duration; gate breaks are added on top (breakMin). */
   dueAt: Date;
+  /** Minutes the worker spent on gate breaks while this work ran. */
+  breakMin?: number;
+  /** Set while the worker is on a break (or has gone home): the timer is paused. */
+  pausedAt?: Date | null;
   status: "working" | "done";
   doneAt: Date | null;
   remark: string | null;
   result: WorkResult | null;
   /** Finish minus due time, in minutes (negative = finished early). */
   diffMin: number | null;
+  /** The supervisor was told once that it ran over time. */
+  overdueNotified?: boolean;
+  /** Another supervisor took it over. */
+  handovers?: { fromId: string; fromName: string; toId: string; toName: string; at: Date; reason: string }[];
   createdBy: string;
   createdAt: Date;
   updatedAt: Date;
@@ -151,7 +160,7 @@ export interface Employee {
   fatherName?: string;
   active: boolean;
   sheets?: { individualSheetId?: string; individualSheetUrl?: string };
-  /** The supervisor (users._id, e.g. "admin:lead@gmail.com") whose team this employee is in. */
+  /** No longer used (teams were removed); old records may still carry it. */
   supervisorId?: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -297,7 +306,6 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
     [{ empCode: 1 }, { unique: true, name: "empCode_unique_active", partialFilterExpression: { active: true } }],
     [{ empCode: 1, active: 1 }, { name: "empCode_lookup" }],
     [{ active: 1, category: 1 }, { name: "active_category" }],
-    [{ supervisorId: 1 }, { name: "supervisor_team", partialFilterExpression: { supervisorId: { $type: "string" } } }],
   ],
   [COLLECTIONS.attendance]: [
     [{ employeeId: 1, date: 1 }, { unique: true, name: "employee_date_unique" }],
@@ -314,7 +322,7 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
 
 /** Indexes replaced by newer rules; removed by ensureSchema. */
 const OBSOLETE_INDEXES: Record<string, string[]> = {
-  [COLLECTIONS.employees]: ["empCode_unique"],
+  [COLLECTIONS.employees]: ["empCode_unique", "supervisor_team"],
 };
 
 /** Create collections (with validators) and indexes. Safe to run repeatedly. */

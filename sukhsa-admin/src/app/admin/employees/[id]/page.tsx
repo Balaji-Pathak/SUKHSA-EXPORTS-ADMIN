@@ -4,7 +4,6 @@ import type { Metadata } from "next";
 import { ArrowLeft, CalendarCheck, Download, ExternalLink, FileSpreadsheet, IndianRupee, Clock, Hourglass, Lock, Timer } from "lucide-react";
 import { ApiError } from "@/lib/api/errors";
 import { getEmployee, listDepartments } from "@/lib/services/employees";
-import { listSupervisors } from "@/lib/services/teams";
 import { employeeSheet } from "@/lib/services/employee-sheet";
 import { getLock, getRun } from "@/lib/services/locks";
 import { listAudit } from "@/lib/services/audit";
@@ -34,12 +33,11 @@ export default async function EmployeePage({ params, searchParams }: { params: P
   const e = await load(id);
   const sheet = await employeeSheet(id, isValidMonth(sp.month) ? sp.month : undefined);
   const month = sheet.month ?? new Date().toISOString().slice(0, 7);
-  const [departments, lock, history, thekaHistory, sups] = await Promise.all([
+  const [departments, lock, history, thekaHistory] = await Promise.all([
     listDepartments(),
     getLock(month),
     listAudit({ entity: "employee", entityId: id, limit: 20 }),
     listAudit({ entity: "theka", entityId: id, limit: 20 }),
-    listSupervisors(),
   ]);
   const m = sheet.summary;
   const notes = ((await getRun(month))?.remarks ?? []).filter((r) => r.employeeId === id && r.status === "open");
@@ -68,7 +66,7 @@ export default async function EmployeePage({ params, searchParams }: { params: P
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <EmployeeDialog departments={departments} employee={{ _id: e._id, empCode: e.empCode, name: e.name, department: e.department, category: e.category, hourlyRate: e.hourlyRate, breakMinutes: e.breakMinutes, basicPay: e.basicPay ?? 0, fatherName: e.fatherName ?? "", supervisorId: e.supervisorId ?? null }} supervisors={sups.filter((x) => x.active).map((x) => ({ id: x.id, name: x.name }))} />
+            <EmployeeDialog departments={departments} employee={{ _id: e._id, empCode: e.empCode, name: e.name, department: e.department, category: e.category, hourlyRate: e.hourlyRate, breakMinutes: e.breakMinutes, basicPay: e.basicPay ?? 0, fatherName: e.fatherName ?? "" }} />
             <ToggleActiveButton id={e._id} active={e.active} name={e.name} />
             <DeleteEmployeeButton id={e._id} empCode={e.empCode} name={e.name} records={totalRecords} />
           </div>

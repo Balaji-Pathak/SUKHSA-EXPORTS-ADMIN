@@ -2,10 +2,10 @@
 
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, ClipboardCheck, Clock, History, Pencil, Play, Timer, Trash2 } from "lucide-react";
+import { CheckCircle2, ClipboardCheck, Clock, Coffee, Hand, History, Pencil, Play, Timer, Trash2 } from "lucide-react";
 import { Modal, FormError } from "@/components/ui/Modal";
 import { Badge, btn, field, table } from "@/components/ui/ui";
-import { confirmDialog, toast } from "@/components/ui/dialogs";
+import { alertDialog, confirmDialog, promptDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
 import { clockIST, dayLabel, fmtMinutes, timeIST, todayIST } from "@/lib/dates";
 
@@ -22,16 +22,31 @@ export interface WorkItem {
   startAt: string;
   durationMin: number;
   dueAt: string;
+  breakMin: number;
+  pausedAt: string | null;
   status: "working" | "done";
   doneAt: string | null;
   remark: string | null;
   result: "early" | "on_time" | "late" | null;
   diffMin: number | null;
+  handovers: { fromName: string; toName: string; at: string; reason: string }[];
+}
+
+export type GateState = "not_in" | "on_duty" | "paused" | "done";
+export interface WorkerOption {
+  id: string;
+  name: string;
+  empCode: string;
+  gate: GateState;
+  running: WorkItem | null;
 }
 
 const ON_TIME = 5;
-const judge = (dueAt: string, doneAt: Date) => {
-  const d = Math.round((doneAt.getTime() - new Date(dueAt).getTime()) / 60000);
+/** Due time with gate breaks added (a break still running counts up to `at`). */
+const effectiveDue = (w: WorkItem, at: number) =>
+  new Date(w.dueAt).getTime() + w.breakMin * 60000 + (w.pausedAt ? Math.max(0, at - new Date(w.pausedAt).getTime()) : 0);
+const judge = (dueMs: number, doneMs: number) => {
+  const d = Math.round((doneMs - dueMs) / 60000);
   return { diffMin: d, result: (d < -ON_TIME ? "early" : d > ON_TIME ? "late" : "on_time") as WorkItem["result"] };
 };
 
@@ -54,13 +69,14 @@ export function resultText(r: WorkItem["result"], diffMin: number | null) {
   return "";
 }
 
-/** Working (live, turns red when over time) or the done result. */
+/** Working (live; paused on a break; red when over time) or the done result. */
 export function WorkStatus({ w }: { w: WorkItem }) {
   const now = useNow();
   if (w.status === "done") {
     return <Badge tone={w.result === "late" ? "red" : "green"}><CheckCircle2 className="size-3" /> {resultText(w.result, w.diffMin)}</Badge>;
   }
-  const over = now === null ? 0 : Math.round((now - new Date(w.dueAt).getTime()) / 60000);
+  if (w.pausedAt) return <Badge tone="amber"><Coffee className="size-3" /> Working · timer paused</Badge>;
+  const over = now === null ? 0 : Math.round((now - effectiveDue(w, now)) / 60000);
   return over > 0 ? (
     <Badge tone="red"><Clock className="size-3" /> Working · {fmtMinutes(over)} over</Badge>
   ) : (
@@ -68,25 +84,25 @@ export function WorkStatus({ w }: { w: WorkItem }) {
   );
 }
 
-/** Time left with a progress bar. */
+/** Time left with a progress bar. Gate breaks push the due time out. */
 export function WorkTimer({ w }: { w: WorkItem }) {
   const now = useNow() ?? new Date(w.startAt).getTime();
   const start = new Date(w.startAt).getTime();
-  const due = new Date(w.dueAt).getTime();
+  const due = effectiveDue(w, now);
   const left = Math.round((due - now) / 60000);
   const pct = Math.min(100, Math.max(0, ((now - start) / (due - start)) * 100));
-  const notStarted = now < start;
   return (
-    <div className="min-w-40">
+    <div className="min-w-44">
       <div className="flex items-center justify-between gap-2 text-xs">
-        <span className="text-ink-faint">{clockIST(w.startAt)} → {clockIST(w.dueAt)}</span>
-        <span className={`font-semibold tabular-nums ${left < 0 ? "text-red-600" : "text-ink"}`}>
-          {notStarted ? "Starts soon" : left >= 0 ? `${fmtMinutes(left)} left` : `${fmtMinutes(-left)} over`}
+        <span className="text-ink-faint">{clockIST(w.startAt)} → {clockIST(new Date(due))}</span>
+        <span className={`font-semibold tabular-nums ${w.pausedAt ? "text-accent" : left < 0 ? "text-red-600" : "text-ink"}`}>
+          {w.pausedAt ? "Paused" : now < start ? "Starts soon" : left >= 0 ? `${fmtMinutes(left)} left` : `${fmtMinutes(-left)} over`}
         </span>
       </div>
       <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-surface-2">
-        <div className={`h-full rounded-full transition-all ${left < 0 ? "bg-red-500" : "bg-brand"}`} style={{ width: `${left < 0 ? 100 : pct}%` }} />
+        <div className={`h-full rounded-full transition-all ${w.pausedAt ? "bg-accent" : left < 0 ? "bg-red-500" : "bg-brand"}`} style={{ width: `${left < 0 ? 100 : pct}%` }} />
       </div>
+      {w.breakMin > 0 && <div className="mt-0.5 text-[11px] text-ink-faint">+{fmtMinutes(w.breakMin)} break added</div>}
     </div>
   );
 }
@@ -117,57 +133,141 @@ function DurationInput({ value, onChange }: { value: number; onChange: (n: numbe
   );
 }
 
-/** Supervisor: give a worker a task with a time limit. */
-export function AllotWorkButton({ worker, suggestions = [] }: { worker: { id: string; name: string; empCode: string }; suggestions?: string[] }) {
+const since = (w: WorkItem) => `${clockIST(w.startAt)}${w.date !== todayIST() ? ` on ${dayLabel(w.date)}` : ""}`;
+
+/**
+ * A worker who already has running work: tell the supervisor why they can't get new work.
+ * Their own work -> "mark it done first". Another supervisor's -> "ask them", with the option to take it over.
+ * Returns true if the work was taken over.
+ */
+export async function explainBusy(worker: { name: string }, w: WorkItem, meId: string, refresh: () => void): Promise<boolean> {
+  if (w.supervisorId === meId) {
+    await alertDialog({ title: `${worker.name} already has work`, message: `You already gave ${worker.name} "${w.task}" at ${since(w)}. Mark that work done first.` });
+    return false;
+  }
+  const take = await confirmDialog({
+    title: `${worker.name} is busy`,
+    message: `${w.supervisorName} gave ${worker.name} "${w.task}" at ${since(w)}. Ask ${w.supervisorName} to mark it done first.\n\nIf ${w.supervisorName} isn't here, you can take this work over and mark it done yourself.`,
+    confirmLabel: "Take over",
+    cancelLabel: "OK",
+  });
+  if (!take) return false;
+  const reason = await promptDialog({
+    title: `Take over ${worker.name}'s work?`,
+    message: `"${w.task}" becomes yours. ${w.supervisorName} gets a notification with your reason.`,
+    label: "Reason",
+    placeholder: `e.g. ${w.supervisorName} went home`,
+    required: true,
+    confirmLabel: "Take over",
+  });
+  if (!reason) return false;
+  try {
+    await api(`/api/v1/work/${w.id}/takeover`, { method: "POST", body: { reason } });
+    toast(`You took over ${worker.name}'s work`);
+    refresh();
+    return true;
+  } catch (e) {
+    toast((e as Error).message, "error");
+    return false;
+  }
+}
+
+/** Gate check before giving work to someone who isn't inside. */
+async function gateOk(worker: WorkerOption) {
+  if (worker.gate === "on_duty" || worker.gate === "paused") return true;
+  return confirmDialog({
+    title: worker.gate === "done" ? `${worker.name} has gone home` : `${worker.name} hasn't come in`,
+    message:
+      worker.gate === "done"
+        ? `${worker.name} was marked Out at the gate today. Give work anyway?`
+        : `${worker.name} hasn't been marked In at the gate today. Give work anyway?`,
+    confirmLabel: "Give work anyway",
+  });
+}
+
+/**
+ * Supervisor: give a worker work with a time limit. With `fixed`, the worker is already chosen
+ * (the row's button); otherwise the form has a worker list showing who is busy.
+ */
+export function AllotWork({ workers, meId, fixed, suggestions = [], primary = false }: { workers: WorkerOption[]; meId: string; fixed?: string; suggestions?: string[]; primary?: boolean }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const [who, setWho] = useState(fixed ?? "");
   const [task, setTask] = useState("");
   const [start, setStart] = useState("");
   const [dur, setDur] = useState(300);
   const [error, setError] = useState<string | null>(null);
   const [pending, run] = useTransition();
+  const worker = workers.find((w) => w.id === who) ?? null;
 
   const show = () => {
+    setWho(fixed ?? "");
     setTask("");
     setStart(timeIST(new Date()));
     setDur(300);
     setError(null);
     setOpen(true);
   };
+  /** Picking a busy worker from the list: alert straight away and clear the choice. */
+  const pick = async (id: string) => {
+    const w = workers.find((x) => x.id === id);
+    if (w?.running) {
+      setWho("");
+      if (await explainBusy(w, w.running, meId, () => router.refresh())) setOpen(false);
+      return;
+    }
+    setWho(id);
+  };
   const due = useMemo(() => {
     if (!/^\d{2}:\d{2}$/.test(start)) return "";
     const [h, m] = start.split(":").map(Number);
     const t = h * 60 + m + dur;
-    const dd = Math.floor(t / 1440);
-    const hh = Math.floor((t % 1440) / 60);
-    const mm = t % 60;
-    const label = new Date(Date.UTC(2000, 0, 1, hh, mm)).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
-    return dd ? `${label} (next day)` : label;
+    const label = new Date(Date.UTC(2000, 0, 1, Math.floor((t % 1440) / 60), t % 60)).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
+    return t >= 1440 ? `${label} (next day)` : label;
   }, [start, dur]);
 
-  const submit = () =>
+  const submit = async () => {
+    if (!worker) return setError("Choose a worker");
+    if (!(await gateOk(worker))) return;
     run(async () => {
       setError(null);
       try {
         await api("/api/v1/work", { method: "POST", body: { employeeId: worker.id, task, startTime: start, durationMin: dur } });
         setOpen(false);
-        toast(`Work allotted to ${worker.name}`);
+        toast(`Work given to ${worker.name}`);
         router.refresh();
       } catch (e) {
         setError((e as Error).message);
       }
     });
+  };
+
+  const sorted = useMemo(() => [...workers].sort((a, b) => Number(!!a.running) - Number(!!b.running) || a.empCode.localeCompare(b.empCode)), [workers]);
+  const gateLabel = (g: GateState) => (g === "on_duty" ? "inside" : g === "paused" ? "on break" : g === "done" ? "gone home" : "not in");
 
   return (
     <>
-      <button type="button" onClick={show} className={`${btn.primary} px-3 py-1.5 text-xs`}>
-        <Play className="size-3.5" /> Allot work
+      <button type="button" onClick={show} className={primary ? btn.primary : `${btn.primary} px-3 py-1.5 text-xs`}>
+        <Play className={primary ? "size-4" : "size-3.5"} /> Allot work
       </button>
-      <Modal open={open} onClose={() => setOpen(false)} title="Allot work" subtitle={`${worker.name} · ${worker.empCode}`}>
-        <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="space-y-4">
+      <Modal open={open} onClose={() => setOpen(false)} title="Allot work" subtitle={worker && fixed ? `${worker.name} · ${worker.empCode}` : "Give a worker their work with a time limit"}>
+        <form onSubmit={(e) => { e.preventDefault(); void submit(); }} className="space-y-4">
+          {!fixed && (
+            <label className="block">
+              <span className={field.label}>Worker</span>
+              <select value={who} onChange={(e) => void pick(e.target.value)} className={field.input} required>
+                <option value="">Choose a worker…</option>
+                {sorted.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name} · {w.empCode} — {w.running ? `busy: ${w.running.task} (${w.running.supervisorId === meId ? "given by you" : `by ${w.running.supervisorName}`})` : `free · ${gateLabel(w.gate)}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="block">
             <span className={field.label}>Work</span>
-            <input value={task} onChange={(e) => setTask(e.target.value)} list="work-suggestions" placeholder="e.g. Chakki, Loha cutting…" className={field.input} data-autofocus required minLength={2} maxLength={200} />
+            <input value={task} onChange={(e) => setTask(e.target.value)} list="work-suggestions" placeholder="e.g. Chakki, Loha cutting…" className={field.input} data-autofocus={fixed ? "" : undefined} required minLength={2} maxLength={200} />
             <datalist id="work-suggestions">{suggestions.map((s) => <option key={s} value={s} />)}</datalist>
           </label>
           <label className="block">
@@ -175,17 +275,36 @@ export function AllotWorkButton({ worker, suggestions = [] }: { worker: { id: st
             <input type="time" value={start} onChange={(e) => setStart(e.target.value)} className={`${field.input} w-40`} required />
           </label>
           <DurationInput value={dur} onChange={setDur} />
+          {worker && worker.gate !== "on_duty" && (
+            <div className="rounded-xl bg-accent-soft px-3 py-2.5 text-sm text-accent">
+              {worker.gate === "paused"
+                ? `${worker.name} is on a break at the gate. The timer starts when they're back.`
+                : worker.gate === "done"
+                  ? `${worker.name} has gone home (marked Out at the gate).`
+                  : `${worker.name} hasn't been marked In at the gate today.`}
+            </div>
+          )}
           <div className="rounded-xl bg-surface-2 px-3 py-2.5 text-sm text-ink-soft">
-            <Timer className="mr-1 inline size-4 text-brand" /> Due by <b className="text-ink">{due || "—"}</b> · {fmtMinutes(dur)}. {worker.name} shows as <b className="text-ink">Working</b> until you mark it done.
+            <Timer className="mr-1 inline size-4 text-brand" /> Due by <b className="text-ink">{due || "—"}</b> · {fmtMinutes(dur)}. Gate breaks are added on top. {worker ? worker.name : "The worker"} shows as <b className="text-ink">Working</b> until you mark it done.
           </div>
           <FormError message={error} />
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setOpen(false)} className={btn.secondary}>Cancel</button>
-            <button type="submit" disabled={pending || dur < 5 || task.trim().length < 2} className={btn.primary}>{pending ? "Saving…" : "Start work"}</button>
+            <button type="submit" disabled={pending || dur < 5 || task.trim().length < 2 || !worker} className={btn.primary}>{pending ? "Saving…" : "Start work"}</button>
           </div>
         </form>
       </Modal>
     </>
+  );
+}
+
+/** Row button for a worker whose work another supervisor gave. */
+export function BusyButton({ worker, w, meId }: { worker: { name: string }; w: WorkItem; meId: string }) {
+  const router = useRouter();
+  return (
+    <button type="button" onClick={() => void explainBusy(worker, w, meId, () => router.refresh())} className={`${btn.secondary} px-3 py-1.5 text-xs`} title={`Given by ${w.supervisorName}`}>
+      <Hand className="size-3.5" /> Busy
+    </button>
   );
 }
 
@@ -215,7 +334,7 @@ function WorkHistory({ employeeId, skip }: { employeeId: string; skip?: string }
                 <WorkStatus w={i} />
               </div>
               <div className="mt-0.5 text-xs text-ink-faint">
-                {dayLabel(i.date)} · {clockIST(i.startAt)} · {fmtMinutes(i.durationMin)} given{i.remark ? ` · “${i.remark}”` : ""}
+                {dayLabel(i.date)} · {clockIST(i.startAt)} · {fmtMinutes(i.durationMin)} given · by {i.supervisorName}{i.remark ? ` · “${i.remark}”` : ""}
               </div>
             </li>
           ))}
@@ -227,7 +346,7 @@ function WorkHistory({ employeeId, skip }: { employeeId: string; skip?: string }
 
 const REMARKS = ["Done well", "Done within time", "Needs rework", "Helped by others"];
 
-/** Supervisor: finish a running task with a remark. */
+/** Finish running work with a remark (the supervisor who gave it, or Admin / CEO). */
 export function MarkDoneButton({ w }: { w: WorkItem }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -245,9 +364,10 @@ export function MarkDoneButton({ w }: { w: WorkItem }) {
   const today = todayIST();
   const preview = useMemo(() => {
     if (!/^\d{2}:\d{2}$/.test(done)) return null;
-    const at = new Date(`${today}T${done}:00+05:30`);
-    return at < new Date(w.startAt) ? null : judge(w.dueAt, at);
-  }, [done, today, w.dueAt, w.startAt]);
+    const at = new Date(`${today}T${done}:00+05:30`).getTime();
+    if (at < new Date(w.startAt).getTime()) return null;
+    return judge(effectiveDue(w, at), at);
+  }, [done, today, w]);
 
   const submit = () =>
     run(async () => {
@@ -271,7 +391,16 @@ export function MarkDoneButton({ w }: { w: WorkItem }) {
         <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="space-y-4">
           <div className="rounded-xl border border-line p-3">
             <div className="font-semibold text-ink">{w.task}</div>
-            <div className="mt-0.5 text-xs text-ink-faint">Started {clockIST(w.startAt)}{w.date !== today ? ` (${dayLabel(w.date)})` : ""} · {fmtMinutes(w.durationMin)} given · due {clockIST(w.dueAt)}</div>
+            <div className="mt-0.5 text-xs text-ink-faint">
+              Given by {w.supervisorName} at {since(w)} · {fmtMinutes(w.durationMin)} given · due {clockIST(w.dueAt)}
+              {w.breakMin > 0 && ` (+${fmtMinutes(w.breakMin)} break)`}
+              {w.pausedAt && " · on a break now"}
+            </div>
+            {w.handovers.length > 0 && (
+              <div className="mt-1 text-xs text-ink-faint">
+                {w.handovers.map((h, i) => <div key={i}>Taken over from {h.fromName} at {clockIST(h.at)}: {h.reason}</div>)}
+              </div>
+            )}
           </div>
           <label className="block">
             <span className={field.label}>Finished at</span>
@@ -289,7 +418,7 @@ export function MarkDoneButton({ w }: { w: WorkItem }) {
                 <button key={r} type="button" onClick={() => setRemark((v) => (v ? `${v}. ${r}` : r))} className="rounded-lg border border-line px-2 py-0.5 text-xs text-ink-soft hover:border-brand/40">{r}</button>
               ))}
             </div>
-            <textarea value={remark} onChange={(e) => setRemark(e.target.value)} rows={3} maxLength={500} required placeholder="How did the work go?" className={field.input} />
+            <textarea value={remark} onChange={(e) => setRemark(e.target.value)} rows={3} maxLength={500} required placeholder="How did the work go?" className={field.input} data-autofocus="" />
           </label>
           <FormError message={error} />
           <div className="flex justify-end gap-2">
@@ -314,16 +443,7 @@ function EditWork({ w }: { w: WorkItem }) {
 
   const show = () => {
     const doneAt = w.doneAt ? new Date(w.doneAt) : new Date();
-    setF({
-      task: w.task,
-      date: w.date,
-      startTime: timeIST(w.startAt),
-      durationMin: w.durationMin,
-      status: w.status,
-      doneDate: todayIST(doneAt),
-      doneTime: timeIST(doneAt),
-      remark: w.remark ?? "",
-    });
+    setF({ task: w.task, date: w.date, startTime: timeIST(w.startAt), durationMin: w.durationMin, status: w.status, doneDate: todayIST(doneAt), doneTime: timeIST(doneAt), remark: w.remark ?? "" });
     setError(null);
     setOpen(true);
   };
@@ -345,7 +465,7 @@ function EditWork({ w }: { w: WorkItem }) {
   return (
     <>
       <button type="button" onClick={show} className={btn.ghost} aria-label="Edit"><Pencil className="size-3.5" /> Edit</button>
-      <Modal open={open} onClose={() => setOpen(false)} title="Edit work" subtitle={`${w.employeeName} · ${w.empCode} · allotted by ${w.supervisorName}`}>
+      <Modal open={open} onClose={() => setOpen(false)} title="Edit work" subtitle={`${w.employeeName} · ${w.empCode} · given by ${w.supervisorName}`}>
         <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="space-y-4">
           <label className="block">
             <span className={field.label}>Work</span>
@@ -356,6 +476,7 @@ function EditWork({ w }: { w: WorkItem }) {
             <label className="block"><span className={field.label}>Start time</span><input type="time" value={f.startTime} onChange={(e) => set("startTime", e.target.value)} className={field.input} required /></label>
           </div>
           <DurationInput value={f.durationMin} onChange={(n) => set("durationMin", n)} />
+          {w.breakMin > 0 && <p className="text-xs text-ink-faint">{fmtMinutes(w.breakMin)} of gate breaks are added to the due time.</p>}
           <label className="block">
             <span className={field.label}>Status</span>
             <select value={f.status} onChange={(e) => set("status", e.target.value)} className={field.input}>
@@ -407,8 +528,12 @@ function DeleteWork({ w }: { w: WorkItem }) {
   );
 }
 
-/** List of work. `manage` adds Edit / Delete (Admin, CEO); `markDone` adds the supervisor's button. */
-export function WorkTable({ items, manage = false, markDone = false, showSupervisor = false }: { items: WorkItem[]; manage?: boolean; markDone?: boolean; showSupervisor?: boolean }) {
+/**
+ * List of work. `manage` (Admin, CEO): Mark done, Edit, Delete on every row.
+ * `meId` (supervisor): Mark done on the rows they gave.
+ */
+export function WorkTable({ items, manage = false, meId }: { items: WorkItem[]; manage?: boolean; meId?: string }) {
+  const actions = manage || !!meId;
   return (
     <div className={table.wrap}>
       <table className={table.table}>
@@ -416,13 +541,13 @@ export function WorkTable({ items, manage = false, markDone = false, showSupervi
           <tr>
             <th className={table.th}>Worker</th>
             <th className={table.th}>Work</th>
-            {showSupervisor && <th className={table.th}>Supervisor</th>}
+            <th className={table.th}>Given by</th>
             <th className={table.th}>Start</th>
             <th className={table.th}>Time given</th>
             <th className={table.th}>Finished</th>
             <th className={table.th}>Status</th>
             <th className={table.th}>Remark</th>
-            {(manage || markDone) && <th className={`${table.th} sticky right-0 bg-surface`}></th>}
+            {actions && <th className={`${table.th} sticky right-0 bg-surface`}></th>}
           </tr>
         </thead>
         <tbody>
@@ -430,16 +555,21 @@ export function WorkTable({ items, manage = false, markDone = false, showSupervi
             <tr key={w.id} className={table.row}>
               <td className={table.tdStrong}>{w.employeeName} <span className="font-normal text-ink-faint">· {w.empCode}</span></td>
               <td className={`${table.td} max-w-48 truncate font-medium text-ink`} title={w.task}>{w.task}</td>
-              {showSupervisor && <td className={table.td}>{w.supervisorName}</td>}
+              <td className={table.td} title={w.handovers.map((h) => `Taken over from ${h.fromName}: ${h.reason}`).join("\n") || undefined}>
+                {meId && w.supervisorId === meId ? "You" : w.supervisorName}
+                {w.handovers.length > 0 && <span className="text-ink-faint"> · taken over</span>}
+              </td>
               <td className={table.td}>{clockIST(w.startAt)}</td>
-              <td className={table.td}>{fmtMinutes(w.durationMin)} <span className="text-ink-faint">· due {clockIST(w.dueAt)}</span></td>
+              <td className={table.td}>
+                {fmtMinutes(w.durationMin)} <span className="text-ink-faint">· due {clockIST(w.dueAt)}{w.breakMin > 0 ? ` +${fmtMinutes(w.breakMin)} break` : ""}</span>
+              </td>
               <td className={table.td}>{w.doneAt ? clockIST(w.doneAt) : "—"}</td>
               <td className={table.td}><WorkStatus w={w} /></td>
               <td className={`${table.td} max-w-48 truncate`} title={w.remark ?? ""}>{w.remark ?? "—"}</td>
-              {(manage || markDone) && (
+              {actions && (
                 <td className={`${table.td} sticky right-0 bg-surface text-right shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.25)]`}>
                   <div className="flex items-center justify-end gap-1">
-                    {markDone && w.status === "working" && <MarkDoneButton w={w} />}
+                    {w.status === "working" && (manage || w.supervisorId === meId) && <MarkDoneButton w={w} />}
                     {manage && <EditWork w={w} />}
                     {manage && <DeleteWork w={w} />}
                   </div>

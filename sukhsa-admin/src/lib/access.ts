@@ -2,8 +2,8 @@
  * Roles and what each section allows. Safe to import anywhere (also in middleware).
  *
  *   super_admin  CEO: everything + approves payroll, manages users and roles
- *   admin        Accountant: employees, attendance, Theka, guards, teams; prepares and submits payroll
- *   supervisor   Floor lead: only their own team
+ *   admin        Accountant: employees, attendance, Theka, guards; prepares and submits payroll
+ *   supervisor   Floor lead: allots work to any worker; sees attendance without pay data
  *   guard        Gate Desk only
  */
 export type PanelRole = "super_admin" | "admin" | "supervisor";
@@ -13,13 +13,13 @@ export type AppRole = PanelRole | "guard";
 export const PANEL_ROLES: PanelRole[] = ["super_admin", "admin", "supervisor"];
 /** CEO-only area (/ceo): executive dashboard, payroll approvals, users & roles. */
 export const CEO_ROLES: AppRole[] = ["super_admin"];
-/** Accounts area (/admin): employees, attendance, payroll preparation, guards, teams. */
+/** Accounts area (/admin): employees, attendance, payroll preparation, guards. */
 export const ADMIN_ROLES: AppRole[] = ["super_admin", "admin"];
 /** Supervisor area (/supervisor). The CEO may look in too. */
 export const SUPERVISOR_ROLES: AppRole[] = ["super_admin", "supervisor"];
-/** Read access to employees/attendance through the API (supervisors are limited to their team). */
+/** Read access to employees/attendance through the API (supervisors get no pay data). */
 export const STAFF_READ_ROLES: AppRole[] = ["super_admin", "admin", "supervisor"];
-/** Who may use the Gate Desk (supervisors only for their team). */
+/** Who may use the Gate Desk (supervisors for every worker). */
 export const GATE_ROLES: AppRole[] = ["super_admin", "admin", "supervisor", "guard"];
 
 export const ROLE_LABEL: Record<AppRole, string> = {

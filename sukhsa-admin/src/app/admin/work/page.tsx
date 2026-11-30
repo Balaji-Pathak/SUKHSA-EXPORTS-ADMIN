@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { AlarmClock, CheckCircle2, ClipboardList, Hammer, Timer } from "lucide-react";
-import { listSupervisors } from "@/lib/services/teams";
+import { listSupervisors } from "@/lib/services/supervisors";
 import { listWork, workView } from "@/lib/services/work";
 import { isValidDate, todayIST } from "@/lib/dates";
 import { Card, DayPicker, EmptyState, PageHeader, StatCard } from "@/components/ui/ui";
@@ -35,7 +35,7 @@ export default async function AdminWork({ searchParams }: { searchParams: Promis
     <div className="animate-rise space-y-6">
       <PageHeader
         title="Work allotment"
-        subtitle={supName ? `Work given by ${supName}` : "Work given by supervisors to their teams. You can edit or delete any entry."}
+        subtitle={supName ? `Work given by ${supName}` : "Work given by supervisors. You can mark it done, edit or delete any entry."}
         actions={<DayPicker date={date} basePath="/admin/work" params={{ supervisor: sp.supervisor, status }} />}
       />
 
@@ -61,7 +61,7 @@ export default async function AdminWork({ searchParams }: { searchParams: Promis
         {items.length === 0 ? (
           <EmptyState icon={Timer} title="No work on this day">Supervisors allot work from their Work allotment page.</EmptyState>
         ) : (
-          <WorkTable items={items.map(workView)} manage showSupervisor />
+          <WorkTable items={items.map(workView)} manage />
         )}
       </Card>
     </div>

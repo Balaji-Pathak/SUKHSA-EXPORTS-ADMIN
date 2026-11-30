@@ -1,32 +1,25 @@
 import type { Metadata } from "next";
 import { CalendarCheck } from "lucide-react";
-import { auth } from "@/auth";
-import { teamEmployeeIds } from "@/lib/services/teams";
 import { listAttendance } from "@/lib/services/attendance";
 import { listEmployees } from "@/lib/services/employees";
 import { currentMonthIST, dayLabel, fmtMinutes, isValidMonth, monthLabel } from "@/lib/dates";
 import { Badge, Card, EmptyState, MonthPicker, PageHeader, table } from "@/components/ui/ui";
 
-export const metadata: Metadata = { title: "Team attendance · Sukhsa Exports" };
+export const metadata: Metadata = { title: "Attendance · Sukhsa Exports" };
 
-/** Read-only attendance for the supervisor's own team (no pay information). */
+/** Read-only attendance of all workers for supervisors (no pay information). */
 export default async function TeamAttendance({ searchParams }: { searchParams: Promise<{ month?: string }> }) {
   const sp = await searchParams;
   const month = isValidMonth(sp.month) ? sp.month : currentMonthIST();
-  const session = await auth();
-  const team = await teamEmployeeIds(session!.user.id);
-  const [records, employees] = await Promise.all([
-    team.length ? listAttendance({ month }, team) : Promise.resolve([]),
-    listEmployees({ supervisorId: session!.user.id }),
-  ]);
+  const [records, employees] = await Promise.all([listAttendance({ month }), listEmployees({})]);
   const names = new Map(employees.map((e) => [e._id, e.name]));
 
   return (
     <div className="animate-rise">
-      <PageHeader title="Team attendance" subtitle={`${monthLabel(month)} · ${records.length} records`} actions={<MonthPicker month={month} basePath="/supervisor/attendance" />} />
+      <PageHeader title="Attendance" subtitle={`${monthLabel(month)} · ${records.length} records`} actions={<MonthPicker month={month} basePath="/supervisor/attendance" />} />
       <Card>
         {records.length === 0 ? (
-          <EmptyState icon={CalendarCheck} title="No attendance for your team this month" />
+          <EmptyState icon={CalendarCheck} title="No attendance this month" />
         ) : (
           <div className={table.wrap}>
             <table className={`${table.table} min-w-[760px]`}>

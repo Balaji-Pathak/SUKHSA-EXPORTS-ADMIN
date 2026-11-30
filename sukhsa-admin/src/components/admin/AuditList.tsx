@@ -26,6 +26,7 @@ const ACTION_LABEL: Record<string, string> = {
   "work.done": "Marked work done",
   "work.update": "Edited allotted work",
   "work.delete": "Deleted allotted work",
+  "work.takeover": "Took over allotted work",
   "sheets.sync": "Synced Google Sheets",
   "sheets.connect": "Connected Google account",
   "sheets.disconnect": "Disconnected Google account",

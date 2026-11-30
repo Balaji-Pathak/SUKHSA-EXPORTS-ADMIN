@@ -18,7 +18,6 @@ export interface EmployeeFormValues {
   breakMinutes: number | string;
   basicPay?: number | string;
   fatherName?: string;
-  supervisorId?: string | null;
 }
 
 /** Add a new employee, or edit an existing one (pass `employee`). */
@@ -26,13 +25,10 @@ export function EmployeeDialog({
   employee,
   departments,
   suggestedCode,
-  supervisors = [],
 }: {
   employee?: EmployeeFormValues;
   departments: string[];
   suggestedCode?: string;
-  /** Supervisors to pick a team from (the supervisor is notified). */
-  supervisors?: { id: string; name: string }[];
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -52,7 +48,6 @@ export function EmployeeDialog({
       breakMinutes: Number(fd.get("breakMinutes")),
       basicPay: Number(fd.get("basicPay") || 0),
       fatherName: String(fd.get("fatherName") ?? ""),
-      ...(supervisors.length ? { supervisorId: String(fd.get("supervisorId") || "") || null } : {}),
     };
     start(async () => {
       try {
@@ -128,18 +123,6 @@ export function EmployeeDialog({
               <span className={field.hint}>Shown on the PF &amp; ESI statement</span>
             </label>
           </div>
-          {supervisors.length > 0 && (
-            <label className="block">
-              <span className={field.label}>Team (supervisor)</span>
-              <select name="supervisorId" defaultValue={employee?.supervisorId ?? ""} className={field.input}>
-                <option value="">No team</option>
-                {supervisors.map((s) => (
-                  <option key={s.id} value={s.id}>{s.name}</option>
-                ))}
-              </select>
-              <span className={field.hint}>The supervisor gets a notification that this worker joined their team.</span>
-            </label>
-          )}
           <FormError message={error} />
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setOpen(false)} className={btn.secondary}>

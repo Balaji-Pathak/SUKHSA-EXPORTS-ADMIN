@@ -72,7 +72,26 @@ export function DialogHost() {
   const [closing, setClosing] = useState(false);
   const inputRef = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   const okRef = useRef<HTMLButtonElement>(null);
+  const dlgRef = useRef<HTMLDialogElement>(null);
+  const toastRef = useRef<HTMLDivElement>(null);
   const cur = queue[0];
+
+  // Use the browser's top layer (a modal <dialog>, a popover) so pop-ups and toasts always show
+  // above any open form, which is itself a modal <dialog>.
+  useEffect(() => {
+    const d = dlgRef.current;
+    if (!d) return;
+    if (cur && !d.open) d.showModal();
+    if (!cur && d.open) d.close();
+  }, [cur]);
+  useEffect(() => {
+    const el = toastRef.current as (HTMLDivElement & { showPopover?: () => void; hidePopover?: () => void }) | null;
+    if (!el?.showPopover) return;
+    try {
+      if (el.matches(":popover-open")) el.hidePopover!();
+      if (toasts.length) el.showPopover(); // re-shown so it stays above a dialog opened after it
+    } catch {}
+  }, [toasts, cur]);
 
   useEffect(() => {
     showReq = (r) => setQueue((q) => [...q, r]);
@@ -111,22 +130,21 @@ export function DialogHost() {
     }, 160);
   };
 
-  useEffect(() => {
-    if (!cur) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") finish(cur.kind === "alert");
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
-
   const danger = cur?.tone === "danger";
   const Icon = danger ? AlertTriangle : Info;
 
   return (
     <>
+      <dialog
+        ref={dlgRef}
+        onCancel={(e) => {
+          e.preventDefault();
+          finish(cur?.kind === "alert");
+        }}
+        className="m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden bg-transparent p-0 text-ink backdrop:bg-transparent"
+      >
       {cur && (
-        <div className={`fixed inset-0 z-[100] flex justify-center px-4 pt-4 sm:pt-10 ${closing ? "animate-fade-out" : "animate-fade-in"}`}>
+        <div className={`fixed inset-0 flex justify-center px-4 pt-4 sm:pt-10 ${closing ? "animate-fade-out" : "animate-fade-in"}`}>
           <div className="absolute inset-0 bg-black/35 backdrop-blur-[2px]" onClick={() => finish(cur.kind === "alert")} />
           <div
             role="alertdialog"
@@ -183,8 +201,14 @@ export function DialogHost() {
         </div>
       )}
 
-      {toasts.length > 0 && (
-        <div className="pointer-events-none fixed inset-x-0 top-3 z-[110] flex flex-col items-center gap-2 px-4">
+      </dialog>
+
+      <div
+        ref={toastRef}
+        popover="manual"
+        className="pointer-events-none m-0 flex-col items-center gap-2 overflow-visible border-0 bg-transparent p-0 px-4 [&:popover-open]:flex"
+        style={{ inset: "12px 0 auto 0", width: "100%", height: "auto" }}
+      >
           {toasts.map((t) => {
             const TIcon = t.tone === "error" ? XCircle : t.tone === "info" ? Info : CheckCircle2;
             const color = t.tone === "error" ? "text-red-600" : t.tone === "info" ? "text-sky-600" : "text-brand";
@@ -198,8 +222,7 @@ export function DialogHost() {
               </div>
             );
           })}
-        </div>
-      )}
+      </div>
     </>
   );
 }

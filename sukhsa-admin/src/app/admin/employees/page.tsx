@@ -2,7 +2,6 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { Search, Users, ChevronRight } from "lucide-react";
 import { listDepartments, listEmployees, nextEmpCode } from "@/lib/services/employees";
-import { listSupervisors } from "@/lib/services/teams";
 import { Badge, Card, EmptyState, PageHeader, field, table } from "@/components/ui/ui";
 import { fmtRate } from "@/lib/dates";
 import { EmployeeDialog } from "@/components/admin/EmployeeDialog";
@@ -19,16 +18,14 @@ export default async function EmployeesPage({ searchParams }: { searchParams: Pr
   const sp = await searchParams;
   const category = sp.category === "permanent" || sp.category === "temporary" ? sp.category : undefined;
   const status = sp.status === "inactive" ? "inactive" : sp.status === "all" ? "all" : "active";
-  const [employees, departments, suggested, google, sheets, permanent, sups] = await Promise.all([
+  const [employees, departments, suggested, google, sheets, permanent] = await Promise.all([
     listEmployees({ q: sp.q, category, department: sp.department || undefined, active: status === "all" ? undefined : status === "active" }),
     listDepartments(),
     nextEmpCode(),
     googleStatus(),
     sheetsState(),
     listEmployees({ category: "permanent", active: true }),
-    listSupervisors(),
   ]);
-  const supervisors = sups.filter((s) => s.active).map((s) => ({ id: s.id, name: s.name }));
   const masters = google.connected ? sheets.masters : {};
   const googleLinks = [
     ...(masters.permanent ? [{ label: "Permanent list in Google Sheets", url: masters.permanent.url }] : []),
@@ -56,7 +53,7 @@ export default async function EmployeesPage({ searchParams }: { searchParams: Pr
         actions={
           <>
             <EmployeeListTools category={category} google={googleLinks} />
-            <EmployeeDialog departments={departments} suggestedCode={suggested} supervisors={supervisors} />
+            <EmployeeDialog departments={departments} suggestedCode={suggested} />
           </>
         }
       />
