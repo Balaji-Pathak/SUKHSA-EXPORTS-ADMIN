@@ -19,10 +19,9 @@ export const COLLECTIONS = {
 } as const;
 
 /**
- * Work allotment: any supervisor gives any worker a task with a time limit.
- * "working" until the supervisor marks it done with a remark; the result compares the finish time with the due time.
+ * Work allotment: a production plan. Any supervisor gives any employee work (type + quantity/details)
+ * for a date, today or ahead. No times. The supervisor marks it done with a remark.
  */
-export type WorkResult = "early" | "on_time" | "late";
 export interface WorkTask {
   _id?: import("mongodb").ObjectId;
   employeeId: string;
@@ -30,27 +29,15 @@ export interface WorkTask {
   employeeName: string;
   supervisorId: string;
   supervisorName: string;
+  /** Work type, e.g. "Chakki" */
   task: string;
-  /** IST day the work started, "YYYY-MM-DD" */
+  /** Quantity / details, e.g. "10 pieces" */
+  quantity: string | null;
+  /** "YYYY-MM-DD" (India time) */
   date: string;
-  startAt: Date;
-  durationMin: number;
-  /** start + duration; gate breaks are added on top (breakMin). */
-  dueAt: Date;
-  /** Minutes the worker spent on gate breaks while this work ran. */
-  breakMin?: number;
-  /** Set while the worker is on a break (or has gone home): the timer is paused. */
-  pausedAt?: Date | null;
-  status: "working" | "done";
+  status: "planned" | "done";
   doneAt: Date | null;
   remark: string | null;
-  result: WorkResult | null;
-  /** Finish minus due time, in minutes (negative = finished early). */
-  diffMin: number | null;
-  /** The supervisor was told once that it ran over time. */
-  overdueNotified?: boolean;
-  /** Another supervisor took it over. */
-  handovers?: { fromId: string; fromName: string; toId: string; toName: string; at: Date; reason: string }[];
   createdBy: string;
   createdAt: Date;
   updatedAt: Date;
@@ -292,10 +279,9 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
     [{ createdAt: 1 }, { name: "expire_90d", expireAfterSeconds: 60 * 60 * 24 * 90 }],
   ],
   [COLLECTIONS.workTasks]: [
+    [{ date: 1, employeeId: 1 }, { name: "date_employee" }],
+    [{ employeeId: 1, date: -1 }, { name: "employee_date" }],
     [{ supervisorId: 1, date: -1 }, { name: "supervisor_day" }],
-    [{ employeeId: 1, startAt: -1 }, { name: "employee_history" }],
-    [{ date: -1, startAt: -1 }, { name: "day" }],
-    [{ employeeId: 1 }, { unique: true, name: "one_running_task", partialFilterExpression: { status: "working" } }],
   ],
   [COLLECTIONS.auditLog]: [
     [{ entity: 1, entityId: 1, at: -1 }, { name: "entity_history" }],
@@ -325,6 +311,8 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
 /** Indexes replaced by newer rules; removed by ensureSchema. */
 const OBSOLETE_INDEXES: Record<string, string[]> = {
   [COLLECTIONS.employees]: ["empCode_unique", "supervisor_team"],
+  // work allotment used to have start times and timers
+  [COLLECTIONS.workTasks]: ["one_running_task", "employee_history", "day"],
 };
 
 /** Create collections (with validators) and indexes. Safe to run repeatedly. */

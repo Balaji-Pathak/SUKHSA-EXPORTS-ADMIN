@@ -111,7 +111,7 @@ export function MonthPicker({ month, basePath, params = {} }: { month: string; b
 }
 
 /** ‹ Mon, 5 Oct › Today — keeps other query params. */
-export function DayPicker({ date, basePath, params = {} }: { date: string; basePath: string; params?: Record<string, string | undefined> }) {
+export function DayPicker({ date, basePath, params = {}, allowFuture = false }: { date: string; basePath: string; params?: Record<string, string | undefined>; allowFuture?: boolean }) {
   const href = (d: string) => {
     const q = new URLSearchParams(Object.entries({ ...params, date: d }).filter(([, v]) => v) as [string, string][]);
     return `${basePath}?${q}`;
@@ -123,8 +123,8 @@ export function DayPicker({ date, basePath, params = {} }: { date: string; baseP
       <Link href={href(shiftDate(date, -1))} className={b} aria-label="Previous day">
         <ChevronLeft className="size-4" />
       </Link>
-      <span className="min-w-32 px-2 text-center text-sm font-semibold text-ink">{date === today ? `Today · ${dayLabel(date)}` : dayLabel(date)}</span>
-      {date < today ? (
+      <span className="min-w-32 px-2 text-center text-sm font-semibold text-ink">{date === today ? `Today · ${dayLabel(date)}` : date === shiftDate(today, 1) ? `Tomorrow · ${dayLabel(date)}` : dayLabel(date)}</span>
+      {allowFuture || date < today ? (
         <Link href={href(shiftDate(date, 1))} className={b} aria-label="Next day">
           <ChevronRight className="size-4" />
         </Link>

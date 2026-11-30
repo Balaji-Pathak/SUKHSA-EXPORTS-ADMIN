@@ -68,7 +68,6 @@ function navFor(role: AppRole): Section[] {
     {
       items: [
         { href: "/supervisor", label: "Work allotment", short: "Work", icon: ClipboardCheck, exact: true },
-        { href: "/supervisor/today", label: "Today at the gate", short: "Today", icon: Users },
         { href: "/supervisor/attendance", label: "Attendance", short: "Attend.", icon: ClipboardList },
         { href: "/gate", label: "Gate Desk", short: "Gate", icon: DoorOpen },
       ],
@@ -113,6 +112,27 @@ export function AppFrame({ user, badges = {}, children }: { user: FrameUser; bad
 
   const count = (n?: number, className = "") =>
     n ? <span className={`grid min-w-5 place-items-center rounded-full bg-red-600 px-1.5 text-[11px] font-bold leading-5 text-white ${className}`}>{n}</span> : null;
+
+  const avatar = (size: string) => (
+    <span className={`grid shrink-0 place-items-center rounded-full bg-brand-soft text-sm font-bold text-brand ${size}`} aria-hidden="true">
+      {initials}
+    </span>
+  );
+
+  /** Sign out. "rail": icon over a short label on the tablet rail, a full row on desktop. "row": always a full row (phone menu). */
+  const signOut = (look: "rail" | "row") => (
+    <form action={signOutAction}>
+      <button
+        type="submit"
+        className={`flex w-full items-center rounded-xl font-semibold text-ink-soft transition hover:bg-red-500/10 hover:text-red-600 ${
+          look === "row" ? "gap-3 px-3 py-2.5 text-sm" : "flex-col gap-1 px-1 py-2 text-[11px] xl:flex-row xl:gap-3 xl:px-3 xl:py-2.5 xl:text-sm"
+        }`}
+      >
+        <LogOut className={look === "row" ? "size-[18px] shrink-0" : "size-5 shrink-0 xl:size-[18px]"} />
+        <span>Sign out</span>
+      </button>
+    </form>
+  );
 
   /** Full-width rows (desktop sidebar and phone drawer). */
   const fullNav = () => (
@@ -163,30 +183,22 @@ export function AppFrame({ user, badges = {}, children }: { user: FrameUser; bad
           </div>
           <div className="flex items-center gap-2.5">
             <NotificationBell />
-            <div className="hidden text-right leading-tight sm:block">
+            {/* Desktop: name + role in the top bar (tablet shows the avatar in the rail, phone in the ☰ menu) */}
+            <div className="hidden text-right leading-tight xl:block">
               <div className="max-w-48 truncate text-sm font-semibold text-ink">{user.name ?? user.email}</div>
               <div className="text-xs text-ink-faint">{ROLE_NAME[user.role]}</div>
             </div>
-            <span className="grid size-9 place-items-center rounded-full bg-brand-soft text-sm font-bold text-brand" aria-hidden="true">
-              {initials}
-            </span>
-            <form action={signOutAction}>
-              <button
-                type="submit"
-                className="inline-flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-sm font-medium text-ink-soft transition hover:border-red-300 hover:text-red-600"
-                aria-label="Sign out"
-              >
-                <LogOut className="size-4" />
-                <span className="hidden lg:inline">Sign out</span>
-              </button>
-            </form>
+            <span className="hidden xl:block">{avatar("size-9")}</span>
           </div>
         </div>
       </header>
 
       <div className="flex">
         {/* Tablet rail + desktop sidebar */}
+        {/* "hidden md:block" as before; the column layout lives on the inner wrapper */}
         <aside className="no-scrollbar sticky top-16 hidden h-[calc(100dvh-4rem)] shrink-0 overflow-y-auto border-r border-line bg-bg/60 md:block md:w-[88px] xl:w-60">
+          <div className="flex min-h-full flex-col">
+          <div>
           {/* desktop */}
           <div className="hidden p-4 xl:block">
             {fullNav()}
@@ -217,6 +229,16 @@ export function AppFrame({ user, badges = {}, children }: { user: FrameUser; bad
               </div>
             ))}
           </nav>
+          </div>
+          {/* After the menu, pushed to the bottom when there's room (it never covers menu items).
+              Desktop: just Sign out. Tablet rail: avatar + Sign out. */}
+          <div className="mt-auto shrink-0 border-t border-line p-3">
+            <div className="mb-2 flex justify-center xl:hidden" title={`${user.name ?? user.email ?? ""} · ${ROLE_NAME[user.role]}`}>
+              {avatar("size-9")}
+            </div>
+            {signOut("rail")}
+          </div>
+          </div>
         </aside>
 
         <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
@@ -229,17 +251,21 @@ export function AppFrame({ user, badges = {}, children }: { user: FrameUser; bad
       {open && (
         <div className="fixed inset-0 z-40 md:hidden" role="dialog" aria-modal="true" aria-label="Menu">
           <button type="button" className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setOpen(false)} aria-label="Close menu" />
-          <div className="no-scrollbar animate-slide-in absolute inset-y-0 left-0 w-[82%] max-w-xs overflow-y-auto border-r border-line bg-bg p-4 shadow-soft">
-            <div className="mb-5 flex items-center justify-between">
-              <div className="leading-tight">
-                <div className="text-sm font-bold text-ink">{user.name ?? user.email}</div>
-                <div className="text-xs text-ink-faint">{ROLE_NAME[user.role]}</div>
+          <div className="animate-slide-in absolute inset-y-0 left-0 flex w-[82%] max-w-xs flex-col border-r border-line bg-bg shadow-soft">
+            <div className="flex items-center justify-between gap-3 border-b border-line p-4">
+              <div className="flex min-w-0 items-center gap-3">
+                {avatar("size-10")}
+                <div className="min-w-0 leading-tight">
+                  <div className="truncate text-sm font-bold text-ink">{user.name ?? user.email}</div>
+                  <div className="truncate text-xs text-ink-faint">{ROLE_NAME[user.role]}</div>
+                </div>
               </div>
               <button type="button" onClick={() => setOpen(false)} className="grid size-9 place-items-center rounded-xl text-ink-soft hover:bg-surface-2" aria-label="Close menu">
                 <X className="size-5" />
               </button>
             </div>
-            {fullNav()}
+            <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto p-4">{fullNav()}</div>
+            <div className="shrink-0 border-t border-line p-3">{signOut("row")}</div>
           </div>
         </div>
       )}

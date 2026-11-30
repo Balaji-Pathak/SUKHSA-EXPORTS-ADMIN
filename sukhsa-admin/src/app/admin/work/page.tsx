@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { AlarmClock, CheckCircle2, ClipboardList, Hammer, Timer } from "lucide-react";
+import { CheckCircle2, ClipboardList, Clock, TriangleAlert } from "lucide-react";
 import { listSupervisors } from "@/lib/services/supervisors";
 import { listWork, workView } from "@/lib/services/work";
 import { isValidDate, todayIST } from "@/lib/dates";
@@ -10,18 +10,16 @@ import { WorkTable } from "@/components/work/Work";
 export const metadata: Metadata = { title: "Work allotment · Sukhsa Exports" };
 export const dynamic = "force-dynamic";
 
-/** Admin / CEO: every supervisor's allotted work for a day. View, edit, delete. */
+/** Admin / CEO: the work plan for any day (past, today or ahead). See, edit, mark done, delete. */
 export default async function AdminWork({ searchParams }: { searchParams: Promise<{ date?: string; supervisor?: string; status?: string }> }) {
   const sp = await searchParams;
   const today = todayIST();
-  const date = isValidDate(sp.date) && sp.date <= today ? sp.date : today;
-  const status = sp.status === "working" || sp.status === "done" ? sp.status : undefined;
-  const [sups, all] = await Promise.all([listSupervisors(), listWork({ date, supervisorId: sp.supervisor || undefined, limit: 500 })]);
+  const date = isValidDate(sp.date) ? sp.date : today;
+  const status = sp.status === "planned" || sp.status === "done" ? sp.status : undefined;
+  const [sups, all] = await Promise.all([listSupervisors(), listWork({ date, supervisorId: sp.supervisor || undefined, limit: 1000 })]);
   const items = status ? all.filter((t) => t.status === status) : all;
-  const working = all.filter((t) => t.status === "working").length;
-  const done = all.filter((t) => t.status === "done");
-  const late = done.filter((t) => t.result === "late").length;
-  const onTime = done.length - late;
+  const done = all.filter((t) => t.status === "done").length;
+  const open = all.length - done;
   const supName = sups.find((s) => s.id === sp.supervisor)?.name;
 
   const href = (p: Record<string, string | undefined>) => {
@@ -35,15 +33,18 @@ export default async function AdminWork({ searchParams }: { searchParams: Promis
     <div className="animate-rise space-y-6">
       <PageHeader
         title="Work allotment"
-        subtitle={supName ? `Work given by ${supName}` : "Work given by supervisors. You can mark it done, edit or delete any entry."}
-        actions={<DayPicker date={date} basePath="/admin/work" params={{ supervisor: sp.supervisor, status }} />}
+        subtitle={supName ? `Work planned by ${supName}` : "Work planned by supervisors, by day. You can edit, mark done or delete any entry."}
+        actions={<DayPicker date={date} basePath="/admin/work" params={{ supervisor: sp.supervisor, status }} allowFuture />}
       />
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard icon={ClipboardList} label="Work allotted" value={all.length} tone="ink" />
-        <StatCard icon={Hammer} label="Working now" value={working} />
-        <StatCard icon={CheckCircle2} label="Done in time" value={onTime} tone="ink" />
-        <StatCard icon={AlarmClock} label="Done late" value={late} tone={late ? "red" : "ink"} />
+      <div className="grid gap-4 sm:grid-cols-3">
+        <StatCard icon={ClipboardList} label="Work planned" value={all.length} tone="ink" />
+        <StatCard icon={CheckCircle2} label="Done" value={done} />
+        {date < today ? (
+          <StatCard icon={TriangleAlert} label="Not done" value={open} tone={open ? "red" : "ink"} />
+        ) : (
+          <StatCard icon={Clock} label="Still to do" value={open} tone="accent" />
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -53,15 +54,15 @@ export default async function AdminWork({ searchParams }: { searchParams: Promis
         ))}
         <span className="mx-1 h-5 w-px bg-line" />
         <Link href={href({ status: undefined })} className={chip(!status)}>Any status</Link>
-        <Link href={href({ status: "working" })} className={chip(status === "working")}>Working</Link>
+        <Link href={href({ status: "planned" })} className={chip(status === "planned")}>Not done</Link>
         <Link href={href({ status: "done" })} className={chip(status === "done")}>Done</Link>
       </div>
 
       <Card>
         {items.length === 0 ? (
-          <EmptyState icon={Timer} title="No work on this day">Supervisors allot work from their Work allotment page.</EmptyState>
+          <EmptyState icon={ClipboardList} title="No work on this day">Supervisors plan work from their Work allotment page.</EmptyState>
         ) : (
-          <WorkTable items={items.map(workView)} manage />
+          <WorkTable items={items.map(workView)} admin />
         )}
       </Card>
     </div>
