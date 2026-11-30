@@ -13,6 +13,7 @@ import { DeleteEmployeeButton, EmployeeDialog, ToggleActiveButton } from "@/comp
 import { EditAttendance } from "@/components/admin/AttendanceDialog";
 import { FillAttendance } from "@/components/admin/FillAttendance";
 import { AuditList } from "@/components/admin/AuditList";
+import { openSheetHref } from "@/lib/sheet-link";
 
 export const metadata: Metadata = { title: "Employee · Sukhsa Exports Admin" };
 
@@ -148,7 +149,7 @@ export default async function EmployeePage({ params, searchParams }: { params: P
             <FileSpreadsheet className="size-4" /> Excel
           </a>
           {(e as { sheets?: { googleUrl?: string } }).sheets?.googleUrl && (
-            <a href={(e as { sheets?: { googleUrl?: string } }).sheets!.googleUrl} target="_blank" rel="noreferrer" className={btn.secondary}>
+            <a href={openSheetHref((e as { sheets?: { googleUrl?: string } }).sheets!.googleUrl!)} target="_blank" rel="noreferrer" className={btn.secondary}>
               <ExternalLink className="size-4" /> Google Sheet
             </a>
           )}

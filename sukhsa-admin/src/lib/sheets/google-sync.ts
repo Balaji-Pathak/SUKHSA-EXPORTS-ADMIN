@@ -8,6 +8,7 @@ import { individualWorkbook, megaWorkbook, monthAttendanceWorkbook, payrollMonth
 import { monthLabel } from "@/lib/dates";
 import { applyParsed, parseGrids, previewParsed, type Grid } from "./import";
 import { saveBasics, type BasicsItem } from "@/lib/services/employees";
+import { openSheetHref } from "@/lib/sheet-link";
 
 /**
  * Writes the same workbooks as the Excel export into Google Sheets owned by the company account.
@@ -184,6 +185,25 @@ async function ensureAccess(fileId: string, emails: string[]) {
   } catch (e) {
     console.error(`[sheets] could not check access on ${fileId}:`, (e as Error).message);
   }
+}
+
+/**
+ * Opening a sheet from the panel: the signed-in Admin / CEO gets edit access first (if they don't have it),
+ * then the browser goes to Google. Only our own sheets are accepted. Never blocks opening.
+ */
+export async function grantOpenAccess(url: string, actor: Actor): Promise<string> {
+  const id = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([\w-]+)/.exec(url)?.[1];
+  if (!id) throw new ApiError(400, "Not a Google Sheet link");
+  const db = await getDb();
+  const doc = await db.collection<SheetsDoc>(COLLECTIONS.settings).findOne({ _id: "sheets" });
+  const ours =
+    Object.values(doc?.masters ?? {}).some((m) => m?.id === id) ||
+    Object.values(doc?.monthly ?? {}).some((m) => m.id === id) ||
+    (await db.collection(COLLECTIONS.employees).countDocuments({ "sheets.googleUrl": { $regex: `/d/${id}(/|$)` } })) > 0;
+  if (!ours) throw new ApiError(404, "That sheet isn't one of the panel's sheets");
+  const owner = (await connectedEmail())?.toLowerCase();
+  if (actor.email && actor.email.toLowerCase() !== owner) await ensureAccess(id, [actor.email]);
+  return `https://docs.google.com/spreadsheets/d/${id}/edit`;
 }
 
 /**

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { AlertTriangle, CheckCircle2, Download, ExternalLink, FileSpreadsheet, Upload } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { btn } from "@/components/ui/ui";
+import { openSheetHref } from "@/lib/sheet-link";
 
 interface Preview {
   file: string;
@@ -74,7 +75,7 @@ export function EmployeeListTools({ category, google }: { category?: string; goo
           {google.length > 0 && (
             <div className="flex flex-wrap gap-2 text-sm">
               {google.map((g) => (
-                <a key={g.url} href={g.url} target="_blank" rel="noreferrer" className={btn.ghost}>
+                <a key={g.url} href={openSheetHref(g.url)} target="_blank" rel="noreferrer" className={btn.ghost}>
                   <ExternalLink className="size-3.5" /> {g.label}
                 </a>
               ))}

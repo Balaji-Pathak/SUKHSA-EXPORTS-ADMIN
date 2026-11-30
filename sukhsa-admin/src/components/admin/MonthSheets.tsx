@@ -7,6 +7,7 @@ import { Modal } from "@/components/ui/Modal";
 import { btn } from "@/components/ui/ui";
 import { PreviewDetails, pendingCount, type Preview } from "@/components/admin/SheetsCenter";
 import { confirmDialog } from "@/components/ui/dialogs";
+import { openSheetHref } from "@/lib/sheet-link";
 
 type Kind = "attendance-permanent" | "attendance-temporary" | "payroll";
 type Link = { url: string; syncedAt: string } | null;
@@ -39,7 +40,7 @@ function GoogleButtons({ kind, month, link, connected, onMsg, busy, setBusy }: {
         onMsg({ ok: false, text: `The Google Sheet has ${r.pending} edited day(s) that aren't saved in the panel yet. Use “Pull edits” first (or Overwrite to discard them).` });
       } else {
         onMsg({ ok: true, text: link ? "Google Sheet updated." : "Google Sheet created and shared with Admins and the CEO." });
-        window.open(r.url, "_blank", "noopener");
+        window.open(openSheetHref(r.url), "_blank", "noopener");
       }
       router.refresh();
     } catch (e) {
@@ -54,7 +55,7 @@ function GoogleButtons({ kind, month, link, connected, onMsg, busy, setBusy }: {
         <RefreshCw className={`size-4 ${busy === kind ? "animate-spin" : ""}`} /> {link ? "Update Google Sheet" : "Create Google Sheet"}
       </button>
       {link && (
-        <a href={link.url} target="_blank" rel="noreferrer" className={btn.secondary}>
+        <a href={openSheetHref(link.url)} target="_blank" rel="noreferrer" className={btn.secondary}>
           <ExternalLink className="size-4" /> Open
         </a>
       )}

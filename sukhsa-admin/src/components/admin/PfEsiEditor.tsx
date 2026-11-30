@@ -4,6 +4,7 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Download, ExternalLink, Pencil, Save, X } from "lucide-react";
 import { btn, field } from "@/components/ui/ui";
+import { openSheetHref } from "@/lib/sheet-link";
 
 interface Row {
   id: string;
@@ -162,7 +163,7 @@ export function PullBasicsFromGoogle({ url }: { url: string }) {
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        <a href={url} target="_blank" rel="noreferrer" className={btn.secondary}>
+        <a href={openSheetHref(url)} target="_blank" rel="noreferrer" className={btn.secondary}>
           <ExternalLink className="size-4" /> Open Permanent master sheet
         </a>
         <button type="button" disabled={pending} onClick={() => run("preview")} className={btn.secondary}>

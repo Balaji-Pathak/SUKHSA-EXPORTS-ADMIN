@@ -19,6 +19,7 @@ import {
 import { btn, field } from "@/components/ui/ui";
 import { monthLabel } from "@/lib/dates";
 import { confirmDialog } from "@/components/ui/dialogs";
+import { openSheetHref } from "@/lib/sheet-link";
 
 interface Emp {
   id: string;
@@ -483,7 +484,7 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
                         <div className="text-xs text-ink-faint">{m ? `Updated ${when(m.syncedAt)}` : "Not created yet"}</div>
                       </div>
                       <div className="flex shrink-0 gap-2">
-                        {m && <a href={m.url} target="_blank" rel="noreferrer" className={btn.secondary}><ExternalLink className="size-4" /> Open</a>}
+                        {m && <a href={openSheetHref(m.url)} target="_blank" rel="noreferrer" className={btn.secondary}><ExternalLink className="size-4" /> Open</a>}
                         <button type="button" disabled={!!busy} onClick={() =>
                             run(c, async () => {
                               const r = await post<SyncResult>({ action: "sync_master", category: c });
@@ -515,7 +516,7 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
                       <span className="ml-2 text-xs text-ink-faint">{e.url ? `updated ${when(e.syncedAt)}` : e.hasData ? "no sheet yet" : "no attendance yet"}</span>
                     </span>
                     <span className="flex flex-wrap gap-1.5">
-                      {e.url && <a href={e.url} target="_blank" rel="noreferrer" className={btn.ghost}><ExternalLink className="size-3.5" /> Open</a>}
+                      {e.url && <a href={openSheetHref(e.url)} target="_blank" rel="noreferrer" className={btn.ghost}><ExternalLink className="size-3.5" /> Open</a>}
                       {e.url && (
                         <button type="button" disabled={!!busy} onClick={() => pullPreview(e)} className={btn.ghost} title="Read times edited in the Google Sheet and save them here">
                           <Download className={`size-3.5 ${busy === `pull-${e.id}` ? "animate-pulse" : ""}`} /> Pull edits
