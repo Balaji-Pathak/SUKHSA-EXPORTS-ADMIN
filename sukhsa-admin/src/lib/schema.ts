@@ -71,7 +71,7 @@ export interface Notification {
   readAt: Date | null;
 }
 
-/** One entry per change made through the panel: who, what, when, before/after. */
+/** One entry per change made through the panel: who, what, when, before/after. Removed automatically after 90 days. */
 export interface AuditEntry {
   _id?: import("mongodb").ObjectId;
   at: Date;
@@ -300,6 +300,8 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
   [COLLECTIONS.auditLog]: [
     [{ entity: 1, entityId: 1, at: -1 }, { name: "entity_history" }],
     [{ at: -1 }, { name: "recent" }],
+    // Activity older than 90 days is removed automatically (AUDIT_RETENTION_DAYS in services/audit.ts).
+    [{ at: 1 }, { name: "expire_90d", expireAfterSeconds: 60 * 60 * 24 * 90 }],
   ],
   [COLLECTIONS.employees]: [
     // Spec §4.2: a code may be reused only if its previous owner is inactive.

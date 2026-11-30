@@ -138,6 +138,43 @@ export function DayPicker({ date, basePath, params = {} }: { date: string; baseP
   );
 }
 
+/** ‹ Previous · 1 2 … 9 · Next › for server-rendered lists; keeps other query params. */
+export function Pagination({ page, pages, basePath, params = {} }: { page: number; pages: number; basePath: string; params?: Record<string, string | undefined> }) {
+  if (pages <= 1) return null;
+  const href = (p: number) => {
+    const q = new URLSearchParams(Object.entries({ ...params, page: p > 1 ? String(p) : undefined }).filter(([, v]) => v) as [string, string][]);
+    const qs = q.toString();
+    return qs ? `${basePath}?${qs}` : basePath;
+  };
+  // 1 … 4 5 [6] 7 8 … 20
+  const nums = [...new Set([1, page - 2, page - 1, page, page + 1, page + 2, pages])].filter((n) => n >= 1 && n <= pages).sort((a, b) => a - b);
+  const item = "grid h-9 min-w-9 place-items-center rounded-xl px-2.5 text-sm font-semibold transition";
+  return (
+    <nav aria-label="Pages" className="flex flex-wrap items-center justify-center gap-1">
+      {page > 1 ? (
+        <Link href={href(page - 1)} className={`${item} text-ink-soft hover:bg-surface-2 hover:text-ink`} aria-label="Previous page"><ChevronLeft className="size-4" /></Link>
+      ) : (
+        <span className={`${item} text-ink-faint opacity-40`}><ChevronLeft className="size-4" /></span>
+      )}
+      {nums.map((n, i) => (
+        <span key={n} className="flex items-center gap-1">
+          {i > 0 && n - nums[i - 1] > 1 && <span className="px-1 text-ink-faint">…</span>}
+          {n === page ? (
+            <span aria-current="page" className={`${item} bg-brand text-on-brand`}>{n}</span>
+          ) : (
+            <Link href={href(n)} className={`${item} text-ink-soft hover:bg-surface-2 hover:text-ink`}>{n}</Link>
+          )}
+        </span>
+      ))}
+      {page < pages ? (
+        <Link href={href(page + 1)} className={`${item} text-ink-soft hover:bg-surface-2 hover:text-ink`} aria-label="Next page"><ChevronRight className="size-4" /></Link>
+      ) : (
+        <span className={`${item} text-ink-faint opacity-40`}><ChevronRight className="size-4" /></span>
+      )}
+    </nav>
+  );
+}
+
 /** Table styling shared by every list page. */
 export const table = {
   wrap: "overflow-x-auto",

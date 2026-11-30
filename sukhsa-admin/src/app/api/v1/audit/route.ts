@@ -1,13 +1,12 @@
-import { withAuth, searchParams } from "@/lib/api/http";
-import { ADMIN_ROLES } from "@/lib/access";
-import { listAudit } from "@/lib/services/audit";
-import type { AuditEntry } from "@/lib/schema";
+import { withAuth, parse, readJson, searchParams } from "@/lib/api/http";
+import { ADMIN_ROLES, CEO_ROLES } from "@/lib/access";
+import { deleteAudit, deleteAuditInput, pageAudit } from "@/lib/services/audit";
 
-const ENTITIES = new Set(["employee", "attendance", "theka", "user", "payroll", "guard"]);
-
-/** GET /api/v1/audit?entity=employee&entityId=emp-...&limit=50 */
+/** GET /api/v1/audit?entity=employee&actor=email&page=1&size=50 */
 export const GET = withAuth(ADMIN_ROLES, async (req) => {
   const p = searchParams(req);
-  const entity = ENTITIES.has(p.entity) ? (p.entity as AuditEntry["entity"]) : undefined;
-  return { entries: await listAudit({ entity, entityId: p.entityId, limit: Number(p.limit) || 50 }) };
+  return pageAudit({ entity: p.entity, actor: p.actor, page: Number(p.page) || 1, size: Number(p.size) || undefined });
 });
+
+/** DELETE /api/v1/audit  { ids: [...] }  -> CEO permanently deletes those entries */
+export const DELETE = withAuth(CEO_ROLES, async (req, _ctx, actor) => deleteAudit(parse(deleteAuditInput, await readJson(req)).ids, actor));
