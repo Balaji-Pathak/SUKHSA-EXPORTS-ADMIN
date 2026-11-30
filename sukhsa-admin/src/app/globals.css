@@ -180,3 +180,16 @@ input::-webkit-calendar-picker-indicator:hover { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
   .animate-toast-in, .animate-toast-out, .animate-focus-flash { animation-duration: 0.01s; }
 }
+
+/* ---------- Our own confirm / prompt pop-ups and toasts (slide down from the top) ---------- */
+@keyframes drop-in { from { opacity: 0; transform: translateY(-28px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes drop-out { to { opacity: 0; transform: translateY(-20px) scale(0.98); } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes fade-out { to { opacity: 0; } }
+.animate-drop-in { animation: drop-in 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.animate-drop-out { animation: drop-out 0.18s cubic-bezier(0.4, 0, 1, 1) both; }
+.animate-fade-in { animation: fade-in 0.2s ease both; }
+.animate-fade-out { animation: fade-out 0.18s ease both; }
+@media (prefers-reduced-motion: reduce) {
+  .animate-drop-in, .animate-drop-out, .animate-fade-in, .animate-fade-out { animation-duration: 0.01s; }
+}

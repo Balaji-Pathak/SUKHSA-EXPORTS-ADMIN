@@ -15,7 +15,38 @@ export const COLLECTIONS = {
   auditLog: "audit_log",
   payrollRuns: "payroll_runs",
   notifications: "notifications",
+  workTasks: "work_tasks",
 } as const;
+
+/**
+ * Work allotment: a supervisor gives one of their workers a task with a time limit.
+ * "working" until the supervisor marks it done with a remark; the result compares the finish time with the due time.
+ */
+export type WorkResult = "early" | "on_time" | "late";
+export interface WorkTask {
+  _id?: import("mongodb").ObjectId;
+  employeeId: string;
+  empCode: string;
+  employeeName: string;
+  supervisorId: string;
+  supervisorName: string;
+  task: string;
+  /** IST day the work started, "YYYY-MM-DD" */
+  date: string;
+  startAt: Date;
+  durationMin: number;
+  dueAt: Date;
+  status: "working" | "done";
+  doneAt: Date | null;
+  remark: string | null;
+  result: WorkResult | null;
+  /** Finish minus due time, in minutes (negative = finished early). */
+  diffMin: number | null;
+  createdBy: string;
+  createdAt: Date;
+  updatedAt: Date;
+  updatedBy?: string | null;
+}
 
 /** One notification for one person (bell in the top bar). Removed automatically after 90 days. */
 export interface Notification {
@@ -37,7 +68,7 @@ export interface AuditEntry {
   at: Date;
   actor: { id: string; email: string; role: string };
   action: string; // e.g. "employee.update"
-  entity: "employee" | "attendance" | "theka" | "user" | "payroll" | "guard";
+  entity: "employee" | "attendance" | "theka" | "user" | "payroll" | "guard" | "work";
   entityId: string;
   reason?: string;
   changes?: Record<string, { from: unknown; to: unknown }>;
@@ -250,6 +281,12 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
     [{ userId: 1, createdAt: -1 }, { name: "inbox" }],
     [{ userId: 1, readAt: 1 }, { name: "unread" }],
     [{ createdAt: 1 }, { name: "expire_90d", expireAfterSeconds: 60 * 60 * 24 * 90 }],
+  ],
+  [COLLECTIONS.workTasks]: [
+    [{ supervisorId: 1, date: -1 }, { name: "supervisor_day" }],
+    [{ employeeId: 1, startAt: -1 }, { name: "employee_history" }],
+    [{ date: -1, startAt: -1 }, { name: "day" }],
+    [{ employeeId: 1 }, { unique: true, name: "one_running_task", partialFilterExpression: { status: "working" } }],
   ],
   [COLLECTIONS.auditLog]: [
     [{ entity: 1, entityId: 1, at: -1 }, { name: "entity_history" }],

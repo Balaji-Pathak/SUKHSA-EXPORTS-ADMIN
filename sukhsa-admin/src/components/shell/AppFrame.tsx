@@ -6,6 +6,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   BadgeCheck,
   CalendarCheck,
+  ClipboardCheck,
   ClipboardList,
   DoorOpen,
   FileSpreadsheet,
@@ -38,7 +39,8 @@ function navFor(role: AppRole): Section[] {
     { href: "/admin/attendance", label: "Attendance", short: "Attend.", icon: CalendarCheck },
     { href: "/admin/payroll", label: "Payroll", icon: IndianRupee, badge: "payroll" },
     { href: "/admin/sheets", label: "Sheets & Export", short: "Sheets", icon: FileSpreadsheet },
-    { href: "/admin/teams", label: "Teams", icon: Network },
+    { href: "/admin/teams", label: "Supervisors", short: "Supervis.", icon: Network },
+    { href: "/admin/work", label: "Work allotment", short: "Work", icon: ClipboardCheck },
     { href: "/admin/guards", label: "Guards", icon: ShieldCheck },
   ];
   if (role === "super_admin")
@@ -67,7 +69,8 @@ function navFor(role: AppRole): Section[] {
   return [
     {
       items: [
-        { href: "/supervisor", label: "My team", short: "Team", icon: LayoutDashboard, exact: true },
+        { href: "/supervisor", label: "Work allotment", short: "Work", icon: ClipboardCheck, exact: true },
+        { href: "/supervisor/today", label: "Team today", short: "Today", icon: Users },
         { href: "/supervisor/attendance", label: "Team attendance", short: "Attend.", icon: ClipboardList },
         { href: "/gate", label: "Gate Desk", short: "Gate", icon: DoorOpen },
       ],

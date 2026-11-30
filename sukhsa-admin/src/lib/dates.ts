@@ -36,6 +36,30 @@ export function dayLabel(date: string): string {
   return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 }
 
+/** A date + "HH:MM" in India time -> the exact moment. */
+export function istMoment(date: string, time: string): Date {
+  const [h, m] = time.split(":").map(Number);
+  return new Date(`${date}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00+05:30`);
+}
+
+/** "HH:MM" (24h) of a moment in India time, for time inputs. */
+export function timeIST(d: Date | string): string {
+  return new Intl.DateTimeFormat("en-GB", { timeZone: IST, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(d));
+}
+
+/** "2:30 pm" in India time. */
+export function clockIST(d: Date | string): string {
+  return new Date(d).toLocaleTimeString("en-IN", { timeZone: IST, hour: "numeric", minute: "2-digit" });
+}
+
+/** "2026-10-05" + 1 -> "2026-10-06" */
+export function shiftDate(date: string, by: number): string {
+  const [y, m, d] = date.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + by)).toISOString().slice(0, 10);
+}
+
+export const isValidDate = (s: unknown): s is string => typeof s === "string" && DATE_RE.test(s);
+
 export const isValidMonth = (s: unknown): s is string => typeof s === "string" && MONTH_RE.test(s);
 
 /** Minutes -> "7h 30m" */

@@ -6,6 +6,7 @@ import { KeyRound, Trash2, UserPlus } from "lucide-react";
 import { Modal, FormError } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
 import { api } from "@/lib/client/api";
+import { confirmDialog } from "@/components/ui/dialogs";
 
 export function AddGuard() {
   const router = useRouter();
@@ -96,7 +97,7 @@ export function GuardRowActions({ id, username, active }: { id: string; username
       <button
         type="button"
         disabled={pending}
-        onClick={() => confirm(`Delete guard "${username}" permanently?`) && run(() => api(url, { method: "DELETE" }))}
+        onClick={async () => (await confirmDialog({ title: `Delete guard "${username}"?`, message: "This removes the guard's login permanently. It can't be undone.", tone: "danger", confirmLabel: "Delete guard" })) && run(() => api(url, { method: "DELETE" }))}
         className="rounded-lg p-1.5 text-red-600 hover:bg-red-500/10"
         aria-label={`Delete ${username}`}
       >

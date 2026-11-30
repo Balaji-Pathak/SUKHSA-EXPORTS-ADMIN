@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { btn, field } from "@/components/ui/ui";
 import { monthLabel } from "@/lib/dates";
+import { confirmDialog } from "@/components/ui/dialogs";
 
 interface Emp {
   id: string;
@@ -419,7 +420,7 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
                 <button
                   type="button"
                   disabled={!!busy}
-                  onClick={() => confirm("Disconnect the Google account? The sheets stay in Drive, but they won't be updated until you connect again.") && run("disc", () => post({ action: "disconnect" }))}
+                  onClick={async () => (await confirmDialog({ title: "Disconnect the Google account?", message: "The sheets stay in Drive, but they won't be updated until you connect again.", tone: "danger", confirmLabel: "Disconnect" })) && run("disc", () => post({ action: "disconnect" }))}
                   className={btn.ghost}
                 >
                   <Link2Off className="size-3.5" /> Disconnect
@@ -524,7 +525,7 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
                         <RefreshCw className={`size-3.5 ${busy === e.id ? "animate-spin" : ""}`} /> {e.url ? "Update" : "Create"}
                       </button>
                       {held.some((h) => h.id === e.id) && (
-                        <button type="button" disabled={!!busy} onClick={() => confirm(`Rebuild ${e.empCode}'s sheet from the panel and DISCARD the edits made in Google?`) && syncOne(e, true)} className={`${btn.ghost} text-red-600`}>
+                        <button type="button" disabled={!!busy} onClick={async () => (await confirmDialog({ title: `Overwrite ${e.empCode}'s sheet?`, message: "It is rebuilt from the panel and the edits made in Google are discarded.", tone: "danger", confirmLabel: "Overwrite" })) && syncOne(e, true)} className={`${btn.ghost} text-red-600`}>
                           Overwrite
                         </button>
                       )}

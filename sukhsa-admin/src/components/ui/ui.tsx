@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { monthLabel, shiftMonth } from "@/lib/dates";
+import { dayLabel, monthLabel, shiftDate, shiftMonth, todayIST } from "@/lib/dates";
 
 /** Small shared UI pieces (server-safe). */
 
@@ -106,6 +106,34 @@ export function MonthPicker({ month, basePath, params = {} }: { month: string; b
       <Link href={href(shiftMonth(month, 1))} className={btn} aria-label="Next month">
         <ChevronRight className="size-4" />
       </Link>
+    </div>
+  );
+}
+
+/** ‹ Mon, 5 Oct › Today — keeps other query params. */
+export function DayPicker({ date, basePath, params = {} }: { date: string; basePath: string; params?: Record<string, string | undefined> }) {
+  const href = (d: string) => {
+    const q = new URLSearchParams(Object.entries({ ...params, date: d }).filter(([, v]) => v) as [string, string][]);
+    return `${basePath}?${q}`;
+  };
+  const today = todayIST();
+  const b = "grid size-9 place-items-center rounded-xl text-ink-soft transition hover:bg-surface-2 hover:text-ink";
+  return (
+    <div className="inline-flex items-center gap-1 rounded-2xl border border-line bg-surface p-1 shadow-sm">
+      <Link href={href(shiftDate(date, -1))} className={b} aria-label="Previous day">
+        <ChevronLeft className="size-4" />
+      </Link>
+      <span className="min-w-32 px-2 text-center text-sm font-semibold text-ink">{date === today ? `Today · ${dayLabel(date)}` : dayLabel(date)}</span>
+      {date < today ? (
+        <Link href={href(shiftDate(date, 1))} className={b} aria-label="Next day">
+          <ChevronRight className="size-4" />
+        </Link>
+      ) : (
+        <span className={`${b} opacity-30`}><ChevronRight className="size-4" /></span>
+      )}
+      {date !== today && (
+        <Link href={href(today)} className="rounded-xl px-2.5 py-1.5 text-xs font-semibold text-brand hover:bg-brand-soft">Today</Link>
+      )}
     </div>
   );
 }

@@ -7,6 +7,7 @@ import { CheckCircle2, MessageSquarePlus, RotateCcw, StickyNote, Trash2 } from "
 import { Modal, FormError } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
 import { api } from "@/lib/client/api";
+import { confirmDialog } from "@/components/ui/dialogs";
 
 export interface RemarkView {
   id: string;
@@ -128,8 +129,8 @@ export function RemarksPanel({
   const open = remarks.filter((r) => r.status === "open");
   const list = [...open, ...remarks.filter((r) => r.status === "done")];
 
-  const act = (r: RemarkView, action: "done" | "reopen" | "delete", reply?: string) => {
-    if (action === "delete" && !confirm("Delete this note?")) return;
+  const act = async (r: RemarkView, action: "done" | "reopen" | "delete", reply?: string) => {
+    if (action === "delete" && !(await confirmDialog({ title: "Delete this note?", message: "It can't be brought back.", tone: "danger", confirmLabel: "Delete note" }))) return;
     setError(null);
     start(async () => {
       try {

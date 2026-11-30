@@ -24,7 +24,11 @@ export function Modal({
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
-    if (open && !d.open) d.showModal();
+    if (open && !d.open) {
+      d.showModal();
+      // showModal() focuses the close button; move focus to the field marked data-autofocus, if any.
+      requestAnimationFrame(() => d.querySelector<HTMLElement>("[data-autofocus]")?.focus());
+    }
     if (!open && d.open) d.close();
   }, [open]);
 
@@ -33,7 +37,7 @@ export function Modal({
       ref={ref}
       onClose={onClose}
       onClick={(e) => e.target === ref.current && onClose()}
-      className={`m-auto w-[calc(100%-2rem)] rounded-3xl border border-line bg-surface p-0 text-ink shadow-soft backdrop:bg-black/40 backdrop:backdrop-blur-sm ${size === "xl" ? "max-w-6xl" : "max-w-lg"}`}
+      className={`m-auto w-[calc(100%-2rem)] rounded-3xl border text-left font-normal whitespace-normal border-line bg-surface p-0 text-ink shadow-soft backdrop:bg-black/40 backdrop:backdrop-blur-sm ${size === "xl" ? "max-w-6xl" : "max-w-lg"}`}
     >
       <div className="flex items-start justify-between gap-4 border-b border-line px-6 py-4">
         <div className="min-w-0">

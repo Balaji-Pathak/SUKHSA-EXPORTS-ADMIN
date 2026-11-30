@@ -6,6 +6,7 @@ import { Pencil, Trash2 } from "lucide-react";
 import { Modal, FormError } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
 import { api } from "@/lib/client/api";
+import { promptDialog } from "@/components/ui/dialogs";
 
 export interface AttendanceRow {
   _id: string;
@@ -41,8 +42,16 @@ export function EditAttendance({ rec, disabled }: { rec: AttendanceRow; disabled
     });
   };
 
-  const remove = () => {
-    const reason = prompt(`Delete ${rec.name}'s record on ${rec.date}? Type a reason:`);
+  const remove = async () => {
+    const reason = await promptDialog({
+      title: "Delete this attendance record?",
+      message: `${rec.name} · ${rec.date}. The reason is kept in the activity log.`,
+      label: "Reason",
+      placeholder: "e.g. entered on the wrong day",
+      required: true,
+      tone: "danger",
+      confirmLabel: "Delete record",
+    });
     if (!reason) return;
     start(async () => {
       try {

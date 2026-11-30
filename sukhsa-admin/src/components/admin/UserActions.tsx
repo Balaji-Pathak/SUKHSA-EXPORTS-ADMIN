@@ -6,6 +6,7 @@ import { UserPlus } from "lucide-react";
 import { Modal, FormError } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
 import { api } from "@/lib/client/api";
+import { confirmDialog } from "@/components/ui/dialogs";
 
 const ROLES = [
   { value: "super_admin", label: "Super Admin" },
@@ -76,8 +77,8 @@ export function UserRowActions({ id, role, active, isSelf }: { id: string; role:
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
-  const patch = (body: Record<string, unknown>, confirmMsg?: string) => {
-    if (confirmMsg && !confirm(confirmMsg)) return router.refresh();
+  const patch = async (body: Record<string, unknown>, confirmMsg?: string) => {
+    if (confirmMsg && !(await confirmDialog({ title: "Are you sure?", message: confirmMsg, tone: "danger", confirmLabel: "Yes, continue" }))) return router.refresh();
     setError(null);
     start(async () => {
       try {

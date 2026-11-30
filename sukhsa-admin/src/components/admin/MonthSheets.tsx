@@ -6,6 +6,7 @@ import { AlertTriangle, CheckCircle2, Download, ExternalLink, FileSpreadsheet, R
 import { Modal } from "@/components/ui/Modal";
 import { btn } from "@/components/ui/ui";
 import { PreviewDetails, pendingCount, type Preview } from "@/components/admin/SheetsCenter";
+import { confirmDialog } from "@/components/ui/dialogs";
 
 type Kind = "attendance-permanent" | "attendance-temporary" | "payroll";
 type Link = { url: string; syncedAt: string } | null;
@@ -58,7 +59,7 @@ function GoogleButtons({ kind, month, link, connected, onMsg, busy, setBusy }: {
         </a>
       )}
       {link && kind !== "payroll" && busy === null && (
-        <button type="button" onClick={() => confirm("Rebuild this Google Sheet from the panel and discard edits made in Google that were not pulled?") && sync(true)} className={`${btn.ghost} text-xs`}>
+        <button type="button" onClick={async () => (await confirmDialog({ title: "Overwrite the Google Sheet?", message: "It is rebuilt from the panel. Edits made in Google that were not pulled are discarded.", tone: "danger", confirmLabel: "Overwrite" })) && sync(true)} className={`${btn.ghost} text-xs`}>
           Overwrite
         </button>
       )}

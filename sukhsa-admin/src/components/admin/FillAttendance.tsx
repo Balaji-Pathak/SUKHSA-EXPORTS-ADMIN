@@ -8,6 +8,7 @@ import { btn, field } from "@/components/ui/ui";
 import { api } from "@/lib/client/api";
 import { calculateDay, calculateMonth, minutesToHours } from "@/lib/payroll";
 import { daysInMonth, fmtRupees, monthLabel, todayIST } from "@/lib/dates";
+import { confirmDialog } from "@/components/ui/dialogs";
 
 interface Row {
   date: string;
@@ -140,9 +141,18 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
   const ticked = rows.filter((r) => r.present);
   const removing = rows.filter((r) => r.saved && !r.present);
 
-  const save = () => {
+  const save = async () => {
     if (!employee) return;
-    if (removing.length && !confirm(`${removing.length} day(s) that are already saved are now unticked and will be deleted:\n${removing.map((r) => r.date).join(", ")}\n\nContinue?`)) return;
+    if (
+      removing.length &&
+      !(await confirmDialog({
+        title: `Delete ${removing.length} saved day${removing.length === 1 ? "" : "s"}?`,
+        message: `These days are saved but now unticked, so they will be deleted:\n${removing.map((r) => r.date).join(", ")}`,
+        tone: "danger",
+        confirmLabel: "Save and delete",
+      }))
+    )
+      return;
     setError(null);
     start(async () => {
       try {

@@ -6,6 +6,7 @@ import { Pencil, Plus } from "lucide-react";
 import { Modal, FormError } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
 import { api } from "@/lib/client/api";
+import { confirmDialog } from "@/components/ui/dialogs";
 
 export interface EmployeeFormValues {
   _id?: string;
@@ -159,8 +160,8 @@ export function ToggleActiveButton({ id, active, name }: { id: string; active: b
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const toggle = () => {
-    if (active && !confirm(`Deactivate ${name}? They will be hidden from new payroll months but their history stays.`)) return;
+  const toggle = async () => {
+    if (active && !(await confirmDialog({ title: `Deactivate ${name}?`, message: "They will be hidden from new payroll months, but their history stays.", tone: "danger", confirmLabel: "Deactivate" }))) return;
     start(async () => {
       try {
         await api(`/api/v1/employees/${id}`, { method: "PATCH", body: { active: !active } });

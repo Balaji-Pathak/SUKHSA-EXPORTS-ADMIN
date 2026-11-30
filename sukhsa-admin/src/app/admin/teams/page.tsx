@@ -1,13 +1,13 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { Network, UserCog } from "lucide-react";
+import { ClipboardCheck, Network, UserCog } from "lucide-react";
 import { auth } from "@/auth";
 import { listSupervisors } from "@/lib/services/teams";
 import { listEmployees } from "@/lib/services/employees";
 import { Badge, Card, EmptyState, PageHeader, btn } from "@/components/ui/ui";
 import { TeamDialog, type TeamEmployee } from "@/components/admin/TeamDialog";
 
-export const metadata: Metadata = { title: "Teams · Sukhsa Exports" };
+export const metadata: Metadata = { title: "Supervisors · Sukhsa Exports" };
 
 export default async function TeamsPage() {
   const [supervisors, employees, session] = await Promise.all([listSupervisors(), listEmployees({ active: true }), auth()]);
@@ -18,8 +18,8 @@ export default async function TeamsPage() {
   return (
     <div className="animate-rise">
       <PageHeader
-        title="Teams"
-        subtitle={`Assign workers to supervisors. Supervisors only see and manage their own team. ${unassigned} of ${team.length} active employees are not in a team.`}
+        title="Supervisors"
+        subtitle={`Each supervisor's team. Supervisors only see their own team and allot work to it. ${unassigned} of ${team.length} active employees are not in a team.`}
         actions={
           session?.user?.role === "super_admin" ? (
             <Link href="/ceo/users" className={btn.secondary}>
@@ -56,7 +56,10 @@ export default async function TeamsPage() {
                   {members.length > 6 && <li className="text-xs text-ink-faint">+{members.length - 6} more</li>}
                   {members.length === 0 && <li className="text-sm text-ink-faint">No workers assigned yet.</li>}
                 </ul>
-                <div className="mt-4">
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <Link href={`/admin/work?supervisor=${encodeURIComponent(s.id)}`} className={btn.secondary}>
+                    <ClipboardCheck className="size-4" /> See work
+                  </Link>
                   <TeamDialog supervisorId={s.id} supervisorName={s.name} employees={team} supervisorNames={names} />
                 </div>
               </Card>
