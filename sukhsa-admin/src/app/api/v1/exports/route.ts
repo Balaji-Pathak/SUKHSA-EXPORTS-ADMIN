@@ -1,7 +1,7 @@
 import { withAuth, ApiError, searchParams } from "@/lib/api/http";
 import { ADMIN_ROLES } from "@/lib/access";
 import { isValidMonth } from "@/lib/dates";
-import { individualWorkbook, megaMonthTab, megaWorkbook, tabToCsv } from "@/lib/sheets/layout";
+import { employeesTab, individualWorkbook, megaMonthTab, megaWorkbook, monthAttendanceWorkbook, pfEsiTab, pfEsiWorkbook, tabToCsv } from "@/lib/sheets/layout";
 import { fileName, workbookToXlsx } from "@/lib/sheets/xlsx";
 
 export const dynamic = "force-dynamic";
@@ -17,6 +17,10 @@ const download = (body: BodyInit, type: string, name: string) =>
  *                  xlsx: every month as a tab (or just ?month) + Employees · csv: one month (default current)
  *   kind=employee  &employeeId=… &month=YYYY-MM (optional) &format=xlsx|csv
  *                  xlsx: Summary + a tab per month · csv: one month (default latest)
+ *   kind=payroll   &month=YYYY-MM (optional) &category= &format=xlsx|csv   Payroll statement (PF / ESI, in-hand)
+ *   kind=employees &category= &format=xlsx|csv                              Employee list (import-ready)
+ *   kind=attendance &month=YYYY-MM &category=permanent|temporary &format=xlsx|csv
+ *                  Month attendance of one company list: every day (importable) + per-employee totals (xlsx)
  */
 export const GET = withAuth(ADMIN_ROLES, async (req) => {
   const p = searchParams(req);
@@ -44,5 +48,31 @@ export const GET = withAuth(ADMIN_ROLES, async (req) => {
     return download(new Uint8Array(await workbookToXlsx(wb)), XLSX, `${fileName(wb.title)}${month ? ` ${month}` : ""}.xlsx`);
   }
 
-  throw new ApiError(400, "kind must be mega or employee");
+  if (p.kind === "payroll" || p.kind === "pfesi") {
+    const label = `Sukhsa Payroll${category ? ` ${category}` : ""}`;
+    if (format === "csv") {
+      const tab = await pfEsiTab(month ?? (await import("@/lib/dates")).currentMonthIST(), category);
+      return download(tabToCsv(tab), "text/csv; charset=utf-8", `${fileName(`${label} ${tab.name.replace("Payroll ", "")}`)}.csv`);
+    }
+    const wb = await pfEsiWorkbook(month ? [month] : undefined, category);
+    return download(new Uint8Array(await workbookToXlsx(wb)), XLSX, `${fileName(`${label}${month ? ` ${month}` : ""}`)}.xlsx`);
+  }
+
+  if (p.kind === "attendance") {
+    if (!month) throw new ApiError(400, "month is required");
+    if (!category) throw new ApiError(400, "category must be permanent or temporary");
+    const wb = await monthAttendanceWorkbook(month, category);
+    const name = fileName(`Sukhsa ${category} attendance ${month}`);
+    if (format === "csv") return download(tabToCsv(wb.tabs[0]), "text/csv; charset=utf-8", `${name}.csv`);
+    return download(new Uint8Array(await workbookToXlsx(wb)), XLSX, `${name}.xlsx`);
+  }
+
+  if (p.kind === "employees") {
+    const tab = await employeesTab(category);
+    const name = fileName(`Sukhsa Employees ${category ?? "all"}`);
+    if (format === "csv") return download(tabToCsv(tab), "text/csv; charset=utf-8", `${name}.csv`);
+    return download(new Uint8Array(await workbookToXlsx({ title: tab.title[0], tabs: [tab] })), XLSX, `${name}.xlsx`);
+  }
+
+  throw new ApiError(400, "kind must be mega, employee, payroll or employees");
 });

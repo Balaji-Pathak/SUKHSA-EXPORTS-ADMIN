@@ -21,6 +21,7 @@ const ACTION_LABEL: Record<string, string> = {
   "attendance.delete": "Deleted attendance",
   "attendance.build_month": "Filled monthly attendance",
   "attendance.import": "Imported attendance from a sheet",
+  "employee.import": "Imported the employee list from a sheet",
   "sheets.sync": "Synced Google Sheets",
   "sheets.connect": "Connected Google account",
   "sheets.disconnect": "Disconnected Google account",

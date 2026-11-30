@@ -156,3 +156,46 @@ export function calculateMonth(
 export const dayPayable = (netMinutes: number, hourlyRate: number) => round2(round2(netMinutes / 60) * hourlyRate);
 
 export const minutesToHours = (m: number) => round2(m / 60);
+
+// ---------- PF & ESI (permanent employees) ----------
+
+export const ESI_RATE = 0.0075; // 0.75 %
+export const PF_RATE = 0.12; // 12 %
+
+/** Days in the month without Sundays (Nov 2026: 30 - 5 = 25). Holidays are not removed. */
+export function daysExcludingSundays(month: string): number {
+  const [y, m] = month.split("-").map(Number);
+  const total = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  let n = 0;
+  for (let d = 1; d <= total; d++) if (new Date(Date.UTC(y, m - 1, d)).getUTCDay() !== 0) n++;
+  return n;
+}
+
+export interface Statutory {
+  basicPay: number;
+  /** Days worked: every Mon-Sat day with a completed shift, full or short (Sundays are not counted). */
+  payDays: number;
+  daysInMonth: number;
+  /** Basic x P / days in month: the wage PF and ESI are calculated on. */
+  amount: number;
+  esi: number;
+  pf: number;
+  /** amount - PF - ESI (as on the statutory statement). */
+  netAmount: number;
+}
+
+/** Days that count for PF / ESI: completed Mon-Sat shifts of any length (full days and short days). */
+export const countPayDays = (days: { isSunday?: boolean }[]) => days.filter((d) => !d.isSunday).length;
+
+/**
+ * Statutory statement for one employee and month. Each value is rounded to the nearest rupee, like the
+ * company statement: Amount = round(basic x days worked / days), ESI = round(Amount x 0.75%), PF = round(Amount x 12%).
+ * Basic pay 0 -> everything 0.
+ */
+export function calculateStatutory(month: string, payDays: number, basicPay: number): Statutory {
+  const daysInMonth = daysExcludingSundays(month);
+  const amount = basicPay > 0 ? Math.round((basicPay * payDays) / daysInMonth) : 0;
+  const esi = Math.round(amount * ESI_RATE);
+  const pf = Math.round(amount * PF_RATE);
+  return { basicPay, payDays, daysInMonth, amount, esi, pf, netAmount: amount - esi - pf };
+}

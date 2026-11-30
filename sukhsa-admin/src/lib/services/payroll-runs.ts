@@ -59,8 +59,10 @@ export async function transitionRun(month: string, action: RunAction, note: stri
   const stamp = { by: actor.email, at: new Date(), total: p.totals.payableAmount, employees: p.rows.filter((r) => r.days > 0).length };
   // Hourly rates are frozen with the month, so a later rate change never alters a submitted/approved/paid month.
   const rates = Object.fromEntries(p.rows.map((r) => [r.employeeId, r.hourlyRate]));
+  // Basic pay (PF / ESI) is frozen the same way.
+  const basics = Object.fromEntries(p.rows.filter((r) => r.basicPay > 0).map((r) => [r.employeeId, r.basicPay]));
   const set: Partial<PayrollRun> = { status: rule.to, updatedAt: new Date(), note: note ?? null };
-  if (action === "submit") Object.assign(set, { submitted: stamp, approved: null, paid: null, rates });
+  if (action === "submit") Object.assign(set, { submitted: stamp, approved: null, paid: null, rates, basics });
   if (action === "approve") {
     if (current === "submitted") {
       const submittedTotal = (await col.findOne({ _id: month }))?.submitted?.total;
@@ -68,12 +70,12 @@ export async function transitionRun(month: string, action: RunAction, note: stri
         throw new ApiError(409, "The totals changed after submission. Request changes so Accounts can re-check and submit again.");
       }
     } else {
-      Object.assign(set, { rates });
+      Object.assign(set, { rates, basics });
     }
     set.approved = stamp;
   }
   if (action === "mark_paid") set.paid = stamp;
-  if (action === "reopen") Object.assign(set, { approved: null, paid: null, rates: null });
+  if (action === "reopen") Object.assign(set, { approved: null, paid: null, rates: null, basics: null });
 
   // "Request changes" with a written note also files it as an open month-level note for Accounts.
   const push: Record<string, unknown> = { events: { action, by: actor.email, role: actor.role, at: new Date(), note: note ?? null, total: p.totals.payableAmount } };

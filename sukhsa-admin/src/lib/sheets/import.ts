@@ -63,7 +63,7 @@ const MAX_ROWS = 10000;
 
 // ---------- cell parsing ----------
 
-function text(v: Raw): string {
+export function text(v: Raw): string {
   if (v === null || v === undefined) return "";
   if (v instanceof Date) return v.toISOString();
   if (typeof v === "object") {
@@ -180,7 +180,7 @@ function parseCsv(textIn: string): Raw[][] {
   return rows;
 }
 
-async function readGrids(buf: Buffer, file: string): Promise<Grid[]> {
+export async function readGrids(buf: Buffer, file: string): Promise<Grid[]> {
   if (buf.length > MAX_BYTES) throw new ApiError(400, "File is larger than 5 MB");
   if (/\.csv$/i.test(file)) return [{ name: file.replace(/\.csv$/i, ""), rows: parseCsv(buf.toString("utf8")) }];
   if (!/\.xlsx$/i.test(file)) throw new ApiError(400, "Upload an Excel .xlsx or a .csv file (in Google Sheets: File → Download → Microsoft Excel)");
@@ -265,7 +265,7 @@ export async function parseGrids(grids: Grid[], file: string) {
   let sheetsRead = 0;
 
   for (const g of grids) {
-    if (/^(summary|employees|instructions|how to|example)/i.test(g.name)) continue;
+    if (/^(summary|employees|instructions|how to|example|pf-esi|payroll|totals|all employees|permanent$|temporary$)/i.test(g.name)) continue;
     const h = findHeader(g.rows);
     if (!h) continue;
     sheetsRead++;
@@ -277,7 +277,7 @@ export async function parseGrids(grids: Grid[], file: string) {
     for (let i = h.index + 1; i < g.rows.length; i++) {
       const r = g.rows[i] ?? [];
       const first = text(r[0]);
-      if (/^(total|less|net payable|all months)/i.test(first)) continue;
+      if (/^(total|less|net payable|all months|in-hand)/i.test(first)) continue;
       if (!r.some((c) => text(c))) continue;
       if (++rowsRead > MAX_ROWS) throw new ApiError(400, `Too many rows (over ${MAX_ROWS}). Split the file.`);
       const where = `Sheet "${g.name}", row ${i + 1}`;

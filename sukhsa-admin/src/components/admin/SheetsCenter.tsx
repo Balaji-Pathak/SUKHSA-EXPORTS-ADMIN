@@ -37,7 +37,7 @@ interface Props {
   notice: { kind: "ok" | "error"; text: string } | null;
 }
 
-type Preview = {
+export type Preview = {
   file: string;
   sheetsRead: number;
   rowsRead: number;
@@ -45,10 +45,10 @@ type Preview = {
   groups: { employeeId: string; empCode: string; name: string; month: string; label: string; days: number; newDays: number; changedDays: number; sameDays: number; blocked: string | null; changes: { date: string; from: string | null; to: string }[] }[];
   issues: { where: string; message: string }[];
 };
-const pendingCount = (p: Preview) => p.groups.filter((g) => !g.blocked).reduce((s, g) => s + g.newDays + g.changedDays, 0);
+export const pendingCount = (p: Preview) => p.groups.filter((g) => !g.blocked).reduce((s, g) => s + g.newDays + g.changedDays, 0);
 
 /** What an import would change: per employee + month, expandable to each day; plus rows that could not be read. */
-function PreviewDetails({ preview }: { preview: Preview }) {
+export function PreviewDetails({ preview }: { preview: Preview }) {
   const [open, setOpen] = useState<string | null>(null);
   return (
     <>
@@ -209,17 +209,27 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
         { label: "access (Admins and CEO only)", body: { action: "share_all" } },
       ];
       const kept: typeof held = [];
+      let masterHeld = 0;
       try {
         for (let i = 0; i < targets.length; i++) {
           setProgress({ done: i, total: targets.length, label: targets[i].label });
           const r = await post<SyncResult>(targets[i].body);
           if (r.skipped && targets[i].id) kept.push({ id: targets[i].id!, empCode: r.empCode ?? "", pending: r.pending ?? 0 });
+          if (r.skipped && !targets[i].id) masterHeld = r.pending ?? 0;
         }
       } finally {
         setProgress(null);
         setHeld(kept);
       }
-      setGDone(kept.length ? `Updated ${targets.length - 1 - kept.length} sheet(s). ${kept.length} not updated because they have edits made in Google (below).` : `All ${targets.length - 1} sheets are up to date, and only Admins / CEO can open them.`);
+      const notDone = kept.length + (masterHeld ? 1 : 0);
+      setGDone(
+        notDone
+          ? `Updated ${targets.length - 1 - notDone} sheet(s). Not updated because they have edits made in Google: ${[
+              ...(masterHeld ? [`Permanent master (${masterHeld} basic pay change(s): pull them in Employees → Basic pay)`] : []),
+              ...(kept.length ? [`${kept.length} employee sheet(s) (below)`] : []),
+            ].join(", ")}.`
+          : `All ${targets.length - 1} sheets are up to date, and only Admins / CEO can open them.`,
+      );
     });
 
   const syncOne = (e: Emp, force = false) =>
@@ -473,7 +483,13 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
                       </div>
                       <div className="flex shrink-0 gap-2">
                         {m && <a href={m.url} target="_blank" rel="noreferrer" className={btn.secondary}><ExternalLink className="size-4" /> Open</a>}
-                        <button type="button" disabled={!!busy} onClick={() => run(c, () => post({ action: "sync_master", category: c }), `${c === "permanent" ? "Permanent" : "Temporary"} master sheet updated.`)} className={btn.secondary}>
+                        <button type="button" disabled={!!busy} onClick={() =>
+                            run(c, async () => {
+                              const r = await post<SyncResult>({ action: "sync_master", category: c });
+                              if (r.skipped) throw new Error(`The Permanent master sheet has ${r.pending} basic pay change(s) typed in Google. Pull them in Employees → Basic pay first, so they aren't overwritten.`);
+                              setGDone(`${c === "permanent" ? "Permanent" : "Temporary"} master sheet updated.`);
+                            })
+                          } className={btn.secondary}>
                           <RefreshCw className={`size-4 ${busy === c ? "animate-spin" : ""}`} /> {m ? "Update" : "Create"}
                         </button>
                       </div>

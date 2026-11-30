@@ -4,8 +4,10 @@ import { COLLECTIONS, type Employee, type User } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { gfetch } from "@/lib/services/google";
 import { logChange } from "@/lib/services/audit";
-import { individualWorkbook, megaWorkbook, type ColKind, type SheetTab, type Workbook } from "./layout";
+import { individualWorkbook, megaWorkbook, monthAttendanceWorkbook, payrollMonthWorkbook, type ColKind, type SheetTab, type Workbook } from "./layout";
+import { monthLabel } from "@/lib/dates";
 import { applyParsed, parseGrids, previewParsed, type Grid } from "./import";
+import { saveBasics, type BasicsItem } from "@/lib/services/employees";
 
 /**
  * Writes the same workbooks as the Excel export into Google Sheets owned by the company account.
@@ -19,6 +21,8 @@ type Cat = "permanent" | "temporary";
 interface SheetsDoc {
   _id: string;
   masters?: Partial<Record<Cat, { id: string; url: string; syncedAt: Date }>>;
+  /** Month sheets: "attendance-permanent-2026-11", "attendance-temporary-2026-11", "payroll-2026-11" */
+  monthly?: Record<string, { id: string; url: string; syncedAt: Date }>;
 }
 interface SpreadsheetMeta {
   spreadsheetId: string;
@@ -202,15 +206,88 @@ export async function sheetsState() {
   };
 }
 
-export async function syncMaster(category: Cat, actor: Actor) {
+export interface BasicChange {
+  employeeId: string;
+  empCode: string;
+  name: string;
+  basicFrom: number;
+  basicTo: number;
+  fatherFrom: string;
+  fatherTo: string;
+}
+
+/** Basic pay / father's name typed into the Permanent master's "Employees" tab, compared with the panel. */
+async function basicsFromMaster(id: string) {
+  const grids = await readSheetGrids(id);
+  const tab = grids?.find((g) => g.name === "Employees");
+  if (!tab) return { changes: [] as BasicChange[], items: [] as BasicsItem[], issues: [] as string[] };
+  const norm = (v: unknown) => String(v ?? "").toLowerCase().replace(/[^a-z]/g, "");
+  const h = tab.rows.findIndex((r) => r.some((c) => norm(c) === "employeeid"));
+  if (h < 0) return { changes: [], items: [], issues: ['The "Employees" tab has no "Employee ID" header row.'] };
+  const head = tab.rows[h].map(norm);
+  const col = { code: head.indexOf("employeeid"), basic: head.findIndex((c) => c.startsWith("basicpay")), father: head.findIndex((c) => c.startsWith("fathersname")) };
+  if (col.basic < 0) return { changes: [], items: [], issues: ['The "Employees" tab has no "Basic Pay / Month (₹)" column.'] };
+  const db = await getDb();
+  const emps = await db.collection<Employee>(COLLECTIONS.employees).find({ category: "permanent" }).toArray();
+  const byCode = new Map<string, Employee>();
+  for (const e of emps) if (!byCode.has(e.empCode) || e.active) byCode.set(e.empCode, e);
+  const changes: BasicChange[] = [];
+  const items: BasicsItem[] = [];
+  const issues: string[] = [];
+  for (let i = h + 1; i < tab.rows.length; i++) {
+    const r = tab.rows[i] ?? [];
+    const code = String(r[col.code] ?? "").trim().toUpperCase();
+    if (!code) continue;
+    const e = byCode.get(code);
+    if (!e) continue; // temporary staff or unknown code: basic pay is only for permanent staff
+    const raw = r[col.basic];
+    const num = typeof raw === "number" ? raw : Number(String(raw ?? "").replace(/[₹,\s]/g, "") || 0);
+    if (!Number.isFinite(num) || num < 0 || num > 1000000) {
+      issues.push(`Row ${i + 1} (${code}): "${raw}" is not a valid basic pay`);
+      continue;
+    }
+    const basicTo = Math.round(num * 100) / 100;
+    const fatherTo = col.father >= 0 ? String(r[col.father] ?? "").trim() : (e.fatherName ?? "");
+    items.push({ employeeId: e._id, basicPay: basicTo, fatherName: fatherTo });
+    if (basicTo !== (e.basicPay ?? 0) || fatherTo !== (e.fatherName ?? "")) {
+      changes.push({ employeeId: e._id, empCode: e.empCode, name: e.name, basicFrom: e.basicPay ?? 0, basicTo, fatherFrom: e.fatherName ?? "", fatherTo });
+    }
+  }
+  return { changes, items, issues };
+}
+
+/** Pull basic pay / father's name edited in the Permanent master sheet: preview, or save + rebuild the sheet. */
+export async function pullBasics(mode: "preview" | "apply", actor: Actor) {
+  const db = await getDb();
+  const id = (await db.collection<SheetsDoc>(COLLECTIONS.settings).findOne({ _id: "sheets" }))?.masters?.permanent?.id;
+  if (!id) throw new ApiError(404, "The Permanent master sheet hasn't been created yet. Use Sync everything first.");
+  const found = await basicsFromMaster(id);
+  if (mode === "preview") return { changes: found.changes, issues: found.issues };
+  const changedIds = new Set(found.changes.map((c) => c.employeeId));
+  const res = await saveBasics(found.items.filter((i) => changedIds.has(i.employeeId)), actor);
+  await syncMaster("permanent", actor, { force: true });
+  return { ...res, issues: found.issues };
+}
+
+export async function syncMaster(category: Cat, actor: Actor, opts: { force?: boolean } = {}) {
   const db = await getDb();
   const doc = await db.collection<SheetsDoc>(COLLECTIONS.settings).findOne({ _id: "sheets" });
+  // Don't overwrite basic pay someone typed into the Google sheet before it is pulled.
+  const existing = doc?.masters?.[category]?.id;
+  if (category === "permanent" && existing && !opts.force) {
+    try {
+      const pending = (await basicsFromMaster(existing)).changes.length;
+      if (pending) return { skipped: true as const, pending, url: doc!.masters!.permanent!.url };
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 404)) throw e;
+    }
+  }
   const wb = await megaWorkbook({ category });
   wb.title = `Sukhsa Exports – ${category === "permanent" ? "Permanent" : "Temporary"} – Master Attendance`;
   const res = await writeWorkbook(wb, doc?.masters?.[category]?.id, await adminEmails(await connectedEmail()));
   await db.collection<SheetsDoc>(COLLECTIONS.settings).updateOne({ _id: "sheets" }, { $set: { [`masters.${category}`]: { id: res.id, url: res.url, syncedAt: new Date() } } }, { upsert: true });
   await logChange(actor, { action: "sheets.sync", entity: "payroll", entityId: `master-${category}`, changes: { sheet: { from: null, to: wb.title }, tabs: { from: null, to: wb.tabs.length } } });
-  return { ...res, title: wb.title, tabs: wb.tabs.length };
+  return { skipped: false as const, ...res, title: wb.title, tabs: wb.tabs.length };
 }
 
 /** Every tab of a Google Sheet as raw cell values (dates/times as serial numbers, like Excel). */
@@ -305,7 +382,12 @@ interface Permission {
  */
 export async function shareAll(actor: Actor) {
   const state = await sheetsState();
-  const ids = [...Object.values(state.masters).map((m) => m!.id), ...state.employees.filter((e) => e.url).map((e) => /\/d\/([^/]+)/.exec(e.url!)?.[1]).filter(Boolean)] as string[];
+  const monthly = (await (await getDb()).collection<SheetsDoc>(COLLECTIONS.settings).findOne({ _id: "sheets" }))?.monthly ?? {};
+  const ids = [
+    ...Object.values(state.masters).map((m) => m!.id),
+    ...Object.values(monthly).map((m) => m.id),
+    ...state.employees.filter((e) => e.url).map((e) => /\/d\/([^/]+)/.exec(e.url!)?.[1]).filter(Boolean),
+  ] as string[];
   const owner = (await connectedEmail())?.toLowerCase();
   const emails = await adminEmails(owner);
   const allowed = new Set(emails.map((e) => e.toLowerCase()));
@@ -340,4 +422,85 @@ export async function shareAll(actor: Actor) {
     changes: { sheets: { from: null, to: ids.length }, "access added": { from: null, to: added }, "access removed": { from: null, to: removed } },
   });
   return { sheets: ids.length, people: emails, added, removed };
+}
+
+// ---------- Month sheets: attendance per company list, and the payroll of a month ----------
+
+export type MonthSheetKind = "attendance-permanent" | "attendance-temporary" | "payroll";
+const monthKey = (kind: MonthSheetKind, month: string) => `${kind}-${month}`;
+
+/** Links of a month's sheets (for the Attendance and Payroll pages). */
+export async function monthSheets(month: string) {
+  const db = await getDb();
+  const monthly = (await db.collection<SheetsDoc>(COLLECTIONS.settings).findOne({ _id: "sheets" }))?.monthly ?? {};
+  const pick = (kind: MonthSheetKind) => {
+    const m = monthly[monthKey(kind, month)];
+    return m ? { url: m.url, syncedAt: m.syncedAt } : null;
+  };
+  return { "attendance-permanent": pick("attendance-permanent"), "attendance-temporary": pick("attendance-temporary"), payroll: pick("payroll") };
+}
+
+/** Parse a month attendance sheet: only that month and that company list count; anything else is reported. */
+async function parseMonthGrids(grids: Grid[], month: string, category: Cat, label: string) {
+  const db = await getDb();
+  const ids = new Set((await db.collection<Employee>(COLLECTIONS.employees).find({ category }, { projection: { _id: 1 } }).toArray()).map((e) => e._id));
+  const parsed = await parseGrids(grids, label);
+  const keep = parsed.entries.filter((e) => e.date.slice(0, 7) === month && ids.has(e.employeeId));
+  for (const e of parsed.entries) {
+    if (keep.includes(e)) continue;
+    parsed.issues.push({ where: e.where, message: e.date.slice(0, 7) !== month ? `${e.date} is not in ${monthLabel(month)}, so it was skipped` : `${e.empCode} is not in the ${category} list, so it was skipped` });
+  }
+  parsed.entries = keep;
+  return parsed;
+}
+
+async function monthSheetId(kind: MonthSheetKind, month: string) {
+  const db = await getDb();
+  return (await db.collection<SheetsDoc>(COLLECTIONS.settings).findOne({ _id: "sheets" }))?.monthly?.[monthKey(kind, month)] ?? null;
+}
+
+/** Read edits typed into a month attendance Google Sheet: preview, or save them and rebuild the sheet. */
+export async function pullMonthAttendance(month: string, category: Cat, mode: "preview" | "apply", actor: Actor) {
+  const kind: MonthSheetKind = `attendance-${category}`;
+  const sheet = await monthSheetId(kind, month);
+  if (!sheet) throw new ApiError(404, `There is no ${category} attendance Google Sheet for ${monthLabel(month)} yet. Create it first.`);
+  const grids = await readSheetGrids(sheet.id);
+  if (!grids) throw new ApiError(404, "That Google Sheet was deleted from Drive. Use Create to make a new one.");
+  const label = `Google Sheet ${category} attendance ${month}`;
+  const parsed = await parseMonthGrids(grids, month, category, label);
+  if (mode === "preview") return previewParsed(parsed, label);
+  const res = await applyParsed(parsed, label, actor);
+  const synced = await syncMonthSheet(kind, month, actor, { force: true });
+  return { ...res, url: synced.url };
+}
+
+/**
+ * Create or update a month sheet in Google. An attendance sheet with edits that are not pulled yet is not
+ * overwritten unless force is set: { skipped: true, pending }.
+ */
+export async function syncMonthSheet(kind: MonthSheetKind, month: string, actor: Actor, opts: { force?: boolean } = {}) {
+  const db = await getDb();
+  const prev = await monthSheetId(kind, month);
+  const category: Cat | null = kind === "payroll" ? null : kind === "attendance-permanent" ? "permanent" : "temporary";
+  if (prev && category && !opts.force) {
+    try {
+      const grids = await readSheetGrids(prev.id);
+      if (grids) {
+        const p = await previewParsed(await parseMonthGrids(grids, month, category, kind), kind);
+        const pending = p.groups.filter((g) => !g.blocked).reduce((n, g) => n + g.newDays + g.changedDays, 0);
+        if (pending) return { skipped: true as const, pending, url: prev.url };
+      }
+    } catch (e) {
+      if (!(e instanceof ApiError && (e.status === 400 || e.status === 404))) throw e;
+    }
+  }
+  const wb = category ? await monthAttendanceWorkbook(month, category) : await payrollMonthWorkbook(month);
+  const res = await writeWorkbook(wb, prev?.id, await adminEmails(await connectedEmail()));
+  await db.collection<SheetsDoc>(COLLECTIONS.settings).updateOne(
+    { _id: "sheets" },
+    { $set: { [`monthly.${monthKey(kind, month)}`]: { id: res.id, url: res.url, syncedAt: new Date() } } },
+    { upsert: true },
+  );
+  if (res.created) await logChange(actor, { action: "sheets.sync", entity: kind === "payroll" ? "payroll" : "attendance", entityId: monthKey(kind, month), changes: { sheet: { from: null, to: wb.title } } });
+  return { skipped: false as const, ...res, title: wb.title };
 }

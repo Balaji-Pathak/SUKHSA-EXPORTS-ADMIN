@@ -8,6 +8,9 @@ import { currentMonthIST, dayLabel, fmtMinutes, isValidMonth, monthLabel, todayI
 import { Badge, Card, EmptyState, MonthPicker, PageHeader, field, table } from "@/components/ui/ui";
 import { EditAttendance } from "@/components/admin/AttendanceDialog";
 import { FillAttendance } from "@/components/admin/FillAttendance";
+import { AttendanceSheets } from "@/components/admin/MonthSheets";
+import { googleStatus } from "@/lib/services/google";
+import { monthSheets } from "@/lib/sheets/google-sync";
 
 export const metadata: Metadata = { title: "Attendance · Sukhsa Exports Admin" };
 
@@ -19,11 +22,14 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
   const status = sp.status && sp.status in STATUSES ? (sp.status as keyof typeof STATUSES) : undefined;
   // "Open shifts" from the Overview alert look across all months.
   const month = isValidMonth(sp.month) ? sp.month : status === "open" ? undefined : currentMonthIST();
-  const [records, employees, lock] = await Promise.all([
+  const [records, employees, lock, google, sheets] = await Promise.all([
     listAttendance({ month, employeeId: sp.employeeId || undefined, status }),
     listEmployees({}),
     month ? getLock(month) : Promise.resolve(null),
+    googleStatus(),
+    monthSheets(month ?? currentMonthIST()),
   ]);
+  const iso = (l: { url: string; syncedAt: Date } | null) => (l ? { url: l.url, syncedAt: new Date(l.syncedAt).toISOString() } : null);
   const names = new Map(employees.map((e) => [e._id, e.name]));
   const pickerMonth = month ?? currentMonthIST();
   const today = todayIST();
@@ -41,6 +47,13 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
         actions={
           <>
             <MonthPicker month={pickerMonth} basePath="/admin/attendance" params={{ employeeId: sp.employeeId, status }} />
+            <AttendanceSheets
+              month={pickerMonth}
+              monthName={monthLabel(pickerMonth)}
+              connected={google.connected}
+              frozen={!!lock}
+              links={{ "attendance-permanent": iso(sheets["attendance-permanent"]), "attendance-temporary": iso(sheets["attendance-temporary"]), payroll: iso(sheets.payroll) }}
+            />
             {!lock && (
               <FillAttendance
                 employees={employees.filter((e) => e.active).map((e) => ({ id: e._id, name: e.name, empCode: e.empCode, hourlyRate: e.hourlyRate, breakMinutes: e.breakMinutes }))}

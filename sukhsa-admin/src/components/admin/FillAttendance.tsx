@@ -64,6 +64,8 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
   const [sundays, setSundays] = useState(false);
   const [rows, setRows] = useState<Row[]>([]);
   const [thekaByMonth, setThekaByMonth] = useState<Record<string, number>>({});
+  /** Theka hours typed in this popup (starts at the saved value for the month). */
+  const [theka, setTheka] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -82,7 +84,9 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
           ),
           api<{ theka?: { month: string; thekaMinutes: number }[] }>(`/api/v1/employees/${encodeURIComponent(id)}`),
         ]);
-        setThekaByMonth(Object.fromEntries((emp.theka ?? []).map((t) => [t.month, t.thekaMinutes])));
+        const saved = Object.fromEntries((emp.theka ?? []).map((t) => [t.month, t.thekaMinutes]));
+        setThekaByMonth(saved);
+        setTheka(saved[m] ? String(Math.round((saved[m] / 60) * 100) / 100) : "");
         const byDate = new Map(attendance.map((a) => [a.date, a]));
         setRows(
           blankRows(m, defIn, defOut).map((r) => {
@@ -127,9 +131,11 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
       }
     }
     const ok = [...per.values()].filter(Boolean) as ReturnType<typeof calculateDay>[];
-    const m = calculateMonth(month, ok, thekaByMonth[month] ?? 0, employee?.hourlyRate ?? 0);
+    const m = calculateMonth(month, ok, Math.round((Number(theka) || 0) * 60), employee?.hourlyRate ?? 0);
     return { per, month: m, invalid: [...per.values()].filter((v) => v === null).length };
-  }, [rows, month, thekaByMonth, employee?.breakMinutes, employee?.hourlyRate]);
+  }, [rows, month, theka, employee?.breakMinutes, employee?.hourlyRate]);
+  const thekaChanged = Math.round((Number(theka) || 0) * 60) !== (thekaByMonth[month] ?? 0);
+  const thekaBad = theka !== "" && (!Number.isFinite(Number(theka)) || Number(theka) < 0 || Number(theka) > 744);
 
   const ticked = rows.filter((r) => r.present);
   const removing = rows.filter((r) => r.saved && !r.present);
@@ -146,9 +152,10 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
             month,
             days: ticked.map((r) => ({ date: r.date, inTime: r.inTime, outTime: r.outTime, pausedMinutes: r.away })),
             removeDates: removing.map((r) => r.date),
+            thekaHours: Number(theka) || 0,
           },
         });
-        setDone(`${employee.name} · ${monthLabel(month)} saved: ${res.created} added, ${res.updated} changed, ${res.removed} removed.`);
+        setDone(`${employee.name} · ${monthLabel(month)} saved: ${res.created} added, ${res.updated} changed, ${res.removed} removed${thekaChanged ? `, Theka ${Number(theka) || 0} h` : ""}.`);
         setOpen(false);
         router.refresh();
       } catch (e) {
@@ -181,7 +188,7 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
         onClose={() => setOpen(false)}
         size="xl"
         title={employee && single ? `Fill attendance · ${employee.name} (${employee.empCode})` : "Fill attendance"}
-        subtitle="Enter or correct a whole month. 8h+ Mon–Sat = 1 Present (P); under 8h, extra hours and Sundays count as Normal Hours (H)."
+        subtitle="Enter or correct a whole month, and its Theka work. 8h+ Mon–Sat = 1 Present (P); under 8h, extra hours and Sundays count as Normal Hours (H)."
       >
         {/* Who, which month, defaults */}
         <div className="flex flex-wrap items-end gap-3 border-b border-line px-6 py-4">
@@ -304,7 +311,21 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
           <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-ink-soft">
             <span>Present (P): <b className="tabular-nums text-brand">{m.presentDays}</b></span>
             <span>Working: <b className="tabular-nums text-ink">{minutesToHours(m.workingMinutes).toFixed(2)}h</b></span>
-            <span>Theka: <b className="tabular-nums text-ink">{minutesToHours(m.thekaMinutes).toFixed(2)}h</b></span>
+            <label className="flex items-center gap-1.5">
+              Theka work:
+              <input
+                type="number"
+                min={0}
+                step="0.25"
+                value={theka}
+                placeholder="0"
+                disabled={!employee || loading}
+                onChange={(e) => setTheka(e.target.value)}
+                className={`w-20 rounded-lg border bg-surface px-2 py-1 text-sm tabular-nums text-ink outline-none focus:border-brand ${thekaBad ? "border-red-500" : "border-line"}`}
+                aria-label="Theka work hours for the month"
+              />
+              h
+            </label>
             <span>Normal (H): <b className="tabular-nums text-accent">{minutesToHours(m.normalHMinutes).toFixed(2)}h</b></span>
             <span>Payable: <b className="tabular-nums text-ink">{fmtRupees(m.payableAmount)}</b></span>
           </div>
@@ -314,7 +335,7 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
             <button
               type="button"
               onClick={save}
-              disabled={!employee || pending || loading || calc.invalid > 0 || (ticked.length === 0 && removing.length === 0)}
+              disabled={!employee || pending || loading || thekaBad || calc.invalid > 0 || (ticked.length === 0 && removing.length === 0 && !thekaChanged)}
               className={btn.primary}
             >
               {pending ? "Saving…" : `Save ${ticked.length} day(s)`}

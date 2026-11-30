@@ -86,6 +86,8 @@ export interface PayrollRun {
   remarks?: PayrollRemark[];
   /** employeeId -> hourly rate, frozen when the month is submitted or approved. */
   rates?: Record<string, number> | null;
+  /** employeeId -> monthly basic pay (PF / ESI), frozen together with the rates. */
+  basics?: Record<string, number> | null;
   events: { action: string; by: string; role: string; at: Date; note?: string | null; total?: number }[];
   updatedAt: Date;
 }
@@ -112,6 +114,10 @@ export interface Employee {
   companyCategory: string;
   hourlyRate: number;
   breakMinutes: number;
+  /** Monthly basic pay (minimum wages) for PF / ESI. Permanent staff only; 0 or missing = no PF / ESI. */
+  basicPay?: number;
+  /** Shown on the PF & ESI statement. */
+  fatherName?: string;
   active: boolean;
   sheets?: { individualSheetId?: string; individualSheetUrl?: string };
   /** The supervisor (users._id, e.g. "admin:lead@gmail.com") whose team this employee is in. */
@@ -192,6 +198,8 @@ export const VALIDATORS: Record<string, Document> = {
         category: { enum: ["permanent", "temporary"] },
         hourlyRate: { ...num, minimum: 0 },
         breakMinutes: { ...num, minimum: 0 },
+        basicPay: { ...num, minimum: 0 },
+        fatherName: str,
         active: { bsonType: "bool" },
         createdAt: date,
         updatedAt: date,

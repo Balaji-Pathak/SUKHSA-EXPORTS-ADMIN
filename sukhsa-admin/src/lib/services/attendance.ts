@@ -1,4 +1,5 @@
 import "server-only";
+import { setTheka } from "./employees";
 import { z } from "zod";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type AttendanceRecord, type Employee } from "@/lib/schema";
@@ -160,6 +161,8 @@ export const buildMonthInput = z.object({
     .max(31),
   /** Days in the month that already have a record but are now unticked: delete them. */
   removeDates: z.array(z.string().regex(DATE_RE)).max(31).default([]),
+  /** Month-end Theka work for this employee and month, in hours (sent by Fill attendance). */
+  thekaHours: z.coerce.number().min(0).max(744).optional(),
 });
 
 /**
@@ -167,7 +170,7 @@ export const buildMonthInput = z.object({
  * removes days that were unticked. Payroll is recalculated for every saved day. One activity-log entry.
  */
 export async function buildMonth(employeeId: string, input: z.infer<typeof buildMonthInput>, actor: Actor) {
-  if (!input.days.length && !input.removeDates.length) throw new ApiError(400, "Tick at least one day");
+  if (!input.days.length && !input.removeDates.length && input.thekaHours === undefined) throw new ApiError(400, "Tick at least one day");
   const db = await getDb();
   await assertMonthOpen(input.month);
   const emp = await db.collection<Employee>(COLLECTIONS.employees).findOne({ _id: employeeId });
@@ -221,5 +224,7 @@ export async function buildMonth(employeeId: string, input: z.infer<typeof build
       "days removed": { from: null, to: toRemove.length },
     },
   });
+  // Theka for the month (logged separately when it changes)
+  if (input.thekaHours !== undefined) await setTheka(employeeId, input.month, input.thekaHours, actor);
   return { created, updated, unchanged, removed: toRemove.length };
 }

@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { ArrowLeft, CalendarCheck, Download, ExternalLink, FileSpreadsheet, IndianRupee, Clock, Hourglass, Lock, Timer } from "lucide-react";
 import { ApiError } from "@/lib/api/errors";
-import { getEmployee, getThekaForEmployee, listDepartments } from "@/lib/services/employees";
+import { getEmployee, listDepartments } from "@/lib/services/employees";
 import { employeeSheet } from "@/lib/services/employee-sheet";
 import { getLock, getRun } from "@/lib/services/locks";
 import { listAudit } from "@/lib/services/audit";
@@ -11,7 +11,6 @@ import { fmtRate, fmtRupees, isValidMonth, monthLabel } from "@/lib/dates";
 import { Badge, Card, CardHeader, EmptyState, MonthPicker, StatCard, btn, table } from "@/components/ui/ui";
 import { DeleteEmployeeButton, EmployeeDialog, ToggleActiveButton } from "@/components/admin/EmployeeDialog";
 import { EditAttendance } from "@/components/admin/AttendanceDialog";
-import { ThekaForm } from "@/components/admin/ThekaForm";
 import { FillAttendance } from "@/components/admin/FillAttendance";
 import { AuditList } from "@/components/admin/AuditList";
 
@@ -34,8 +33,7 @@ export default async function EmployeePage({ params, searchParams }: { params: P
   const e = await load(id);
   const sheet = await employeeSheet(id, isValidMonth(sp.month) ? sp.month : undefined);
   const month = sheet.month ?? new Date().toISOString().slice(0, 7);
-  const [theka, departments, lock, history, thekaHistory] = await Promise.all([
-    getThekaForEmployee(id),
+  const [departments, lock, history, thekaHistory] = await Promise.all([
     listDepartments(),
     getLock(month),
     listAudit({ entity: "employee", entityId: id, limit: 20 }),
@@ -68,7 +66,7 @@ export default async function EmployeePage({ params, searchParams }: { params: P
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <EmployeeDialog departments={departments} employee={{ _id: e._id, empCode: e.empCode, name: e.name, department: e.department, category: e.category, hourlyRate: e.hourlyRate, breakMinutes: e.breakMinutes }} />
+            <EmployeeDialog departments={departments} employee={{ _id: e._id, empCode: e.empCode, name: e.name, department: e.department, category: e.category, hourlyRate: e.hourlyRate, breakMinutes: e.breakMinutes, basicPay: e.basicPay ?? 0, fatherName: e.fatherName ?? "" }} />
             <ToggleActiveButton id={e._id} active={e.active} name={e.name} />
             <DeleteEmployeeButton id={e._id} empCode={e.empCode} name={e.name} records={totalRecords} />
           </div>
@@ -254,22 +252,6 @@ export default async function EmployeePage({ params, searchParams }: { params: P
         </Card>
 
         <div className="space-y-6">
-          <Card>
-            <CardHeader title="Month-end Theka" />
-            <div className="p-5">
-              <ThekaForm employeeId={id} defaultMonth={month} />
-              {theka.length > 0 && (
-                <ul className="mt-5 divide-y divide-line rounded-xl border border-line">
-                  {theka.map((t) => (
-                    <li key={t._id} className="flex justify-between px-3 py-2 text-sm">
-                      <span className="text-ink-soft">{monthLabel(t.month)}</span>
-                      <span className="font-semibold tabular-nums text-ink">{Math.round((t.thekaMinutes / 60) * 100) / 100} h</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </Card>
           <Card>
             <CardHeader title="Change history" />
             <AuditList entries={changes} />

@@ -15,6 +15,8 @@ export interface EmployeeFormValues {
   category: "permanent" | "temporary";
   hourlyRate: number | string;
   breakMinutes: number | string;
+  basicPay?: number | string;
+  fatherName?: string;
 }
 
 /** Add a new employee, or edit an existing one (pass `employee`). */
@@ -32,6 +34,7 @@ export function EmployeeDialog({
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const editing = !!employee?._id;
+  const [category, setCategory] = useState<"permanent" | "temporary">(employee?.category ?? "permanent");
 
   const submit = (fd: FormData) => {
     setError(null);
@@ -42,6 +45,8 @@ export function EmployeeDialog({
       category: String(fd.get("category")),
       hourlyRate: Number(fd.get("hourlyRate")),
       breakMinutes: Number(fd.get("breakMinutes")),
+      basicPay: Number(fd.get("basicPay") || 0),
+      fatherName: String(fd.get("fatherName") ?? ""),
     };
     start(async () => {
       try {
@@ -74,7 +79,7 @@ export function EmployeeDialog({
             </label>
             <label>
               <span className={field.label}>Category</span>
-              <select name="category" defaultValue={employee?.category ?? "permanent"} className={field.input}>
+              <select name="category" value={category} onChange={(e) => setCategory(e.target.value as "permanent" | "temporary")} className={field.input}>
                 <option value="permanent">Permanent</option>
                 <option value="temporary">Temporary</option>
               </select>
@@ -103,6 +108,18 @@ export function EmployeeDialog({
               <span className={field.label}>Break (minutes)</span>
               <input name="breakMinutes" type="number" min="0" max="240" required defaultValue={employee?.breakMinutes ?? 30} className={field.input} />
               <span className={field.hint}>Deducted when a shift is 4.5 h or longer</span>
+            </label>
+          </div>
+          <div className={`grid gap-4 sm:grid-cols-2 ${category === "permanent" ? "" : "opacity-60"}`}>
+            <label>
+              <span className={field.label}>Basic pay / month (₹) · PF &amp; ESI</span>
+              <input name="basicPay" type="number" step="0.01" min="0" defaultValue={employee?.basicPay ?? 0} className={field.input} />
+              <span className={field.hint}>{category === "permanent" ? "Minimum wages. 0 = no PF / ESI" : "Only used for Permanent employees"}</span>
+            </label>
+            <label>
+              <span className={field.label}>Father&apos;s name</span>
+              <input name="fatherName" defaultValue={employee?.fatherName ?? ""} className={field.input} />
+              <span className={field.hint}>Shown on the PF &amp; ESI statement</span>
             </label>
           </div>
           <FormError message={error} />

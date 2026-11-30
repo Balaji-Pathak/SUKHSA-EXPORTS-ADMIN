@@ -1,26 +1,36 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { Download, FileSpreadsheet, IndianRupee, Lock, Users, Clock, CalendarCheck, TriangleAlert, MessageSquareWarning } from "lucide-react";
+import { IndianRupee, Lock, TriangleAlert, MessageSquareWarning } from "lucide-react";
 import { auth } from "@/auth";
 import { monthlyPayroll } from "@/lib/services/payroll";
 import { allowedActions } from "@/lib/services/payroll-runs";
-import { currentMonthIST, fmtRate, fmtRupees, isValidMonth } from "@/lib/dates";
-import { Badge, Card, EmptyState, MonthPicker, PageHeader, StatCard, btn, table } from "@/components/ui/ui";
+import { currentMonthIST, fmtRupees, isValidMonth } from "@/lib/dates";
+import { Badge, Card, EmptyState, MonthPicker, PageHeader, btn, table } from "@/components/ui/ui";
 import { PayrollWorkflow } from "@/components/admin/PayrollWorkflow";
 import { RunStatus, stampText } from "@/components/admin/RunStatus";
 import { AddRemark, RemarksPanel, type RemarkView } from "@/components/admin/PayrollRemarks";
+import { PayrollSheetButtons } from "@/components/admin/MonthSheets";
+import { googleStatus } from "@/lib/services/google";
+import { monthSheets } from "@/lib/sheets/google-sync";
 
 export const metadata: Metadata = { title: "Payroll · Sukhsa Exports Admin" };
 
 type SP = { month?: string; category?: string; worked?: string };
 
+const rs = (n: number) => n.toLocaleString("en-IN");
+
+/**
+ * Payroll of a month: one statement per employee (the company's payroll sheet layout) with PF / ESI and
+ * the in-hand salary, CEO notes on any row, and the approval workflow. Day-by-day detail lives in Attendance.
+ */
 export default async function PayrollPage({ searchParams }: { searchParams: Promise<SP> }) {
   const sp = await searchParams;
   const month = isValidMonth(sp.month) ? sp.month : currentMonthIST();
   const category = sp.category === "permanent" || sp.category === "temporary" ? sp.category : undefined;
   const onlyWorked = sp.worked === "1";
-  const [p, session] = await Promise.all([monthlyPayroll(month, category), auth()]);
-  // Approval always covers the whole month (both categories), even when a tab filter is on.
+  const [p, session, google, sheets] = await Promise.all([monthlyPayroll(month, category), auth(), googleStatus(), monthSheets(month)]);
+  const payrollSheet = sheets.payroll ? { url: sheets.payroll.url, syncedAt: new Date(sheets.payroll.syncedAt).toISOString() } : null;
+  // Approval always covers the whole month (both categories), even when a filter is on.
   const full = category ? await monthlyPayroll(month) : p;
   const run = p.run;
   const openNoteCount = run.remarks.filter((r) => r.status === "open").length;
@@ -34,34 +44,35 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
   const openNotes = new Map<string, number>();
   for (const r of run.remarks) if (r.status === "open" && r.employeeId) openNotes.set(r.employeeId, (openNotes.get(r.employeeId) ?? 0) + 1);
   const people = full.rows.map((r) => ({ id: r.employeeId, name: r.name, empCode: r.empCode }));
+  const t = p.totals;
+  const dim = p.rows[0]?.daysInMonth ?? 0;
+  const view = rows.reduce((s, r) => ({ payDays: s.payDays + r.payDays, amount: s.amount + r.pfEsiAmount, esi: s.esi + r.esi, pf: s.pf + r.pf, payable: s.payable + r.payableAmount, inHand: s.inHand + r.inHand }), {
+    payDays: 0,
+    amount: 0,
+    esi: 0,
+    pf: 0,
+    payable: 0,
+    inHand: 0,
+  });
 
+  const href = (o: Partial<SP>) => `/admin/payroll?${new URLSearchParams(Object.entries({ month, category, worked: sp.worked, ...o }).filter(([, v]) => v) as [string, string][])}`;
   const tab = (label: string, c?: string) => {
-    const q = new URLSearchParams(Object.entries({ month, category: c, worked: sp.worked }).filter(([, v]) => v) as [string, string][]);
     const on = (c ?? "") === (category ?? "");
     return (
-      <Link key={label} href={`/admin/payroll?${q}`} className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${on ? "bg-ink text-bg" : "bg-surface-2 text-ink-soft hover:text-ink"}`}>
+      <Link key={label} href={href({ category: c })} className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${on ? "bg-ink text-bg" : "bg-surface-2 text-ink-soft hover:text-ink"}`}>
         {label}
       </Link>
     );
   };
-  const csv = `/api/v1/payroll/${month}?format=csv${category ? `&category=${category}` : ""}`;
-  const workedHref = `/admin/payroll?${new URLSearchParams(Object.entries({ month, category, worked: onlyWorked ? undefined : "1" }).filter(([, v]) => v) as [string, string][])}`;
 
   return (
     <div className="animate-rise">
       <PageHeader
-        title="Payroll"
-        subtitle={<>Payable = (Working − Theka) × Rate · same columns as the master sheet</>}
+        title={`Payroll of ${p.label}`}
         actions={
           <>
             <MonthPicker month={month} basePath="/admin/payroll" params={{ category, worked: sp.worked }} />
-            <a href={csv} className={btn.secondary}>
-              <Download className="size-4" /> CSV
-            </a>
-            <a href={`/api/v1/exports?kind=mega&month=${month}&format=xlsx${category ? `&category=${category}` : ""}`} className={btn.secondary}>
-              <FileSpreadsheet className="size-4" /> Excel
-            </a>
-            <Link href="/admin/sheets" className={btn.ghost}>Sheets &amp; import</Link>
+            <PayrollSheetButtons month={month} category={category} link={payrollSheet} connected={google.connected} />
           </>
         }
       />
@@ -71,15 +82,15 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-bold text-ink">{p.label} payroll</span>
+              <span className="text-sm font-bold text-ink">Payroll of {p.label}</span>
               <RunStatus status={run.status} />
               {run.frozen && <Badge><Lock className="size-3" /> Attendance frozen</Badge>}
             </div>
             <div className="space-y-0.5 text-xs text-ink-faint">
-              {[stampText("Submitted", run.submitted), stampText("Approved", run.approved), stampText("Paid", run.paid)].filter(Boolean).map((t) => (
-                <div key={t}>{t}</div>
+              {[stampText("Submitted", run.submitted), stampText("Approved", run.approved), stampText("Paid", run.paid)].filter(Boolean).map((x) => (
+                <div key={x}>{x}</div>
               ))}
-              {run.status === "draft" && <div>Accounts prepares the month, then submits it to the CEO for approval.</div>}
+              {run.status === "draft" && <div>Accounts checks the payroll, then sends it to the CEO for approval.</div>}
               {run.status === "rejected" && (
                 <div>
                   {openNoteCount > 0
@@ -107,18 +118,11 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
           <RemarksPanel month={month} remarks={remarks} role={role} editable={run.status === "rejected" || canNote} employees={people} />
         </div>
       )}
-      {p.totals.openShifts > 0 && (
+      {t.openShifts > 0 && (
         <Link href={`/admin/attendance?month=${month}&status=open`} className="mb-4 flex items-center gap-2 rounded-2xl border border-red-200 bg-red-500/5 px-4 py-3 text-sm text-ink">
-          <TriangleAlert className="size-4 text-red-600" /> {p.totals.openShifts} shift(s) without an Out time are not counted. Fix them in Attendance.
+          <TriangleAlert className="size-4 text-red-600" /> {t.openShifts} shift(s) without an Out time are not counted. Fix them in Attendance.
         </Link>
       )}
-
-      <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard icon={IndianRupee} label="Total net payable" value={fmtRupees(p.totals.payableAmount)} />
-        <StatCard icon={Clock} label="Working hours" value={p.totals.workingHours} hint={`Theka ${p.totals.thekaHours} h`} tone="ink" />
-        <StatCard icon={CalendarCheck} label="Present days (P)" value={p.totals.presentDays} hint={`Normal hours ${p.totals.normalHours} h`} tone="accent" />
-        <StatCard icon={Users} label="Staff on sheet" value={p.totals.employees} hint={`${p.rows.filter((r) => r.days > 0).length} worked this month`} tone="ink" />
-      </div>
 
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line p-4">
@@ -127,7 +131,7 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
             {tab("Permanent", "permanent")}
             {tab("Temporary", "temporary")}
           </div>
-          <Link href={workedHref} className="text-xs font-semibold text-brand">
+          <Link href={href({ worked: onlyWorked ? undefined : "1" })} className="text-xs font-semibold text-brand">
             {onlyWorked ? "Show everyone" : "Only staff who worked"}
           </Link>
         </div>
@@ -136,50 +140,67 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
           <EmptyState icon={IndianRupee} title="No staff to show" />
         ) : (
           <div className={table.wrap}>
-            <table className={`${table.table} min-w-[960px]`}>
+            <table className={`${table.table} min-w-[1150px]`}>
               <thead>
                 <tr>
-                  <th className={table.th}>Employee ID</th>
-                  <th className={table.th}>Name</th>
-                  <th className={table.th}>Department</th>
-                  <th className={table.thNum}>Rate</th>
-                  <th className={table.thNum}>Working hrs</th>
-                  <th className={table.thNum}>Present (P)</th>
-                  <th className={table.thNum}>Theka (H)</th>
-                  <th className={table.thNum}>Normal (H)</th>
-                  <th className={table.thNum}>Net payable</th>
+                  <th className={table.thNum}>Sr</th>
+                  <th className={table.th}>Worker name</th>
+                  <th className={table.th}>Father&apos;s name</th>
+                  <th className={table.thNum}>Minimum wages</th>
+                  <th className={table.thNum} title="Days worked Mon–Sat, full or short (Sundays not counted)">Total days</th>
+                  <th className={table.thNum} title="Minimum wages × Total days ÷ Days in month">Amount</th>
+                  <th className={table.thNum} title="0.75% of Amount">ESI</th>
+                  <th className={table.thNum} title="12% of Amount">PF</th>
+                  <th className={table.thNum}>Net amount</th>
+                  <th className={table.thNum} title="Days in the month without Sundays">Days in month</th>
+                  <th className={table.thNum} title="(Working hours − Theka) × Rate">Net payable</th>
+                  <th className={table.thNum} title="Net payable − PF − ESI">In-hand</th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => (
-                  <tr key={r.employeeId} className={`${table.row} ${r.days === 0 ? "opacity-60" : ""}`}>
-                    <td className={table.td}>{r.empCode}</td>
-                    <td className={table.tdStrong}>
-                      <Link href={`/admin/employees/${r.employeeId}?month=${month}`} className="hover:text-brand">{r.name}</Link>
-                      {r.openShifts > 0 && <span className="ml-2"><Badge tone="red">{r.openShifts} open</Badge></span>}
-                      {openNotes.get(r.employeeId) ? <span className="ml-2"><Badge tone="amber">{openNotes.get(r.employeeId)} CEO note</Badge></span> : null}
-                      {canNote && <span className="ml-1 inline-block align-middle"><AddRemark month={month} employees={people} employeeId={r.employeeId} compact /></span>}
-                    </td>
-                    <td className={table.td}>{r.department || "—"}</td>
-                    <td className={table.num}>{fmtRate(r.hourlyRate)}</td>
-                    <td className={table.num}>{r.workingHours.toFixed(2)}</td>
-                    <td className={table.num}>{r.presentDays}</td>
-                    <td className={table.num}>{r.thekaHours.toFixed(2)}</td>
-                    <td className={table.num}>{r.normalHours.toFixed(2)}</td>
-                    <td className={table.num}><b>{fmtRupees(r.payableAmount)}</b></td>
-                  </tr>
-                ))}
+                {rows.map((r, i) => {
+                  const pf = r.basicPay > 0;
+                  return (
+                    <tr key={r.employeeId} className={`${table.row} ${r.days === 0 ? "opacity-60" : ""}`}>
+                      <td className={table.num}>{i + 1}</td>
+                      <td className={table.tdStrong}>
+                        <span className="inline-flex flex-wrap items-center gap-1.5">
+                          <Link href={`/admin/employees/${r.employeeId}?month=${month}`} className="hover:text-brand">{r.name}</Link>
+                          {r.openShifts > 0 && <Badge tone="red">{r.openShifts} open</Badge>}
+                          {openNotes.get(r.employeeId) ? <Badge tone="amber">{openNotes.get(r.employeeId)} CEO note</Badge> : null}
+                          {canNote && <AddRemark month={month} employees={people} employeeId={r.employeeId} compact />}
+                        </span>
+                        <div className="text-xs font-normal text-ink-faint">
+                          {r.empCode} · {r.category === "permanent" ? "Permanent" : "Temporary"}
+                        </div>
+                      </td>
+                      <td className={table.td}>{r.fatherName || "—"}</td>
+                      <td className={table.num}>{pf ? rs(r.basicPay) : "—"}</td>
+                      <td className={table.num}>{r.payDays}</td>
+                      <td className={table.num}>{pf ? rs(r.pfEsiAmount) : "—"}</td>
+                      <td className={table.num}>{pf ? rs(r.esi) : "—"}</td>
+                      <td className={table.num}>{pf ? rs(r.pf) : "—"}</td>
+                      <td className={table.num}>{pf ? rs(r.pfEsiAmount - r.esi - r.pf) : "—"}</td>
+                      <td className={table.num}>{r.daysInMonth}</td>
+                      <td className={table.num}>{fmtRupees(r.payableAmount)}</td>
+                      <td className={table.num}><b className="text-brand">{fmtRupees(r.inHand)}</b></td>
+                    </tr>
+                  );
+                })}
               </tbody>
               <tfoot>
                 <tr className="bg-surface-2/60">
-                  <td className={table.tdStrong}>TOTAL</td>
-                  <td className={table.tdStrong}>{p.totals.employees} staff</td>
+                  <td className={table.td} />
+                  <td className={table.tdStrong}>TOTAL · {rows.length} staff</td>
                   <td className={table.td} colSpan={2} />
-                  <td className={table.num}><b>{p.totals.workingHours.toFixed(2)}</b></td>
-                  <td className={table.num}><b>{p.totals.presentDays}</b></td>
-                  <td className={table.num}><b>{p.totals.thekaHours.toFixed(2)}</b></td>
-                  <td className={table.num}><b>{p.totals.normalHours.toFixed(2)}</b></td>
-                  <td className={table.num}><b>{fmtRupees(p.totals.payableAmount)}</b></td>
+                  <td className={table.num}><b>{view.payDays}</b></td>
+                  <td className={table.num}><b>{rs(view.amount)}</b></td>
+                  <td className={table.num}><b>{rs(view.esi)}</b></td>
+                  <td className={table.num}><b>{rs(view.pf)}</b></td>
+                  <td className={table.num}><b>{rs(view.amount - view.esi - view.pf)}</b></td>
+                  <td className={table.num}>{dim}</td>
+                  <td className={table.num}><b>{fmtRupees(Math.round(view.payable * 100) / 100)}</b></td>
+                  <td className={table.num}><b className="text-brand">{fmtRupees(Math.round(view.inHand * 100) / 100)}</b></td>
                 </tr>
               </tfoot>
             </table>

@@ -10,22 +10,48 @@ import { assertMonthOpen } from "./locks";
 
 // ---------- validation ----------
 
-export const employeeInput = z.object({
-  empCode: z.string().trim().min(1, "required").max(20).transform((s) => s.toUpperCase()),
-  name: z.string().trim().min(1, "required").max(120),
-  department: z.string().trim().max(60).default(""),
-  category: z.enum(["permanent", "temporary"]),
-  // Rates are kept to 2 decimal places: 84.384 -> 84.38, 84.385 -> 84.39.
-  hourlyRate: z.coerce
+const money2 = (max: number) =>
+  z.coerce
     .number()
     .min(0)
-    .max(100000)
-    .transform((n) => Math.round((n + Number.EPSILON) * 100) / 100),
-  breakMinutes: z.coerce.number().int().min(0).max(240).default(30),
-  active: z.boolean().default(true),
+    .max(max)
+    .transform((n) => Math.round((n + Number.EPSILON) * 100) / 100);
+
+/** Fields without defaults: an edit only changes what it sends. */
+const employeeFields = {
+  empCode: z.string().trim().min(1, "required").max(20).transform((s) => s.toUpperCase()),
+  name: z.string().trim().min(1, "required").max(120),
+  department: z.string().trim().max(60),
+  category: z.enum(["permanent", "temporary"]),
+  // Rates are kept to 2 decimal places: 84.384 -> 84.38, 84.385 -> 84.39.
+  hourlyRate: money2(100000),
+  breakMinutes: z.coerce.number().int().min(0).max(240),
+  // Monthly basic pay (minimum wages) for PF / ESI, permanent staff.
+  basicPay: money2(1000000),
+  fatherName: z.string().trim().max(120),
+  active: z.boolean(),
+};
+
+/** New employee: missing optional fields get their defaults. */
+export const employeeInput = z.object({
+  ...employeeFields,
+  department: employeeFields.department.default(""),
+  breakMinutes: employeeFields.breakMinutes.default(30),
+  basicPay: employeeFields.basicPay.optional(),
+  fatherName: employeeFields.fatherName.optional(),
+  active: employeeFields.active.default(true),
 });
-export const employeePatch = employeeInput.partial();
+/** Edit: only the fields sent are changed (no defaults, so Deactivate never resets Department / Break). */
+export const employeePatch = z.object(employeeFields).partial();
 export type EmployeeInput = z.infer<typeof employeeInput>;
+
+/** Basic pay + father's name for many employees at once (PF & ESI page, Google pull). */
+export const basicsInput = z.object({
+  items: z
+    .array(z.object({ employeeId: z.string().min(1), basicPay: employeeFields.basicPay, fatherName: employeeFields.fatherName.default("") }))
+    .max(1000),
+});
+export type BasicsItem = z.infer<typeof basicsInput>["items"][number];
 
 export const thekaInput = z.object({
   month: z.string().regex(MONTH_RE, "use YYYY-MM"),
@@ -123,6 +149,29 @@ export async function updateEmployee(id: string, patch: Partial<EmployeeInput>, 
     await db.collection(COLLECTIONS.attendance).updateMany({ employeeId: id }, { $set: { empCode: patch.empCode } });
   }
   return after!;
+}
+
+/** Save basic pay / father's name where they changed. Each change is in the activity log. */
+export async function saveBasics(items: BasicsItem[], actor: Actor) {
+  const db = await getDb();
+  const ids = items.map((i) => i.employeeId);
+  const current = new Map((await db.collection<Employee>(COLLECTIONS.employees).find({ _id: { $in: ids } }).toArray()).map((e) => [e._id, e]));
+  let changed = 0;
+  const missing: string[] = [];
+  for (const i of items) {
+    const e = current.get(i.employeeId);
+    if (!e) {
+      missing.push(i.employeeId);
+      continue;
+    }
+    const patch: Partial<EmployeeInput> = {};
+    if ((e.basicPay ?? 0) !== i.basicPay) patch.basicPay = i.basicPay;
+    if ((e.fatherName ?? "") !== i.fatherName) patch.fatherName = i.fatherName;
+    if (!Object.keys(patch).length) continue;
+    await updateEmployee(e._id, patch, actor);
+    changed++;
+  }
+  return { changed, unchanged: items.length - changed - missing.length, missing };
 }
 
 export async function setTheka(employeeId: string, month: string, hours: number, actor: Actor) {
