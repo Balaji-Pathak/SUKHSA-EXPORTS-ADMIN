@@ -2,7 +2,7 @@ import "server-only";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type Employee, type User } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
-import { gfetch } from "@/lib/services/google";
+import { gfetch, googleStatus } from "@/lib/services/google";
 import { logChange } from "@/lib/services/audit";
 import { individualWorkbook, megaWorkbook, monthAttendanceWorkbook, payrollMonthWorkbook, type ColKind, type SheetTab, type Workbook } from "./layout";
 import { monthLabel } from "@/lib/dates";
@@ -77,9 +77,10 @@ async function writeWorkbook(wb: Workbook, existingId: string | null | undefined
       if (!(e instanceof ApiError && /locale/i.test(e.message))) throw e;
       meta = await create();
     }
-    for (const email of shareWith) await shareFile(meta.spreadsheetId, email).catch(() => undefined);
   }
   const id = meta.spreadsheetId;
+  // Every sync (not only the first) makes sure each current Admin / CEO can open it.
+  await ensureAccess(id, shareWith);
 
   // 1) make sure every tab exists; rename the file if the employee's name/code changed
   const have = new Map(meta.sheets.map((s) => [s.properties.title, s.properties.sheetId]));
@@ -168,6 +169,35 @@ async function shareFile(fileId: string, email: string) {
   await gfetch(`${DRIVE}/${fileId}/permissions?sendNotificationEmail=false`, {
     body: { role: "writer", type: "user", emailAddress: email },
   });
+}
+
+/** Give edit access to any of these people who don't have it yet. A failure is logged, never blocks the sync. */
+async function ensureAccess(fileId: string, emails: string[]) {
+  if (!emails.length) return;
+  try {
+    const perms = (await gfetch<{ permissions?: Permission[] }>(`${DRIVE}/${fileId}/permissions?fields=permissions(id,type,role,emailAddress)`)).permissions ?? [];
+    const has = new Set(perms.filter((p) => p.type === "user").map((p) => (p.emailAddress ?? "").toLowerCase()));
+    for (const email of emails) {
+      if (has.has(email.toLowerCase())) continue;
+      await shareFile(fileId, email).catch((e) => console.error(`[sheets] could not share ${fileId} with ${email}:`, (e as Error).message));
+    }
+  } catch (e) {
+    console.error(`[sheets] could not check access on ${fileId}:`, (e as Error).message);
+  }
+}
+
+/**
+ * After someone is added, removed, or their role changes: bring every sheet's access in line with the panel.
+ * Does nothing if Google isn't connected. Never throws (the user change has already been saved).
+ */
+export async function syncSheetAccess(actor: Actor) {
+  try {
+    if (!(await googleStatus()).connected) return null;
+    return await shareAll(actor);
+  } catch (e) {
+    console.error("[sheets] access sync after a user change failed:", (e as Error).message);
+    return null;
+  }
 }
 
 /** Admins and the CEO (they get edit access to every sheet the system creates). */
