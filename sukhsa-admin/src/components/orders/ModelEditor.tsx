@@ -7,17 +7,18 @@ import { Modal, FormError } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
-import { MODEL_SPEC_KEYS, SINGLE_VALUE_SPECS, VARIANTS, fieldOf, modelCode, type ModelSpecKey } from "@/lib/orders/fields";
+import { GLASS_OPTIONS, MODEL_SPEC_KEYS, SINGLE_VALUE_SPECS, VARIANTS, isBT, optionsFor, pulleyPerOrder, fieldOf, modelCode, type ModelSpecKey } from "@/lib/orders/fields";
 
 export interface ModelData {
   id?: string;
   size: string;
   plate: string;
   variant: string;
+  glass?: string | null;
   specs: Record<ModelSpecKey, string[]>;
   note?: string | null;
 }
-const blank = (): ModelData => ({ size: "", plate: "", variant: "", specs: Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, []])) as unknown as ModelData["specs"], note: "" });
+const blank = (): ModelData => ({ size: "", plate: "", variant: "", glass: "", specs: Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, []])) as unknown as ModelData["specs"], note: "" });
 
 /** Add or edit a model: Size, Plate, Variant, and the allowed values of each specification (tick one or more). */
 export function ModelEditorButton({ model }: { model?: ModelData }) {
@@ -45,17 +46,19 @@ export function ModelEditorButton({ model }: { model?: ModelData }) {
     run(async () => {
       setError(null);
       try {
-        const body = { size: f.size, plate: f.plate, variant: f.variant, specs: f.specs, note: f.note || null };
+        // BT models keep no pulley (picked in each order)
+        const specs = pulleyPerOrder(f.size) ? { ...f.specs, pulley: [] } : f.specs;
+        const body = { size: f.size, plate: f.plate, variant: f.variant, glass: isBT(f.size) ? f.glass || null : null, specs, note: f.note || null };
         if (model?.id) await api(`/api/v1/product-models/${model.id}`, { method: "PATCH", body });
         else await api("/api/v1/product-models", { method: "POST", body: { ...body, from: "manual" } });
         setOpen(false);
-        toast(`Model ${modelCode(f.size, f.plate, f.variant)} saved`);
+        toast(`Model ${modelCode(f.size, f.plate, f.variant, isBT(f.size) ? f.glass : null)} saved`);
         router.refresh();
       } catch (e) {
         setError((e as Error).message);
       }
     });
-  const ready = f.size && f.plate && MODEL_SPEC_KEYS.every((k) => f.specs[k].length > 0);
+  const ready = f.size && f.plate && (!isBT(f.size) || f.glass) && MODEL_SPEC_KEYS.every((k) => (k === "pulley" && pulleyPerOrder(f.size)) || f.specs[k].length > 0);
 
   return (
     <>
@@ -64,9 +67,9 @@ export function ModelEditorButton({ model }: { model?: ModelData }) {
       ) : (
         <button type="button" onClick={show} className={btn.primary}><Plus className="size-4" /> New model</button>
       )}
-      <Modal open={open} onClose={() => setOpen(false)} title={model ? `Edit model ${modelCode(model.size, model.plate, model.variant)}` : "New product model"} subtitle="Quantity, Color and Brand are chosen in each order, not saved here." size="xl">
+      <Modal open={open} onClose={() => setOpen(false)} title={model ? `Edit model ${modelCode(model.size, model.plate, model.variant, model.glass)}` : "New product model"} subtitle="Quantity, Color and Brand are chosen in each order, not saved here." size="xl">
         <form onSubmit={(e) => { e.preventDefault(); save(); }} className="max-h-[75dvh] space-y-5 overflow-y-auto px-6 py-5">
-          <div className="grid gap-4 sm:grid-cols-4">
+          <div className="grid gap-4 sm:grid-cols-5">
             <label className="block">
               <span className={field.label}>Size</span>
               <select value={f.size} onChange={(e) => setF((x) => ({ ...x, size: e.target.value }))} className={field.input} required>
@@ -88,20 +91,33 @@ export function ModelEditorButton({ model }: { model?: ModelData }) {
                 {VARIANTS.map((v) => <option key={v.code} value={v.code}>{v.label}</option>)}
               </select>
             </label>
+            {isBT(f.size) && (
+              <label className="block">
+                <span className={field.label}>Glass</span>
+                <select value={f.glass ?? ""} onChange={(e) => setF((x) => ({ ...x, glass: e.target.value }))} className={field.input} required>
+                  <option value="">Choose…</option>
+                  {GLASS_OPTIONS.map((g) => <option key={g}>{g}</option>)}
+                </select>
+              </label>
+            )}
             <div>
               <span className={field.label}>Model no.</span>
-              <div className="rounded-xl border border-dashed border-line bg-surface-2/60 px-3 py-2.5 text-sm font-bold text-ink">{f.size && f.plate ? modelCode(f.size, f.plate, f.variant) : "—"}</div>
+              <div className="rounded-xl border border-dashed border-line bg-surface-2/60 px-3 py-2.5 text-sm font-bold text-ink">{f.size && f.plate ? modelCode(f.size, f.plate, f.variant, isBT(f.size) ? f.glass : null) : "—"}</div>
             </div>
           </div>
           <p className="text-xs text-ink-faint">For each specification, tick the allowed value. Tick more than one when the customer picks (e.g. Pulley 8&quot; 2-1 H or L). Belt is always one value: other belts go in the order&apos;s Special requirements.</p>
           <div className="grid gap-4 md:grid-cols-2">
-            {MODEL_SPEC_KEYS.map((k) => (
+            {MODEL_SPEC_KEYS.map((k) => k === "pulley" && pulleyPerOrder(f.size) ? (
+              <div key={k} className="rounded-xl border border-dashed border-line p-3 text-sm text-ink-faint">
+                <b className="text-ink">Pulley</b> · not saved for BT models: chosen in each order ({optionsFor("pulley", f.size).join(", ")})
+              </div>
+            ) : (
               <fieldset key={k} className="rounded-xl border border-line p-3">
                 <legend className="px-1 text-sm font-semibold text-ink">
                   {fieldOf(k).label} <span className="font-normal text-ink-faint">· {f.specs[k].length ? f.specs[k].join(", ") : "choose at least one"}</span>
                 </legend>
                 <div className="flex flex-wrap gap-1.5">
-                  {fieldOf(k).options.map((o) => {
+                  {optionsFor(k, f.size).map((o) => {
                     const on = f.specs[k].includes(o);
                     return (
                       <button key={o} type="button" onClick={() => toggle(k, o)} aria-pressed={on}

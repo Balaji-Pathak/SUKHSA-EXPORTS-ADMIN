@@ -20,6 +20,7 @@ export async function generateMetadata({ params }: { params: Promise<{ orderNo: 
 /** The specification of a product, in the order the team reads it. */
 const SPECS: [keyof OrderItem, string][] = [
   ["plate", "Plate"],
+  ["glass", "Glass"],
   ["variant", "Variant"],
   ["angle", "Angle (Paya)"],
   ["color", "Color"],
@@ -135,7 +136,7 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
 
             {/* specification */}
             <dl className="grid flex-1 grid-cols-2 gap-x-6 gap-y-3 px-5 py-4 sm:grid-cols-3">
-              {SPECS.map(([k, label]) => (
+              {SPECS.filter(([k]) => (k !== "glass" || it.glass) && it[k] !== "N/A").map(([k, label]) => (
                 <div key={k} className="min-w-0">
                   <dt className="text-xs text-ink-faint">{label}</dt>
                   <dd className="truncate text-sm font-semibold text-ink" title={String(it[k] ?? "")}>{k === "variant" ? variantLabel(it.variant) || "—" : String(it[k] ?? "—")}</dd>

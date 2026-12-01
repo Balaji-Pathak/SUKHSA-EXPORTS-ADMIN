@@ -33,6 +33,8 @@ export interface ProductModel {
   plate: string;
   /** "E" | "L" | "H" | "R" | "" */
   variant: string;
+  /** BT models only: 40MM / 60MM (fixed part of the model) */
+  glass?: string | null;
   specs: Record<"angle" | "khuta" | "pulley" | "stone" | "belt" | "shaft" | "handi" | "hoper", string[]>;
   note?: string | null;
   /** "sheet" = from the product sheet, "order" = saved from the order form, "manual" = added on the Models page */
@@ -56,6 +58,8 @@ export interface OrderItem {
   modelCode?: string | null;
   /** Changes asked for on a chosen model (e.g. "B46 FENNER instead of B41 TIGER") */
   specialRequirements?: string | null;
+  /** BT products only: 40MM / 60MM */
+  glass?: string | null;
   quantity: number;
   plate: string;
   angle: string;

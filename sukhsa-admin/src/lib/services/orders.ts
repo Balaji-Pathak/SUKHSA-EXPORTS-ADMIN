@@ -6,7 +6,7 @@ import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, INDEXES, type Order, type OrderItem } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { DATE_RE, todayIST } from "@/lib/dates";
-import { CHOICE_FIELDS, MAX_PRODUCTS, QTY_MAX, VARIANT_CODES, type ChoiceKey } from "@/lib/orders/fields";
+import { CHOICE_FIELDS, GLASS_OPTIONS, MAX_PRODUCTS, NA, NA_FIELDS, QTY_MAX, VARIANT_CODES, btPulleys, isBT, type ChoiceKey } from "@/lib/orders/fields";
 import { logChange } from "./audit";
 import { checkAgainstModel } from "./product-models";
 import { notifyRoles } from "./notifications";
@@ -40,6 +40,14 @@ export const productInput = z.object({
     .max(QTY_MAX, `Quantity can be at most ${QTY_MAX}`),
   expectedDelivery: z.string().regex(DATE_RE, "Choose the expected delivery date"),
   note: z.string().trim().max(500, "Note is too long").default(""),
+  /** BT sizes only */
+  glass: z.string().trim().nullable().optional(),
+}).superRefine((p, ctx) => {
+  // BT products need Glass (40MM / 60MM); others have none. "N/A" (Angle, Khuta, Belt) is only for BT.
+  if (isBT(p.size) && !GLASS_OPTIONS.includes(p.glass ?? "")) ctx.addIssue({ code: "custom", path: ["glass"], message: `Choose glass (${GLASS_OPTIONS.join(" or ")})` });
+  if (!isBT(p.size) && p.glass) ctx.addIssue({ code: "custom", path: ["glass"], message: "Glass is only for BT sizes" });
+  if (isBT(p.size) && p.pulley && !btPulleys(p.size).includes(p.pulley)) ctx.addIssue({ code: "custom", path: ["pulley"], message: `For ${p.size}: ${btPulleys(p.size).join(", ")}` });
+  for (const k of NA_FIELDS) if (!isBT(p.size) && p[k] === NA) ctx.addIssue({ code: "custom", path: [k], message: "N/A is only for BT sizes" });
 });
 
 export const orderInput = z.object({
@@ -99,6 +107,7 @@ export async function createOrder(input: OrderInput, by: Actor | null, ipHash: s
     modelCode: codes[i],
     // Special requirements belong to a chosen model; a product made from scratch is already exactly as wanted.
     specialRequirements: codes[i] ? specialRequirements || null : null,
+    glass: isBT(p.size) ? p.glass || null : null,
     note: p.note ?? "",
     delivered: false,
     deliveredAt: null,

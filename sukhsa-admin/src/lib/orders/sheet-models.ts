@@ -12,6 +12,8 @@ export interface SheetModel {
   size: string;
   plate: string;
   variant: string;
+  /** BT models only */
+  glass?: string | null;
   specs: Record<ModelSpecKey, string[]>;
   note?: string;
 }
@@ -52,6 +54,30 @@ export const SHEET_MODELS: SheetModel[] = [
   m("16JT", "5 MM", "H", { pulley: P10, belt: ["B46 TIGER"] }),
   m("16JT", "8 MM", "H", { angle: ["80-3 MM"], pulley: P10, belt: ["B46 TIGER"], handi: ["HEAVY"] }),
   m("18JT", "8 MM", "H", { pulley: P8, belt: ["B49 TIGER"], handi: ["HEAVY"] }),
-  m("18JT", "10 MM", "H", { angle: ["80-3 MM"], pulley: [...P10, '10" 2 B'], belt: ["B49 TIGER"], shaft: ["40MM"], handi: ["40MM HANDI"] }, 'Sheet pulley "10" 2IN1 OR 10*2B": 10" 2-1 H/L or 10" 2 B.'),
+  // Sheet pulley "10" 2IN1 OR 10*2B" (2IN1 = 2-1, confirmed): the customer picks 10" 2-1 H, 10" 2-1 L or 10" 2 B.
+  m("18JT", "10 MM", "H", { angle: ["80-3 MM"], pulley: [...P10, '10" 2 B'], belt: ["B49 TIGER"], shaft: ["40MM"], handi: ["40MM HANDI"] }),
   m("18JT", "4 MM", "H", { pulley: ['10" 2-1 L'], belt: ["B49 TIGER"] }),
+  ...btModels(),
 ];
+
+/**
+ * BT (chakki) models from the sheet: one per size x plate x glass, e.g. "16BT 8MM GLASS 45MM".
+ *   THALA 8/10/12/14MM · GLASS 45MM/60MM · Angle, Khuta, Belt N/A · Stone RED/BLACK (picked per order)
+ *   Shaft 45/60MM and Handi 45MM/60MM: independent choices · Hopper NORMAL
+ *   Pulley is not saved: picked in each order (Patta 10"/12"/14"; also V-belt 10-2B/10-2C/12-2B/12-3C for 16BT, 18BT)
+ * "CHAKI" is not part of the name. No variant.
+ */
+function btModels(): SheetModel[] {
+  const out: SheetModel[] = [];
+  for (const size of ["16BT", "18BT", "20BT", "24BT"])
+    for (const plate of ["8 MM", "10 MM", "12 MM", "14 MM"])
+      for (const glass of ["45MM", "60MM"])
+        out.push({
+          size,
+          plate,
+          variant: "",
+          glass,
+          specs: { angle: ["N/A"], khuta: ["N/A"], pulley: [], stone: ["RED", "BLACK"], belt: ["N/A"], shaft: ["45 MM", "60 MM"], handi: ["45MM", "60MM"], hoper: ["NORMAL"] },
+        });
+  return out;
+}

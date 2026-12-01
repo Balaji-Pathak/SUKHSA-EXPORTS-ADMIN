@@ -48,11 +48,12 @@ export default async function ProductModelsPage() {
                       <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-faint">
                         <span>Size {m.size}</span>·<span>Plate {m.plate}</span>
                         {m.variant && <Badge tone="blue">{variantLabel(m.variant)}</Badge>}
+                        {m.glass && <><span>·</span><span>Glass {m.glass}</span></>}
                       </div>
                     </div>
                     {canManage && (
                       <div className="flex shrink-0 items-center gap-1">
-                        <ModelEditorButton model={{ id: String(m._id), size: m.size, plate: m.plate, variant: m.variant, specs: m.specs, note: m.note }} />
+                        <ModelEditorButton model={{ id: String(m._id), size: m.size, plate: m.plate, variant: m.variant, glass: m.glass ?? null, specs: m.specs, note: m.note }} />
                         <DeleteModelButton id={String(m._id)} code={m.code} />
                       </div>
                     )}
@@ -62,7 +63,7 @@ export default async function ProductModelsPage() {
                       <div key={k} className="min-w-0">
                         <dt className="text-xs text-ink-faint">{fieldOf(k).label}</dt>
                         <dd className="text-sm font-semibold text-ink">
-                          {m.specs[k].length === 1 ? m.specs[k][0] : <span className="text-brand">{m.specs[k].join(" / ")}</span>}
+                          {m.specs[k].length === 0 ? <span className="font-normal text-ink-faint">Chosen in each order</span> : m.specs[k].length === 1 ? m.specs[k][0] : <span className="text-brand">{m.specs[k].join(" / ")}</span>}
                         </dd>
                       </div>
                     ))}

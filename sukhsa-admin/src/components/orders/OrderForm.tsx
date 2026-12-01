@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { BookmarkPlus, Boxes, CheckCircle2, Copy, Lock, PackagePlus, PencilRuler, Plus, Send, Trash2 } from "lucide-react";
 import { btn, field } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
-import { CHOICE_FIELDS, MAX_PRODUCTS, MODEL_SPEC_KEYS, QTY_MAX, VARIANTS, ddmmyyyy, fieldOf, modelCode, variantLabel, type ChoiceKey } from "@/lib/orders/fields";
+import { CHOICE_FIELDS, EDITABLE_MODEL_SPECS, GLASS_OPTIONS, NA, NA_FIELDS, isBT, optionsFor, pulleyPerOrder, MAX_PRODUCTS, MODEL_SPEC_KEYS, QTY_MAX, VARIANTS, ddmmyyyy, fieldOf, modelCode, variantLabel, type ChoiceKey } from "@/lib/orders/fields";
 import { todayIST } from "@/lib/dates";
 
 /** A saved product model (same shape as modelView() on the server). */
@@ -15,16 +15,17 @@ export interface ModelOption {
   size: string;
   plate: string;
   variant: string;
+  glass?: string | null;
   specs: Record<(typeof MODEL_SPEC_KEYS)[number], string[]>;
 }
 
 /** A product while being typed. "model" = picked from a saved model, "new" = filled in from scratch. */
-type Draft = Record<ChoiceKey, string> & { key: number; mode: "model" | "new"; modelId: string; variant: string; specialRequirements: string; quantity: string; expectedDelivery: string; note: string };
+type Draft = Record<ChoiceKey, string> & { key: number; mode: "model" | "new"; modelId: string; variant: string; glass: string; specialRequirements: string; quantity: string; expectedDelivery: string; note: string };
 type Errors = Record<string, string>;
 
 let nextKey = 1;
 const blankSpecs = () => Object.fromEntries(CHOICE_FIELDS.map((f) => [f.key, ""])) as Record<ChoiceKey, string>;
-const emptyProduct = (mode: Draft["mode"]): Draft => ({ key: nextKey++, mode, modelId: "", ...blankSpecs(), variant: "", specialRequirements: "", quantity: "", expectedDelivery: "", note: "" });
+const emptyProduct = (mode: Draft["mode"]): Draft => ({ key: nextKey++, mode, modelId: "", ...blankSpecs(), variant: "", glass: "", specialRequirements: "", quantity: "", expectedDelivery: "", note: "" });
 
 const OTHER = "__other__";
 const req = <span className="text-red-600">*</span>;
@@ -81,6 +82,7 @@ function Fixed({ label, value, error }: { label: string; value: string; error?: 
 function checkProduct(p: Draft, i: number, today: string): Errors {
   const e: Errors = {};
   if (p.mode === "model" && !p.modelId) e[`items.${i}.modelId`] = "Choose a model";
+  if (isBT(p.size) && !p.glass) e[`items.${i}.glass`] = "Choose glass";
   for (const f of CHOICE_FIELDS) if (!p[f.key].trim()) e[`items.${i}.${f.key}`] = `Choose ${f.label.toLowerCase()}`;
   const q = Number(p.quantity);
   if (!p.quantity.trim()) e[`items.${i}.quantity`] = "Enter the quantity";
@@ -137,14 +139,32 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
     });
   const setItem = (i: number, k: keyof Draft, v: string) => {
     setFormError(null);
-    setItems((list) => list.map((p, j) => (j === i ? { ...p, [k]: v } : p)));
+    setItems((list) =>
+      list.map((p, j) => {
+        if (j !== i) return p;
+        const next = { ...p, [k]: v };
+        if (k === "size") {
+          if (isBT(v)) {
+            // BT: no Angle, Khuta or Belt (N/A) and no variant
+            for (const f of NA_FIELDS) if (!next[f]) next[f] = NA;
+            next.variant = "";
+          } else {
+            // Glass and "N/A" belong to BT sizes only
+            next.glass = "";
+            for (const f of NA_FIELDS) if (next[f] === NA) next[f] = "";
+          }
+          if (next.pulley && !optionsFor("pulley", v).includes(next.pulley)) next.pulley = "";
+        }
+        return next;
+      }),
+    );
     clearErr(i, [String(k)]);
   };
   /** Switch a product between "Select existing model" and "Create new product" (Quantity, Color, Brand, date and note stay). */
   const setMode = (i: number, m: Draft["mode"]) => {
     setItems((list) =>
       list.map((p, j) =>
-        j !== i || p.mode === m ? p : { ...p, mode: m, modelId: "", size: "", plate: "", variant: "", ...Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, ""])) },
+        j !== i || p.mode === m ? p : { ...p, mode: m, modelId: "", size: "", plate: "", variant: "", glass: "", ...Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, ""])) },
       ),
     );
     setErrors({});
@@ -154,7 +174,7 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
     const m = models.find((x) => x.id === id);
     setItems((list) =>
       list.map((p, j) =>
-        j !== i ? p : { ...p, modelId: id, size: m?.size ?? "", plate: m?.plate ?? "", variant: m?.variant ?? "", ...Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, m && m.specs[k].length === 1 ? m.specs[k][0] : ""])) },
+        j !== i ? p : { ...p, modelId: id, size: m?.size ?? "", plate: m?.plate ?? "", variant: m?.variant ?? "", glass: m?.glass ?? "", ...Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, m && m.specs[k].length === 1 ? m.specs[k][0] : ""])) },
       ),
     );
     clearErr(i, ["modelId", "size", "plate", "variant", ...MODEL_SPEC_KEYS]);
@@ -181,14 +201,14 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
       setErrors((e) => ({ ...e, ...Object.fromEntries(missing.map((k) => [`items.${i}.${k}`, `Choose ${fieldOf(k).label.toLowerCase()} first`])) }));
       return toast("Fill in Size, Plate and the specifications first", "error");
     }
-    const code = modelCode(p.size, p.plate, p.variant);
+    const code = modelCode(p.size, p.plate, p.variant, isBT(p.size) ? p.glass : null);
     if (!(await confirmDialog({ title: `Save model ${code}?`, message: "Its Size, Plate, Variant and specifications can then be picked in future orders. Quantity, Color and Brand are not saved: they're chosen every time.", confirmLabel: "Save model" }))) return;
     setSaving(i);
     try {
       const res = await fetch("/api/v1/product-models", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ from: "order", size: p.size, plate: p.plate, variant: p.variant, specs: Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, [p[k]]])) }),
+        body: JSON.stringify({ from: "order", size: p.size, plate: p.plate, variant: p.variant, glass: p.glass || null, specs: Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, k === "pulley" && pulleyPerOrder(p.size) ? [] : [p[k]]])) }),
       });
       const data = (await res.json().catch(() => ({}))) as ModelOption & { error?: string };
       if (!res.ok) return toast(data.error ?? "Could not save the model", "error");
@@ -222,6 +242,7 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
           ...p,
           modelId: m === "model" ? modelId : null,
           specialRequirements: m === "model" ? specialRequirements.trim() || null : null,
+          glass: isBT(p.size) ? p.glass : null,
           quantity: Number(quantity),
           note: note.trim(),
         })),
@@ -305,6 +326,10 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
               <input type="number" inputMode="numeric" min={1} max={QTY_MAX} step={1} value={p.quantity} onChange={(e) => setItem(i, "quantity", e.target.value)} placeholder="e.g. 25" className={`${field.input} ${err(`items.${i}.quantity`) ? "border-red-400" : ""}`} aria-invalid={!!err(`items.${i}.quantity`)} />
               <Err msg={err(`items.${i}.quantity`)} />
             </label>
+            {m && pulleyPerOrder(m.size) && (
+              // BT models don't save a pulley: chosen here, like Color and Brand
+              <Choice key={`pulley-${p.key}-${m.id}`} id={`p${p.key}-pulley`} label="Pulley" options={optionsFor("pulley", m.size)} value={p.pulley} onChange={(v) => setItem(i, "pulley", v)} error={err(`items.${i}.pulley`)} />
+            )}
             <Choice id={`p${p.key}-color`} label="Color" options={fieldOf("color").options} value={p.color} onChange={(v) => setItem(i, "color", v)} error={err(`items.${i}.color`)} />
             <Choice key={`brand-${p.key}`} id={`p${p.key}-brand`} label="Brand" options={fieldOf("brand").options} allowOther value={p.brand} onChange={(v) => setItem(i, "brand", v)} error={err(`items.${i}.brand`)} />
           </>
@@ -372,16 +397,20 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
                 </label>
                 {m && (
                   <>
-                    <div className="grid gap-4 sm:grid-cols-3">
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                       <Fixed label="Size" value={m.size} error={err(`items.${i}.size`)} />
                       <Fixed label="Plate" value={m.plate} error={err(`items.${i}.plate`)} />
-                      <Fixed label="Variant" value={variantLabel(m.variant) || "—"} error={err(`items.${i}.variant`)} />
+                      {m.variant && <Fixed label="Variant" value={variantLabel(m.variant)} error={err(`items.${i}.variant`)} />}
+                      {m.glass && <Fixed label="Glass" value={m.glass} error={err(`items.${i}.glass`)} />}
                     </div>
                     <div className="rounded-xl border border-line bg-surface-2/40 p-4">
                       <div className="mb-3 text-xs font-semibold uppercase tracking-wider text-ink-faint">Specifications from {m.code}</div>
                       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                        {MODEL_SPEC_KEYS.map((k) =>
-                          m.specs[k].length === 1 ? (
+                        {MODEL_SPEC_KEYS.filter((k) => !(k === "pulley" && pulleyPerOrder(m.size)) && !(m.specs[k].length === 1 && m.specs[k][0] === NA)).map((k) =>
+                          EDITABLE_MODEL_SPECS.includes(k) ? (
+                            // Belt: the model's belt is filled in, but any belt can be chosen
+                            <Choice key={`${p.key}-${m.id}-${k}`} id={`p${p.key}-${k}`} label={fieldOf(k).label} options={optionsFor(k, m.size)} value={p[k]} onChange={(v) => setItem(i, k, v)} error={err(`items.${i}.${k}`)} hint={`Model: ${m.specs[k].join(" / ")} · can be changed`} />
+                          ) : m.specs[k].length === 1 ? (
                             <Fixed key={k} label={fieldOf(k).label} value={m.specs[k][0]} error={err(`items.${i}.${k}`)} />
                           ) : (
                             <Choice key={`${p.key}-${m.id}-${k}`} id={`p${p.key}-${k}`} label={fieldOf(k).label} options={m.specs[k]} value={p[k]} onChange={(v) => setItem(i, k, v)} error={err(`items.${i}.${k}`)} hint={`${m.specs[k].length} options for this model`} />
@@ -396,7 +425,7 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
                         onChange={(e) => setItem(i, "specialRequirements", e.target.value)}
                         rows={2}
                         maxLength={500}
-                        placeholder={`Any change to ${m.code}, e.g. "B46 FENNER instead of ${m.specs.belt[0]}"`}
+                        placeholder={m.specs.belt[0] && m.specs.belt[0] !== NA ? `Any change to ${m.code}, e.g. "B46 FENNER instead of ${m.specs.belt[0]}"` : `Any change to ${m.code}`}
                         className={field.input}
                       />
                       <Err msg={err(`items.${i}.specialRequirements`)} />
@@ -411,18 +440,23 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
             ) : (
               <div className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3">
                 <Choice key={`size-${p.key}`} id={`p${p.key}-size`} label="Size" options={fieldOf("size").options} value={p.size} onChange={(v) => setItem(i, "size", v)} error={err(`items.${i}.size`)} />
-                <label className="block">
-                  <span className={field.label}>Variant <span className="font-normal text-ink-faint">(optional)</span></span>
-                  <select value={p.variant} onChange={(e) => setItem(i, "variant", e.target.value)} className={field.input}>
-                    <option value="">None</option>
-                    {VARIANTS.map((v) => <option key={v.code} value={v.code}>{v.label}</option>)}
-                  </select>
-                  <Err msg={err(`items.${i}.variant`)} />
-                </label>
+                {!isBT(p.size) && (
+                  <label className="block">
+                    <span className={field.label}>Variant <span className="font-normal text-ink-faint">(optional)</span></span>
+                    <select value={p.variant} onChange={(e) => setItem(i, "variant", e.target.value)} className={field.input}>
+                      <option value="">None</option>
+                      {VARIANTS.map((v) => <option key={v.code} value={v.code}>{v.label}</option>)}
+                    </select>
+                    <Err msg={err(`items.${i}.variant`)} />
+                  </label>
+                )}
                 <Choice key={`plate-${p.key}`} id={`p${p.key}-plate`} label="Plate" options={fieldOf("plate").options} value={p.plate} onChange={(v) => setItem(i, "plate", v)} error={err(`items.${i}.plate`)} />
+                {isBT(p.size) && (
+                  <Choice key={`glass-${p.key}`} id={`p${p.key}-glass`} label="Glass" options={GLASS_OPTIONS} value={p.glass} onChange={(v) => setItem(i, "glass", v)} error={err(`items.${i}.glass`)} hint="BT sizes only" />
+                )}
                 {perItem}
                 {MODEL_SPEC_KEYS.map((k) => (
-                  <Choice key={`${k}-${p.key}`} id={`p${p.key}-${k}`} label={fieldOf(k).label} options={fieldOf(k).options} value={p[k]} onChange={(v) => setItem(i, k, v)} error={err(`items.${i}.${k}`)} />
+                  <Choice key={`${k}-${p.key}-${isBT(p.size) ? "bt" : "jt"}`} id={`p${p.key}-${k}`} label={fieldOf(k).label} options={optionsFor(k, p.size)} value={p[k]} onChange={(v) => setItem(i, k, v)} error={err(`items.${i}.${k}`)} />
                 ))}
                 {dateAndNote}
               </div>

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, INDEXES, type ProductModel } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
-import { MODEL_SPEC_KEYS, SINGLE_VALUE_SPECS, VARIANT_CODES, fieldOf, modelCode, type ModelSpecKey } from "@/lib/orders/fields";
+import { EDITABLE_MODEL_SPECS, GLASS_OPTIONS, MODEL_SPEC_KEYS, NA, NA_FIELDS, SINGLE_VALUE_SPECS, btPulleys, isBT, pulleyPerOrder, VARIANT_CODES, fieldOf, modelCode, type ModelSpecKey } from "@/lib/orders/fields";
 import { SHEET_MODELS } from "@/lib/orders/sheet-models";
 import { logChange } from "./audit";
 
@@ -27,12 +27,23 @@ export const modelInput = z.object({
         k,
         z
           .array(optionOf(k, fieldOf(k).label.toLowerCase()))
-          .min(1, `Choose at least one ${fieldOf(k).label.toLowerCase()}`)
+          // (at least one value is checked below: BT models save no pulley)
           .max(SINGLE_VALUE_SPECS.includes(k) ? 1 : 30, `A model has one ${fieldOf(k).label.toLowerCase()}`),
       ]),
     ) as Record<ModelSpecKey, z.ZodArray<z.ZodString>>,
   ),
   note: z.string().trim().max(300).nullable().optional(),
+  /** BT models only: 40MM / 60MM */
+  glass: z.string().trim().nullable().optional(),
+}).superRefine((m, ctx) => {
+  if (isBT(m.size) && !GLASS_OPTIONS.includes(m.glass ?? "")) ctx.addIssue({ code: "custom", path: ["glass"], message: `Choose glass (${GLASS_OPTIONS.join(" or ")})` });
+  if (!isBT(m.size) && m.glass) ctx.addIssue({ code: "custom", path: ["glass"], message: "Glass is only for BT sizes" });
+  for (const k of MODEL_SPEC_KEYS) {
+    const perOrder = k === "pulley" && pulleyPerOrder(m.size);
+    if (perOrder && m.specs[k].length) ctx.addIssue({ code: "custom", path: ["specs", k], message: "BT models don't save a pulley: it is chosen in each order" });
+    if (!perOrder && !m.specs[k].length) ctx.addIssue({ code: "custom", path: ["specs", k], message: `Choose at least one ${fieldOf(k).label.toLowerCase()}` });
+  }
+  for (const k of NA_FIELDS as ModelSpecKey[]) if (!isBT(m.size) && m.specs[k].includes(NA)) ctx.addIssue({ code: "custom", path: ["specs", k], message: "N/A is only for BT sizes" });
 });
 export type ModelInput = z.infer<typeof modelInput>;
 
@@ -66,9 +77,9 @@ export async function getModel(id: string) {
 
 /** Save a model. From the order form (source "order") or the Models page ("manual"). */
 export async function createModel(input: ModelInput, actor: Actor, source: "order" | "manual" = "manual") {
-  const code = modelCode(input.size, input.plate, input.variant);
+  const code = modelCode(input.size, input.plate, input.variant, isBT(input.size) ? input.glass : null);
   const now = new Date();
-  const doc: ProductModel = { code, size: input.size, plate: input.plate, variant: input.variant, specs: clean(input.specs), note: input.note ?? null, source, createdBy: actor.email, createdAt: now, updatedAt: now };
+  const doc: ProductModel = { code, size: input.size, plate: input.plate, variant: input.variant, glass: isBT(input.size) ? input.glass || null : null, specs: clean(input.specs), note: input.note ?? null, source, createdBy: actor.email, createdAt: now, updatedAt: now };
   try {
     const res = await (await col()).insertOne(doc);
     doc._id = res.insertedId;
@@ -83,8 +94,8 @@ export async function createModel(input: ModelInput, actor: Actor, source: "orde
 export async function updateModel(id: string, input: ModelInput, actor: Actor) {
   if (!ADMINS.has(actor.role)) throw new ApiError(403, "Only Admin or the CEO can change product models");
   const before = await getModel(id);
-  const code = modelCode(input.size, input.plate, input.variant);
-  const set = { code, size: input.size, plate: input.plate, variant: input.variant, specs: clean(input.specs), note: input.note ?? null, updatedAt: new Date() };
+  const code = modelCode(input.size, input.plate, input.variant, isBT(input.size) ? input.glass : null);
+  const set = { code, size: input.size, plate: input.plate, variant: input.variant, glass: isBT(input.size) ? input.glass || null : null, specs: clean(input.specs), note: input.note ?? null, updatedAt: new Date() };
   try {
     await (await col()).updateOne({ _id: before._id }, { $set: set });
   } catch (e) {
@@ -110,8 +121,8 @@ export async function importSheetModels(actor: Actor) {
   const c = await col();
   const have = new Set((await c.find({}, { projection: { code: 1 } }).toArray()).map((m) => m.code));
   const now = new Date();
-  const add = SHEET_MODELS.filter((s) => !have.has(modelCode(s.size, s.plate, s.variant))).map(
-    (s): ProductModel => ({ code: modelCode(s.size, s.plate, s.variant), size: s.size, plate: s.plate, variant: s.variant, specs: s.specs, note: s.note ?? null, source: "sheet", createdBy: actor.email, createdAt: now, updatedAt: now }),
+  const add = SHEET_MODELS.filter((s) => !have.has(modelCode(s.size, s.plate, s.variant, s.glass))).map(
+    (s): ProductModel => ({ code: modelCode(s.size, s.plate, s.variant, s.glass), size: s.size, plate: s.plate, variant: s.variant, glass: s.glass ?? null, specs: s.specs, note: s.note ?? null, source: "sheet", createdBy: actor.email, createdAt: now, updatedAt: now }),
   );
   if (add.length) await c.insertMany(add);
   if (add.length) await logChange(actor, { action: "model.import", entity: "model", entityId: "product sheet", changes: { "models added": { from: null, to: add.length } } });
@@ -128,12 +139,17 @@ export async function checkAgainstModel(i: number, item: Record<string, unknown>
   const wrong: { field: string; message: string }[] = [];
   if (item.size !== m.size) wrong.push({ field: `items.${i}.size`, message: `Model ${m.code} is size ${m.size}` });
   if (item.plate !== m.plate) wrong.push({ field: `items.${i}.plate`, message: `Model ${m.code} has plate ${m.plate}` });
+  if ((item.glass || "") !== (m.glass || "")) wrong.push({ field: `items.${i}.glass`, message: `Model ${m.code} has glass ${m.glass || "none"}` });
   if ((item.variant ?? "") !== m.variant) wrong.push({ field: `items.${i}.variant`, message: `Model ${m.code} is variant ${m.variant || "none"}` });
-  for (const k of MODEL_SPEC_KEYS) if (!m.specs[k].includes(String(item[k]))) wrong.push({ field: `items.${i}.${k}`, message: `For ${m.code}: ${m.specs[k].join(" or ")}` });
+  // BT models: the pulley is chosen in the order, from that size's pulleys.
+  if (pulleyPerOrder(m.size) && !btPulleys(m.size).includes(String(item.pulley))) wrong.push({ field: `items.${i}.pulley`, message: `For ${m.size}: ${btPulleys(m.size).join(", ")}` });
+  // Belt comes from the model but the customer may change it (any listed belt is accepted).
+  for (const k of MODEL_SPEC_KEYS)
+    if (!EDITABLE_MODEL_SPECS.includes(k) && !(k === "pulley" && pulleyPerOrder(m.size)) && !m.specs[k].includes(String(item[k]))) wrong.push({ field: `items.${i}.${k}`, message: `For ${m.code}: ${m.specs[k].join(" or ")}` });
   if (wrong.length) throw new ApiError(400, `Product ${i + 1} doesn't match model ${m.code}`, wrong);
   return m.code;
 }
 
 /** Plain JSON for the browser (and the public order form). */
-export const modelView = (m: ProductModel) => ({ id: String(m._id), code: m.code, size: m.size, plate: m.plate, variant: m.variant, specs: m.specs, note: m.note ?? null, source: m.source });
+export const modelView = (m: ProductModel) => ({ id: String(m._id), code: m.code, size: m.size, plate: m.plate, variant: m.variant, glass: m.glass ?? null, specs: m.specs, note: m.note ?? null, source: m.source });
 export type ModelView = ReturnType<typeof modelView>;
