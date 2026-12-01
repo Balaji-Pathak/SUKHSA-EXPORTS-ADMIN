@@ -55,7 +55,7 @@ export function CopyOrderText({ text }: { text: string }) {
 /** Copy the public order-form link to send to vendors. */
 export function CopyFormLink() {
   return (
-    <button type="button" onClick={() => void copy(`${window.location.origin}/order`, "Order form link copied. Send it to vendors.")} className={btn.secondary}>
+    <button type="button" onClick={() => void copy(`${window.location.origin}/order-form`, "Order form link copied. Send it to vendors.")} className={btn.secondary}>
       <Link2 className="size-4" /> Copy vendor link
     </button>
   );

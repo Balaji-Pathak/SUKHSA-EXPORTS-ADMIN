@@ -4,7 +4,7 @@ import { OrderForm } from "@/components/orders/OrderForm";
 
 export const metadata: Metadata = { title: "New order · Sukhsa Exports" };
 
-/** Staff enter an order (e.g. one received by phone). Vendors use the public link /order. */
+/** Staff enter an order (e.g. one received by phone). Vendors use the public link /order-form. */
 export default function NewOrderPage() {
   return (
     <div className="animate-rise mx-auto max-w-5xl">
