@@ -17,8 +17,8 @@ export interface WorkItem {
   employeeName: string;
   supervisorId: string;
   supervisorName: string;
-  task: string;
-  quantity: string | null;
+  /** e.g. "Cutting Loha – 10 Pieces" (older records: work type – quantity) */
+  description: string;
   date: string;
   status: "planned" | "done";
   remark: string | null;
@@ -57,33 +57,37 @@ function DateField({ value, onChange, allowPast = false }: { value: string; onCh
   );
 }
 
-function WorkFields({ f, set, suggestions }: { f: { task: string; quantity: string }; set: (k: "task" | "quantity", v: string) => void; suggestions: string[] }) {
+/** One free-text field: what to do and how much, in the supervisor's own words. */
+function DescriptionField({ value, onChange, autoFocus = false }: { value: string; onChange: (v: string) => void; autoFocus?: boolean }) {
   return (
-    <>
-      <label className="block">
-        <span className={field.label}>Work type</span>
-        <input value={f.task} onChange={(e) => set("task", e.target.value)} list="work-types" placeholder="e.g. Chakki, Loha cutting, Packing" className={field.input} data-autofocus="" required minLength={2} maxLength={120} />
-        <datalist id="work-types">{suggestions.map((s) => <option key={s} value={s} />)}</datalist>
-      </label>
-      <label className="block">
-        <span className={field.label}>Quantity / details <span className="font-normal text-ink-faint">(optional)</span></span>
-        <input value={f.quantity} onChange={(e) => set("quantity", e.target.value)} placeholder="e.g. 10 pieces" className={field.input} maxLength={200} />
-      </label>
-    </>
+    <label className="block">
+      <span className={field.label}>Work description</span>
+      <textarea
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        rows={2}
+        placeholder="e.g. Cutting Loha – 10 Pieces"
+        className={field.input}
+        {...(autoFocus ? { "data-autofocus": "" } : {})}
+        required
+        minLength={2}
+        maxLength={300}
+      />
+    </label>
   );
 }
 
 /** Supervisor: plan work for any employee on any day from today on. */
-export function AllotWorkButton({ employees, suggestions = [], defaultDate }: { employees: EmployeeOption[]; suggestions?: string[]; defaultDate?: string }) {
+export function AllotWorkButton({ employees, defaultDate }: { employees: EmployeeOption[]; defaultDate?: string }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [f, setF] = useState({ employeeId: "", task: "", quantity: "", date: "" });
+  const [f, setF] = useState({ employeeId: "", description: "", date: "" });
   const [error, setError] = useState<string | null>(null);
   const [pending, run] = useTransition();
   const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
 
   const show = () => {
-    setF({ employeeId: "", task: "", quantity: "", date: defaultDate ?? todayIST() });
+    setF({ employeeId: "", description: "", date: defaultDate ?? todayIST() });
     setError(null);
     setOpen(true);
   };
@@ -91,18 +95,18 @@ export function AllotWorkButton({ employees, suggestions = [], defaultDate }: { 
     run(async () => {
       setError(null);
       try {
-        await api("/api/v1/work", { method: "POST", body: { ...f, quantity: f.quantity || undefined } });
+        await api("/api/v1/work", { method: "POST", body: f });
         const who = employees.find((e) => e.id === f.employeeId)?.name ?? "the employee";
         toast(`Work given to ${who} for ${dayLabel(f.date)}`);
         router.refresh();
-        // "Save & add another": keep the date and work type, pick the next employee
-        if (again) setF((x) => ({ ...x, employeeId: "", quantity: "" }));
+        // "Save & add another": keep the date and description, pick the next employee
+        if (again) setF((x) => ({ ...x, employeeId: "" }));
         else setOpen(false);
       } catch (e) {
         setError((e as Error).message);
       }
     });
-  const valid = f.employeeId && f.task.trim().length >= 2 && f.date;
+  const valid = f.employeeId && f.description.trim().length >= 2 && f.date;
 
   return (
     <>
@@ -118,7 +122,7 @@ export function AllotWorkButton({ employees, suggestions = [], defaultDate }: { 
               {employees.map((e) => <option key={e.id} value={e.id}>{e.name} · {e.empCode}</option>)}
             </select>
           </label>
-          <WorkFields f={f} set={set} suggestions={suggestions} />
+          <DescriptionField value={f.description} onChange={(v) => set("description", v)} />
           <DateField value={f.date} onChange={(d) => set("date", d)} />
           <FormError message={error} />
           <div className="flex flex-wrap justify-end gap-2">
@@ -154,8 +158,7 @@ function WorkHistory({ employeeId, skip }: { employeeId: string; skip: string })
           {items.map((i) => (
             <li key={i.id} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
               <span className="min-w-0">
-                <span className="font-medium text-ink">{i.task}</span>
-                {i.quantity && <span className="text-ink-soft"> · {i.quantity}</span>}
+                <span className="font-medium text-ink">{i.description}</span>
                 <span className="block truncate text-xs text-ink-faint">{dayLabel(i.date)}{i.remark ? ` · “${i.remark}”` : ""}</span>
               </span>
               <WorkStatus w={i} />
@@ -195,7 +198,7 @@ function MarkDoneButton({ w }: { w: WorkItem }) {
       <Modal open={open} onClose={() => setOpen(false)} title="Mark work done" subtitle={`${w.employeeName} · ${w.empCode} · ${dayLabel(w.date)}`}>
         <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="space-y-4">
           <div className="rounded-xl border border-line p-3">
-            <div className="font-semibold text-ink">{w.task}{w.quantity && <span className="font-normal text-ink-soft"> · {w.quantity}</span>}</div>
+            <div className="whitespace-pre-line font-semibold text-ink">{w.description}</div>
             <div className="mt-0.5 text-xs text-ink-faint">Given by {w.supervisorName}</div>
           </div>
           <label className="block">
@@ -219,16 +222,16 @@ function MarkDoneButton({ w }: { w: WorkItem }) {
   );
 }
 
-/** Change work type, quantity, date; Admin / CEO can also reopen done work and pick past dates. */
-function EditWorkButton({ w, admin, suggestions }: { w: WorkItem; admin: boolean; suggestions: string[] }) {
+/** Change the description and date; Admin / CEO can also reopen done work and pick past dates. */
+function EditWorkButton({ w, admin }: { w: WorkItem; admin: boolean }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [f, setF] = useState({ task: "", quantity: "", date: "", remark: "", status: "planned" as WorkItem["status"] });
+  const [f, setF] = useState({ description: "", date: "", remark: "", status: "planned" as WorkItem["status"] });
   const [error, setError] = useState<string | null>(null);
   const [pending, run] = useTransition();
   const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
   const show = () => {
-    setF({ task: w.task, quantity: w.quantity ?? "", date: w.date, remark: w.remark ?? "", status: w.status });
+    setF({ description: w.description, date: w.date, remark: w.remark ?? "", status: w.status });
     setError(null);
     setOpen(true);
   };
@@ -236,7 +239,7 @@ function EditWorkButton({ w, admin, suggestions }: { w: WorkItem; admin: boolean
     run(async () => {
       setError(null);
       try {
-        const body: Record<string, unknown> = { task: f.task, quantity: f.quantity || null, date: f.date };
+        const body: Record<string, unknown> = { description: f.description, date: f.date };
         if (w.status === "done" || admin) Object.assign(body, { remark: f.remark || null });
         if (admin) body.status = f.status;
         await api(`/api/v1/work/${w.id}`, { method: "PATCH", body });
@@ -252,7 +255,7 @@ function EditWorkButton({ w, admin, suggestions }: { w: WorkItem; admin: boolean
       <button type="button" onClick={show} className={btn.ghost} aria-label="Edit"><Pencil className="size-3.5" /> Edit</button>
       <Modal open={open} onClose={() => setOpen(false)} title="Edit work" subtitle={`${w.employeeName} · ${w.empCode} · given by ${w.supervisorName}`}>
         <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="space-y-4">
-          <WorkFields f={f} set={set} suggestions={suggestions} />
+          <DescriptionField value={f.description} onChange={(v) => set("description", v)} autoFocus />
           <DateField value={f.date} onChange={(d) => set("date", d)} allowPast={admin || f.date < todayIST()} />
           {admin && (
             <label className="block">
@@ -272,7 +275,7 @@ function EditWorkButton({ w, admin, suggestions }: { w: WorkItem; admin: boolean
           <FormError message={error} />
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setOpen(false)} className={btn.secondary}>Cancel</button>
-            <button type="submit" disabled={pending || f.task.trim().length < 2 || !f.date} className={btn.primary}>{pending ? "Saving…" : "Save changes"}</button>
+            <button type="submit" disabled={pending || f.description.trim().length < 2 || !f.date} className={btn.primary}>{pending ? "Saving…" : "Save changes"}</button>
           </div>
         </form>
       </Modal>
@@ -284,7 +287,7 @@ function DeleteWorkButton({ w }: { w: WorkItem }) {
   const router = useRouter();
   const [pending, run] = useTransition();
   const remove = async () => {
-    const ok = await confirmDialog({ title: "Delete this work?", message: `${w.employeeName} · “${w.task}” on ${dayLabel(w.date)}.`, tone: "danger", confirmLabel: "Delete" });
+    const ok = await confirmDialog({ title: "Delete this work?", message: `${w.employeeName} · “${w.description}” on ${dayLabel(w.date)}.`, tone: "danger", confirmLabel: "Delete" });
     if (!ok) return;
     run(async () => {
       try {
@@ -304,16 +307,16 @@ function DeleteWorkButton({ w }: { w: WorkItem }) {
 }
 
 /**
- * A list of work. Supervisors (meId) can mark done / edit / delete the work they gave;
- * `admin` (Admin, CEO) can on every row. `showDate` adds a date column (Upcoming, admin lists).
+ * A list of work. Supervisors (meId), Admin and the CEO (`admin`) can mark done / edit / delete any row.
+ * `showDate` adds a date column (Upcoming, admin lists).
  */
-export function WorkTable({ items, meId, admin = false, showDate = false, suggestions = [] }: { items: WorkItem[]; meId?: string; admin?: boolean; showDate?: boolean; suggestions?: string[] }) {
-  const mine = (w: WorkItem) => admin || w.supervisorId === meId;
+export function WorkTable({ items, meId, admin = false, showDate = false }: { items: WorkItem[]; meId?: string; admin?: boolean; showDate?: boolean }) {
+  const mine = (_w: WorkItem) => admin || !!meId;
   const actions = (w: WorkItem) =>
     mine(w) && (
       <div className="flex items-center justify-end gap-1">
         {w.status === "planned" && w.date <= todayIST() && <MarkDoneButton w={w} />}
-        <EditWorkButton w={w} admin={admin} suggestions={suggestions} />
+        <EditWorkButton w={w} admin={admin} />
         <DeleteWorkButton w={w} />
       </div>
     );
@@ -326,7 +329,7 @@ export function WorkTable({ items, meId, admin = false, showDate = false, sugges
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="truncate text-sm font-semibold text-ink">{w.employeeName} <span className="font-normal text-ink-faint">· {w.empCode}</span></div>
-              <div className="mt-0.5 text-sm text-ink">{w.task}{w.quantity && <span className="text-ink-soft"> · {w.quantity}</span>}</div>
+              <div className="mt-0.5 whitespace-pre-line text-sm text-ink">{w.description}</div>
             </div>
             <WorkStatus w={w} />
           </div>
@@ -344,8 +347,7 @@ export function WorkTable({ items, meId, admin = false, showDate = false, sugges
           <tr>
             {showDate && <th className={table.th}>Date</th>}
             <th className={table.th}>Employee</th>
-            <th className={table.th}>Work</th>
-            <th className={table.th}>Quantity / details</th>
+            <th className={table.th}>Work description</th>
             <th className={table.th}>Given by</th>
             <th className={table.th}>Status</th>
             <th className={table.th}>Remark</th>
@@ -357,8 +359,7 @@ export function WorkTable({ items, meId, admin = false, showDate = false, sugges
             <tr key={w.id} className={table.row}>
               {showDate && <td className={table.td}>{dayLabel(w.date)}</td>}
               <td className={table.tdStrong}>{w.employeeName} <span className="font-normal text-ink-faint">· {w.empCode}</span></td>
-              <td className={`${table.td} max-w-48 truncate font-medium text-ink`} title={w.task}>{w.task}</td>
-              <td className={`${table.td} max-w-48 truncate`} title={w.quantity ?? ""}>{w.quantity ?? "—"}</td>
+              <td className={`${table.td} max-w-80 truncate font-medium text-ink`} title={w.description}>{w.description}</td>
               <td className={table.td}>{meId && w.supervisorId === meId ? "You" : w.supervisorName}</td>
               <td className={table.td}><WorkStatus w={w} /></td>
               <td className={`${table.td} max-w-48 truncate`} title={w.remark ?? ""}>{w.remark ?? "—"}</td>

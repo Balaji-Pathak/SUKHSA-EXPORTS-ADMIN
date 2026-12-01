@@ -9,27 +9,25 @@ import { diff, logChange } from "./audit";
 
 /**
  * Work allotment: a simple production plan.
- *   Any supervisor gives any active employee work (type + quantity/details) for a date: today or any day ahead.
+ *   Any supervisor gives any active employee work (a free-text description, e.g. "Cutting Loha – 10 Pieces")
+ *   for a date: today or any day ahead.
  *   No times. An employee can have several pieces of work on the same day.
- *   The supervisor who gave it marks it done with a remark; they can edit or delete their own entries.
- *   Admin / CEO can see, edit, mark done and delete everything.
+ *   Any supervisor, Admin or the CEO can mark it done (with a remark), edit or delete it.
+ *   Older records (work type + quantity) show as "type – quantity" and move to the description when edited.
  * Separate from attendance and payroll: nothing here changes hours or pay.
  */
 
 const date = z.string().regex(DATE_RE, "Choose a date");
-const task = z.string().trim().min(2, "Write the work type").max(120);
-const quantity = z.string().trim().max(200);
+const description = z.string({ message: "Write the work description" }).trim().min(2, "Write the work description").max(300, "Work description is too long");
 
 export const assignInput = z.object({
   employeeId: z.string().min(1, "Choose an employee"),
-  task,
-  quantity: quantity.optional(),
+  description,
   date,
 });
 
 export const workPatch = z.object({
-  task: task.optional(),
-  quantity: quantity.nullable().optional(),
+  description: description.optional(),
   date: date.optional(),
   /** "planned" reopens done work. */
   status: z.enum(["planned", "done"]).optional(),
@@ -74,11 +72,14 @@ function checkDate(d: string, actor: Actor) {
   if (!ADMINS.has(actor.role) && d < todayIST()) throw new ApiError(400, "Choose today or a later date");
 }
 
-/** A supervisor may change only the work they gave; Admin / CEO may change any. */
-function canChange(t: WorkTask, actor: Actor) {
-  if (ADMINS.has(actor.role)) return;
-  if (t.supervisorId !== actor.id) throw new ApiError(403, `${t.supervisorName} gave this work. Only they (or Admin) can change it.`);
+/** Supervisors, Admin and the CEO may edit, mark done or delete any work. */
+function canChange(_t: WorkTask, actor: Actor) {
+  if (ADMINS.has(actor.role) || actor.role === "supervisor") return;
+  throw new ApiError(403, "Only supervisors, Admin or the CEO can change work");
 }
+
+/** The work's description; older records join their work type and quantity ("Chakki – 10 pieces"). */
+export const descriptionOf = (t: Pick<WorkTask, "description" | "task" | "quantity">) => t.description?.trim() || [t.task, t.quantity].filter(Boolean).join(" – ");
 
 export async function assignWork(input: z.infer<typeof assignInput>, actor: Actor) {
   if (actor.role !== "supervisor") throw new ApiError(403, "Only supervisors allot work");
@@ -93,8 +94,7 @@ export async function assignWork(input: z.infer<typeof assignInput>, actor: Acto
     employeeName: emp.name,
     supervisorId: actor.id,
     supervisorName: await personName(actor),
-    task: input.task,
-    quantity: input.quantity || null,
+    description: input.description,
     date: input.date,
     status: "planned",
     doneAt: null,
@@ -105,7 +105,7 @@ export async function assignWork(input: z.infer<typeof assignInput>, actor: Acto
   };
   const res = await (await col()).insertOne(doc);
   doc._id = res.insertedId;
-  await logChange(actor, { action: "work.assign", entity: "work", entityId: String(doc._id), changes: diff(null, { employee: emp.empCode, task: doc.task, quantity: doc.quantity, date: doc.date }) });
+  await logChange(actor, { action: "work.assign", entity: "work", entityId: String(doc._id), changes: diff(null, { employee: emp.empCode, work: doc.description, date: doc.date }) });
   return doc;
 }
 
@@ -115,8 +115,9 @@ export async function updateWork(id: string, patch: z.infer<typeof workPatch>, a
   if (!t) throw notFound("Work");
   canChange(t, actor);
   const set: Partial<WorkTask> = { updatedAt: new Date(), updatedBy: actor.email };
-  if (patch.task !== undefined) set.task = patch.task;
-  if (patch.quantity !== undefined) set.quantity = patch.quantity || null;
+  // Older records move to the single description field when edited (their work type + quantity are kept in it).
+  const legacy = t.description === undefined;
+  if (patch.description !== undefined || legacy) set.description = patch.description ?? descriptionOf(t);
   if (patch.date !== undefined && patch.date !== t.date) {
     checkDate(patch.date, actor);
     set.date = patch.date;
@@ -124,9 +125,13 @@ export async function updateWork(id: string, patch: z.infer<typeof workPatch>, a
   if (patch.remark !== undefined) set.remark = patch.remark || null;
   if (patch.status === "planned" && t.status === "done") Object.assign(set, { status: "planned", doneAt: null });
   if (patch.status === "done" && t.status !== "done") Object.assign(set, { status: "done", doneAt: new Date() });
-  await tasks.updateOne({ _id: t._id }, { $set: set });
+  await tasks.updateOne({ _id: t._id }, legacy ? { $set: set, $unset: { task: "", quantity: "" } } : { $set: set });
   const after = { ...t, ...set };
-  await logChange(actor, { action: "work.update", entity: "work", entityId: id, changes: diff(t, after) });
+  if (legacy) {
+    delete after.task;
+    delete after.quantity;
+  }
+  await logChange(actor, { action: "work.update", entity: "work", entityId: id, changes: diff({ ...t, description: descriptionOf(t) }, after) });
   return after;
 }
 
@@ -148,7 +153,7 @@ export async function deleteWork(id: string, actor: Actor) {
   if (!t) throw notFound("Work");
   canChange(t, actor);
   await tasks.deleteOne({ _id: t._id });
-  await logChange(actor, { action: "work.delete", entity: "work", entityId: id, changes: diff({ employee: t.empCode, task: t.task, date: t.date, status: t.status }, null) });
+  await logChange(actor, { action: "work.delete", entity: "work", entityId: id, changes: diff({ employee: t.empCode, work: descriptionOf(t), date: t.date, status: t.status }, null) });
   return { deleted: true };
 }
 
@@ -182,8 +187,7 @@ export function workView(t: WorkTask) {
     employeeName: t.employeeName,
     supervisorId: t.supervisorId,
     supervisorName: t.supervisorName,
-    task: t.task,
-    quantity: t.quantity ?? null,
+    description: descriptionOf(t),
     date: t.date,
     status: t.status === "done" ? ("done" as const) : ("planned" as const),
     remark: t.remark ?? null,

@@ -109,10 +109,11 @@ export interface WorkTask {
   employeeName: string;
   supervisorId: string;
   supervisorName: string;
-  /** Work type, e.g. "Chakki" */
-  task: string;
-  /** Quantity / details, e.g. "10 pieces" */
-  quantity: string | null;
+  /** The work in the supervisor's words, e.g. "Cutting Loha – 10 Pieces" */
+  description?: string;
+  /** Older records (before Work description): work type and quantity, shown together as the description */
+  task?: string;
+  quantity?: string | null;
   /** "YYYY-MM-DD" (India time) */
   date: string;
   status: "planned" | "done";

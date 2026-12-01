@@ -72,7 +72,6 @@ function navFor(role: AppRole): Section[] {
         { href: "/supervisor", label: "Work allotment", short: "Work", icon: ClipboardCheck, exact: true },
         { href: "/orders", label: "Orders", icon: Package, badge: "orders" },
         { href: "/supervisor/attendance", label: "Attendance", short: "Attend.", icon: ClipboardList },
-        { href: "/gate", label: "Gate Desk", short: "Gate", icon: DoorOpen },
       ],
     },
   ];
