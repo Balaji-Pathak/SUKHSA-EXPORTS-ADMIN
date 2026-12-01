@@ -166,6 +166,8 @@ export interface WorkFilter {
   to?: string;
   status?: "planned" | "done";
   limit?: number;
+  /** 1 = oldest date first (default), -1 = newest first */
+  order?: 1 | -1;
 }
 
 export async function listWork(f: WorkFilter) {
@@ -175,7 +177,7 @@ export async function listWork(f: WorkFilter) {
   if (f.date) q.date = f.date;
   else if (f.from || f.to) q.date = { ...(f.from ? { $gte: f.from } : {}), ...(f.to ? { $lte: f.to } : {}) };
   if (f.status) q.status = f.status;
-  return (await col()).find(q).sort({ date: 1, empCode: 1, createdAt: 1 }).limit(Math.min(f.limit ?? 300, 1000)).toArray();
+  return (await col()).find(q).sort({ date: f.order ?? 1, empCode: 1, createdAt: 1 }).limit(Math.min(f.limit ?? 300, 5000)).toArray();
 }
 
 /** Plain JSON for the browser. */
@@ -191,6 +193,8 @@ export function workView(t: WorkTask) {
     date: t.date,
     status: t.status === "done" ? ("done" as const) : ("planned" as const),
     remark: t.remark ?? null,
+    /** When the supervisor gave the work (ISO) */
+    assignedAt: (t.createdAt instanceof Date ? t.createdAt : new Date(t.createdAt)).toISOString(),
   };
 }
 export type WorkView = ReturnType<typeof workView>;

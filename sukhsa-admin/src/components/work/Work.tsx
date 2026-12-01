@@ -7,7 +7,7 @@ import { Modal, FormError } from "@/components/ui/Modal";
 import { Badge, btn, field, table } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
-import { dayLabel, shiftDate, todayIST } from "@/lib/dates";
+import { clockIST, dayLabel, shiftDate, todayIST } from "@/lib/dates";
 
 /** Same shape as workView() on the server. */
 export interface WorkItem {
@@ -22,6 +22,24 @@ export interface WorkItem {
   date: string;
   status: "planned" | "done";
   remark: string | null;
+  /** When the supervisor gave the work (ISO); older API responses may not have it */
+  assignedAt?: string;
+}
+
+/** "Today" / "Tomorrow" / "Yesterday", else "Wed, 2 Dec". */
+export function relDay(date: string) {
+  const today = todayIST();
+  if (date === today) return "Today";
+  if (date === shiftDate(today, 1)) return "Tomorrow";
+  if (date === shiftDate(today, -1)) return "Yesterday";
+  return dayLabel(date);
+}
+
+/** "1 Dec, 4:30 pm" in India time. */
+export function assignedLabel(iso?: string) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return `${d.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" })}, ${clockIST(d)}`;
 }
 
 export interface EmployeeOption {
@@ -308,9 +326,9 @@ function DeleteWorkButton({ w }: { w: WorkItem }) {
 
 /**
  * A list of work. Supervisors (meId), Admin and the CEO (`admin`) can mark done / edit / delete any row.
- * `showDate` adds a date column (Upcoming, admin lists).
+ * `showDate` adds a work-date column (Upcoming, admin lists); `showAssigned` adds when it was given.
  */
-export function WorkTable({ items, meId, admin = false, showDate = false }: { items: WorkItem[]; meId?: string; admin?: boolean; showDate?: boolean }) {
+export function WorkTable({ items, meId, admin = false, showDate = false, showAssigned = false }: { items: WorkItem[]; meId?: string; admin?: boolean; showDate?: boolean; showAssigned?: boolean }) {
   const mine = (_w: WorkItem) => admin || !!meId;
   const actions = (w: WorkItem) =>
     mine(w) && (
@@ -334,7 +352,8 @@ export function WorkTable({ items, meId, admin = false, showDate = false }: { it
             <WorkStatus w={w} />
           </div>
           <div className="mt-1 text-xs text-ink-faint">
-            {showDate && `${dayLabel(w.date)} · `}Given by {meId && w.supervisorId === meId ? "you" : w.supervisorName}
+            {showDate && <span className="font-semibold text-ink-soft">{relDay(w.date)} · </span>}Given by {meId && w.supervisorId === meId ? "you" : w.supervisorName}
+            {showAssigned && w.assignedAt && <> on {assignedLabel(w.assignedAt)}</>}
             {w.remark && <> · “{w.remark}”</>}
           </div>
           {mine(w) && <div className="mt-2">{actions(w)}</div>}
@@ -345,10 +364,11 @@ export function WorkTable({ items, meId, admin = false, showDate = false }: { it
       <table className={table.table}>
         <thead>
           <tr>
-            {showDate && <th className={table.th}>Date</th>}
+            {showDate && <th className={table.th}>Work date</th>}
             <th className={table.th}>Employee</th>
             <th className={table.th}>Work description</th>
             <th className={table.th}>Given by</th>
+            {showAssigned && <th className={table.th}>Assigned on</th>}
             <th className={table.th}>Status</th>
             <th className={table.th}>Remark</th>
             <th className={`${table.th} sticky right-0 bg-surface`}></th>
@@ -357,10 +377,11 @@ export function WorkTable({ items, meId, admin = false, showDate = false }: { it
         <tbody>
           {items.map((w) => (
             <tr key={w.id} className={table.row}>
-              {showDate && <td className={table.td}>{dayLabel(w.date)}</td>}
+              {showDate && <td className={`${table.td} whitespace-nowrap font-semibold text-ink`}>{relDay(w.date)}{relDay(w.date) !== dayLabel(w.date) && <span className="block text-xs font-normal text-ink-faint">{dayLabel(w.date)}</span>}</td>}
               <td className={table.tdStrong}>{w.employeeName} <span className="font-normal text-ink-faint">· {w.empCode}</span></td>
               <td className={`${table.td} max-w-80 truncate font-medium text-ink`} title={w.description}>{w.description}</td>
               <td className={table.td}>{meId && w.supervisorId === meId ? "You" : w.supervisorName}</td>
+              {showAssigned && <td className={`${table.td} whitespace-nowrap text-ink-soft`}>{assignedLabel(w.assignedAt)}</td>}
               <td className={table.td}><WorkStatus w={w} /></td>
               <td className={`${table.td} max-w-48 truncate`} title={w.remark ?? ""}>{w.remark ?? "—"}</td>
               <td className={`${table.td} sticky right-0 bg-surface text-right shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.25)]`}>{actions(w)}</td>
