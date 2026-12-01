@@ -1,14 +1,14 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { ArrowLeft, CalendarDays, Hash, Mail, MapPin, Package, StickyNote, Store, UserRound } from "lucide-react";
+import { ArrowLeft, CalendarDays, Hash, Mail, MapPin, Package, StickyNote, UserRound, Wrench } from "lucide-react";
 import { auth } from "@/auth";
 import { getOrder } from "@/lib/services/orders";
 import { todayIST } from "@/lib/dates";
-import { orderDescription } from "@/lib/orders/fields";
+import { orderDescription, variantLabel } from "@/lib/orders/fields";
 import type { OrderItem } from "@/lib/schema";
 import { Badge, Card } from "@/components/ui/ui";
-import { DueBadge, OrderStatus, fmtDate, fmtDay, vendorOf } from "@/components/orders/OrderUi";
+import { DueBadge, OrderStatus, fmtDate, fmtDay } from "@/components/orders/OrderUi";
 import { CopyOrderText, DeleteOrderButton, DeliveredToggle } from "@/components/orders/OrderActions";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +20,7 @@ export async function generateMetadata({ params }: { params: Promise<{ orderNo: 
 /** The specification of a product, in the order the team reads it. */
 const SPECS: [keyof OrderItem, string][] = [
   ["plate", "Plate"],
+  ["variant", "Variant"],
   ["angle", "Angle (Paya)"],
   ["color", "Color"],
   ["khuta", "Khuta"],
@@ -41,10 +42,9 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
   const qty = o.items.reduce((s, i) => s + i.quantity, 0);
   const delivered = o.items.filter((i) => i.delivered).length;
 
-  const info: { icon: typeof Store; label: string; value: React.ReactNode }[] = [
-    { icon: Store, label: "Vendor", value: vendorOf(o) },
+  const info: { icon: typeof MapPin; label: string; value: React.ReactNode }[] = [
     { icon: MapPin, label: "Address", value: o.address },
-    { icon: Mail, label: "Email", value: <a href={`mailto:${o.email}`} className="text-brand hover:underline">{o.email}</a> },
+    { icon: Mail, label: "Email", value: o.email ? <a href={`mailto:${o.email}`} className="text-brand hover:underline">{o.email}</a> : <span className="font-normal text-ink-faint">Not given</span> },
     { icon: CalendarDays, label: "Order date", value: fmtDay(o.createdAt) },
     { icon: Hash, label: "Products", value: `${o.items.length} · ${qty.toLocaleString("en-IN")} pcs in total` },
     { icon: UserRound, label: "Received via", value: o.source === "form" ? "Vendor order form" : `Entered by ${o.submittedBy}` },
@@ -63,7 +63,7 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
             <span className="text-sm font-bold tracking-wide text-ink-faint">{o.orderNo}</span>
             <OrderStatus o={o} today={today} />
           </div>
-          <h1 className="mt-1 truncate text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">{vendorOf(o)}</h1>
+          <h1 className="mt-1 truncate text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">{o.address}</h1>
           <p className="mt-1 text-sm text-ink-soft">
             {o.nextDelivery ? <>Next delivery <b className="text-ink">{fmtDate(o.nextDelivery)}</b></> : "Every product has been delivered"}
             {delivered > 0 && o.nextDelivery && <> · {delivered} of {o.items.length} products delivered</>}
@@ -104,8 +104,9 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
               <div className="flex items-center gap-2.5">
                 <span className="grid size-8 place-items-center rounded-lg bg-brand text-sm font-bold text-on-brand">{i + 1}</span>
                 <div className="leading-tight">
-                  <div className="text-xs text-ink-faint">Product {i + 1}</div>
-                  <div className="text-lg font-extrabold text-ink">{it.size}</div>
+                  <div className="text-xs text-ink-faint">Product {i + 1}{it.modelCode ? "" : " · created new"}</div>
+                  <div className="text-lg font-extrabold text-ink">{it.modelCode ?? [it.size, it.plate.replace(/\s+/g, ""), it.variant].filter(Boolean).join(" ")}</div>
+                  {it.modelCode && <div className="mt-0.5"><Badge tone="blue">Saved model</Badge></div>}
                 </div>
               </div>
               <DeliveredToggle orderId={String(o._id)} itemId={it.id} delivered={it.delivered} label={`${o.orderNo} product ${i + 1}`} />
@@ -133,11 +134,17 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
               {SPECS.map(([k, label]) => (
                 <div key={k} className="min-w-0">
                   <dt className="text-xs text-ink-faint">{label}</dt>
-                  <dd className="truncate text-sm font-semibold text-ink" title={String(it[k])}>{String(it[k])}</dd>
+                  <dd className="truncate text-sm font-semibold text-ink" title={String(it[k] ?? "")}>{k === "variant" ? variantLabel(it.variant) || "—" : String(it[k] ?? "—")}</dd>
                 </div>
               ))}
             </dl>
 
+            {it.specialRequirements && (
+              <div className="flex items-start gap-2 border-t border-line bg-accent-soft px-5 py-3 text-sm">
+                <Wrench className="mt-0.5 size-4 shrink-0 text-accent" />
+                <span><b className="text-ink">Special requirements:</b> <span className="text-ink">{it.specialRequirements}</span></span>
+              </div>
+            )}
             <div className="flex items-start gap-2 border-t border-line px-5 py-3 text-sm">
               <StickyNote className="mt-0.5 size-4 shrink-0 text-ink-faint" />
               <span className={it.note ? "text-ink" : "text-ink-faint"}>{it.note || "No note"}</span>

@@ -17,7 +17,30 @@ export const COLLECTIONS = {
   notifications: "notifications",
   workTasks: "work_tasks",
   orders: "orders",
+  productModels: "product_models",
 } as const;
+
+/**
+ * A reusable product model (template), e.g. "14JT 3MM E" = Size + Plate + Variant.
+ * Each spec holds its allowed values: one value = fixed; several = picked per order (e.g. Pulley 8" 2-1 H or L).
+ * Never holds Quantity, Color or Brand: those are chosen for every order item.
+ */
+export interface ProductModel {
+  _id?: import("mongodb").ObjectId;
+  /** "14JT 3MM E" (unique) */
+  code: string;
+  size: string;
+  plate: string;
+  /** "E" | "L" | "H" | "R" | "" */
+  variant: string;
+  specs: Record<"angle" | "khuta" | "pulley" | "stone" | "belt" | "shaft" | "handi" | "hoper", string[]>;
+  note?: string | null;
+  /** "sheet" = from the product sheet, "order" = saved from the order form, "manual" = added on the Models page */
+  source: "sheet" | "order" | "manual";
+  createdBy: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
 
 /**
  * A product order (from the vendor order form). One document per order; its products are an array,
@@ -27,6 +50,12 @@ export interface OrderItem {
   /** Short id, unique within the order (used to mark one product delivered). */
   id: string;
   size: string;
+  /** E / L / H / R (or "" / missing) */
+  variant?: string;
+  /** Set when the product was picked from a saved model: its code at the time of ordering */
+  modelCode?: string | null;
+  /** Changes asked for on a chosen model (e.g. "B46 FENNER instead of B41 TIGER") */
+  specialRequirements?: string | null;
   quantity: number;
   plate: string;
   angle: string;
@@ -50,9 +79,8 @@ export interface Order {
   _id?: import("mongodb").ObjectId;
   /** "ORD-0001" */
   orderNo: string;
-  /** Vendor / firm name (older orders may not have one: show the email). */
-  vendorName?: string;
   address: string;
+  /** Optional ("" when not given) */
   email: string;
   items: OrderItem[];
   /** Earliest expected delivery among products not yet delivered (null when all are delivered). For sorting. */
@@ -112,7 +140,7 @@ export interface AuditEntry {
   at: Date;
   actor: { id: string; email: string; role: string };
   action: string; // e.g. "employee.update"
-  entity: "employee" | "attendance" | "theka" | "user" | "payroll" | "guard" | "work" | "order";
+  entity: "employee" | "attendance" | "theka" | "user" | "payroll" | "guard" | "work" | "order" | "model";
   entityId: string;
   reason?: string;
   changes?: Record<string, { from: unknown; to: unknown }>;
@@ -326,6 +354,7 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
     [{ userId: 1, readAt: 1 }, { name: "unread" }],
     [{ createdAt: 1 }, { name: "expire_90d", expireAfterSeconds: 60 * 60 * 24 * 90 }],
   ],
+  [COLLECTIONS.productModels]: [[{ code: 1 }, { unique: true, name: "code_unique" }], [{ size: 1, plate: 1 }, { name: "size_plate" }]],
   [COLLECTIONS.orders]: [
     [{ orderNo: 1 }, { unique: true, name: "orderNo_unique" }],
     [{ createdAt: -1 }, { name: "recent" }],

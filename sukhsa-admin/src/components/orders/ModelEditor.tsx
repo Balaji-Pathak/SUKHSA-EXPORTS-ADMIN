@@ -1,0 +1,178 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { FileSpreadsheet, Pencil, Plus, Trash2 } from "lucide-react";
+import { Modal, FormError } from "@/components/ui/Modal";
+import { btn, field } from "@/components/ui/ui";
+import { confirmDialog, toast } from "@/components/ui/dialogs";
+import { api } from "@/lib/client/api";
+import { MODEL_SPEC_KEYS, SINGLE_VALUE_SPECS, VARIANTS, fieldOf, modelCode, type ModelSpecKey } from "@/lib/orders/fields";
+
+export interface ModelData {
+  id?: string;
+  size: string;
+  plate: string;
+  variant: string;
+  specs: Record<ModelSpecKey, string[]>;
+  note?: string | null;
+}
+const blank = (): ModelData => ({ size: "", plate: "", variant: "", specs: Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, []])) as unknown as ModelData["specs"], note: "" });
+
+/** Add or edit a model: Size, Plate, Variant, and the allowed values of each specification (tick one or more). */
+export function ModelEditorButton({ model }: { model?: ModelData }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [f, setF] = useState<ModelData>(blank);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, run] = useTransition();
+
+  const show = () => {
+    setF(model ? { ...model, specs: { ...model.specs }, note: model.note ?? "" } : blank());
+    setError(null);
+    setOpen(true);
+  };
+  const toggle = (k: ModelSpecKey, v: string) =>
+    setF((x) => ({
+      ...x,
+      specs: {
+        ...x.specs,
+        // Belt: exactly one per model (picking another replaces it)
+        [k]: SINGLE_VALUE_SPECS.includes(k) ? [v] : x.specs[k].includes(v) ? x.specs[k].filter((y) => y !== v) : [...x.specs[k], v],
+      },
+    }));
+  const save = () =>
+    run(async () => {
+      setError(null);
+      try {
+        const body = { size: f.size, plate: f.plate, variant: f.variant, specs: f.specs, note: f.note || null };
+        if (model?.id) await api(`/api/v1/product-models/${model.id}`, { method: "PATCH", body });
+        else await api("/api/v1/product-models", { method: "POST", body: { ...body, from: "manual" } });
+        setOpen(false);
+        toast(`Model ${modelCode(f.size, f.plate, f.variant)} saved`);
+        router.refresh();
+      } catch (e) {
+        setError((e as Error).message);
+      }
+    });
+  const ready = f.size && f.plate && MODEL_SPEC_KEYS.every((k) => f.specs[k].length > 0);
+
+  return (
+    <>
+      {model ? (
+        <button type="button" onClick={show} className={btn.ghost}><Pencil className="size-3.5" /> Edit</button>
+      ) : (
+        <button type="button" onClick={show} className={btn.primary}><Plus className="size-4" /> New model</button>
+      )}
+      <Modal open={open} onClose={() => setOpen(false)} title={model ? `Edit model ${modelCode(model.size, model.plate, model.variant)}` : "New product model"} subtitle="Quantity, Color and Brand are chosen in each order, not saved here." size="xl">
+        <form onSubmit={(e) => { e.preventDefault(); save(); }} className="max-h-[75dvh] space-y-5 overflow-y-auto px-6 py-5">
+          <div className="grid gap-4 sm:grid-cols-4">
+            <label className="block">
+              <span className={field.label}>Size</span>
+              <select value={f.size} onChange={(e) => setF((x) => ({ ...x, size: e.target.value }))} className={field.input} required>
+                <option value="">Choose…</option>
+                {fieldOf("size").options.map((o) => <option key={o}>{o}</option>)}
+              </select>
+            </label>
+            <label className="block">
+              <span className={field.label}>Plate</span>
+              <select value={f.plate} onChange={(e) => setF((x) => ({ ...x, plate: e.target.value }))} className={field.input} required>
+                <option value="">Choose…</option>
+                {fieldOf("plate").options.map((o) => <option key={o}>{o}</option>)}
+              </select>
+            </label>
+            <label className="block">
+              <span className={field.label}>Variant</span>
+              <select value={f.variant} onChange={(e) => setF((x) => ({ ...x, variant: e.target.value }))} className={field.input}>
+                <option value="">None</option>
+                {VARIANTS.map((v) => <option key={v.code} value={v.code}>{v.label}</option>)}
+              </select>
+            </label>
+            <div>
+              <span className={field.label}>Model no.</span>
+              <div className="rounded-xl border border-dashed border-line bg-surface-2/60 px-3 py-2.5 text-sm font-bold text-ink">{f.size && f.plate ? modelCode(f.size, f.plate, f.variant) : "—"}</div>
+            </div>
+          </div>
+          <p className="text-xs text-ink-faint">For each specification, tick the allowed value. Tick more than one when the customer picks (e.g. Pulley 8&quot; 2-1 H or L). Belt is always one value: other belts go in the order&apos;s Special requirements.</p>
+          <div className="grid gap-4 md:grid-cols-2">
+            {MODEL_SPEC_KEYS.map((k) => (
+              <fieldset key={k} className="rounded-xl border border-line p-3">
+                <legend className="px-1 text-sm font-semibold text-ink">
+                  {fieldOf(k).label} <span className="font-normal text-ink-faint">· {f.specs[k].length ? f.specs[k].join(", ") : "choose at least one"}</span>
+                </legend>
+                <div className="flex flex-wrap gap-1.5">
+                  {fieldOf(k).options.map((o) => {
+                    const on = f.specs[k].includes(o);
+                    return (
+                      <button key={o} type="button" onClick={() => toggle(k, o)} aria-pressed={on}
+                        className={`rounded-lg border px-2 py-1 text-xs font-semibold transition ${on ? "border-brand bg-brand text-on-brand" : "border-line text-ink-soft hover:border-brand/40"}`}>
+                        {o}
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            ))}
+          </div>
+          <label className="block">
+            <span className={field.label}>Note <span className="font-normal text-ink-faint">(optional)</span></span>
+            <input value={f.note ?? ""} onChange={(e) => setF((x) => ({ ...x, note: e.target.value }))} maxLength={300} className={field.input} />
+          </label>
+          <FormError message={error} />
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setOpen(false)} className={btn.secondary}>Cancel</button>
+            <button type="submit" disabled={pending || !ready} className={btn.primary}>{pending ? "Saving…" : "Save model"}</button>
+          </div>
+        </form>
+      </Modal>
+    </>
+  );
+}
+
+export function DeleteModelButton({ id, code }: { id: string; code: string }) {
+  const router = useRouter();
+  const [pending, run] = useTransition();
+  const remove = async () => {
+    if (!(await confirmDialog({ title: `Delete model ${code}?`, message: "It won't be offered in new orders. Orders already placed keep all their details.", tone: "danger", confirmLabel: "Delete model" }))) return;
+    run(async () => {
+      try {
+        await api(`/api/v1/product-models/${id}`, { method: "DELETE" });
+        toast(`Model ${code} deleted`);
+        router.refresh();
+      } catch (e) {
+        toast((e as Error).message, "error");
+      }
+    });
+  };
+  return (
+    <button type="button" disabled={pending} onClick={() => void remove()} className="rounded-lg p-1.5 text-red-600 hover:bg-red-500/10" aria-label={`Delete ${code}`}>
+      <Trash2 className="size-3.5" />
+    </button>
+  );
+}
+
+/** Add the product sheet's models that aren't saved yet. */
+export function ImportSheetModelsButton() {
+  const router = useRouter();
+  const [pending, run] = useTransition();
+  return (
+    <button
+      type="button"
+      disabled={pending}
+      onClick={() =>
+        run(async () => {
+          try {
+            const r = await api<{ added: number; skipped: number }>("/api/v1/product-models/import", { method: "POST" });
+            toast(r.added ? `${r.added} model${r.added === 1 ? "" : "s"} added from the product sheet` : "All product sheet models are already saved", r.added ? "success" : "info");
+            router.refresh();
+          } catch (e) {
+            toast((e as Error).message, "error");
+          }
+        })
+      }
+      className={btn.secondary}
+    >
+      <FileSpreadsheet className="size-4" /> {pending ? "Adding…" : "Add models from product sheet"}
+    </button>
+  );
+}

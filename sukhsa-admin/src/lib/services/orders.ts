@@ -6,8 +6,9 @@ import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, INDEXES, type Order, type OrderItem } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { DATE_RE, todayIST } from "@/lib/dates";
-import { CHOICE_FIELDS, MAX_PRODUCTS, QTY_MAX, type ChoiceKey } from "@/lib/orders/fields";
+import { CHOICE_FIELDS, MAX_PRODUCTS, QTY_MAX, VARIANT_CODES, type ChoiceKey } from "@/lib/orders/fields";
 import { logChange } from "./audit";
+import { checkAgainstModel } from "./product-models";
 import { notifyRoles } from "./notifications";
 
 /**
@@ -26,6 +27,12 @@ const choiceShape = Object.fromEntries(
 
 export const productInput = z.object({
   ...choiceShape,
+  /** E / L / H / R, or "" */
+  variant: z.string().trim().refine((v) => v === "" || VARIANT_CODES.includes(v), "Choose a listed variant").default(""),
+  /** Set when the product was picked from a saved model */
+  modelId: z.string().max(40).nullable().optional(),
+  /** Only for a chosen model: changes to it in the customer's words */
+  specialRequirements: z.string().trim().max(500, "Special requirements are too long").nullable().optional(),
   quantity: z.coerce
     .number({ message: "Enter the quantity" })
     .int("Quantity must be a whole number")
@@ -36,9 +43,9 @@ export const productInput = z.object({
 });
 
 export const orderInput = z.object({
-  vendorName: z.string({ message: "Enter the vendor / firm name" }).trim().min(2, "Enter the vendor / firm name").max(120, "Name is too long"),
   address: z.string({ message: "Enter the address" }).trim().min(2, "Enter the address").max(300, "Address is too long"),
-  email: z.string({ message: "Enter a valid email address" }).trim().toLowerCase().email("Enter a valid email address").max(120),
+  /** Optional; checked only when given */
+  email: z.string().trim().toLowerCase().max(120).refine((v) => v === "" || z.email().safeParse(v).success, "Enter a valid email address").default(""),
   items: z.array(productInput).min(1, "Add at least one product").max(MAX_PRODUCTS, `At most ${MAX_PRODUCTS} products in one order`),
 });
 export type OrderInput = z.infer<typeof orderInput>;
@@ -84,10 +91,20 @@ export async function createOrder(input: OrderInput, by: Actor | null, ipHash: s
     if (recent >= 5) throw new ApiError(429, "Too many orders from this connection. Please wait a few minutes and try again.");
   }
   const now = new Date();
-  const items: OrderItem[] = input.items.map((p) => ({ id: randomBytes(4).toString("hex"), ...p, note: p.note ?? "", delivered: false, deliveredAt: null }));
+  // Products picked from a saved model must match it (and keep its code).
+  const codes = await Promise.all(input.items.map((p, i) => (p.modelId ? checkAgainstModel(i, p, p.modelId) : Promise.resolve(null))));
+  const items: OrderItem[] = input.items.map(({ modelId: _m, specialRequirements, ...p }, i) => ({
+    id: randomBytes(4).toString("hex"),
+    ...p,
+    modelCode: codes[i],
+    // Special requirements belong to a chosen model; a product made from scratch is already exactly as wanted.
+    specialRequirements: codes[i] ? specialRequirements || null : null,
+    note: p.note ?? "",
+    delivered: false,
+    deliveredAt: null,
+  }));
   const doc: Order = {
     orderNo: await nextOrderNo(),
-    vendorName: input.vendorName,
     address: input.address,
     email: input.email,
     items,
@@ -101,7 +118,7 @@ export async function createOrder(input: OrderInput, by: Actor | null, ipHash: s
   const res = await c.insertOne(doc);
   doc._id = res.insertedId;
   // Public link: the log shows the vendor's email with the role "vendor".
-  const actor = by ?? ({ id: "public:order-form", email: input.email, role: "vendor" } as unknown as Actor);
+  const actor = by ?? ({ id: "public:order-form", email: input.email || "vendor (no email)", role: "vendor" } as unknown as Actor);
   await logChange(actor, {
     action: "order.create",
     entity: "order",
@@ -113,8 +130,8 @@ export async function createOrder(input: OrderInput, by: Actor | null, ipHash: s
     ["super_admin", "admin", "supervisor"],
     {
       kind: "order.new",
-      title: `New order ${doc.orderNo} · ${doc.vendorName}`,
-      body: `${items.length} product${items.length === 1 ? "" : "s"} · ${qty} pcs · first delivery ${doc.nextDelivery} · ${doc.email}`,
+      title: `New order ${doc.orderNo} · ${doc.address}`,
+      body: `${items.length} product${items.length === 1 ? "" : "s"} · ${qty} pcs · first delivery ${doc.nextDelivery}${doc.email ? ` · ${doc.email}` : ""}`,
       link: `/orders/${doc.orderNo}`,
     },
     by,
@@ -176,13 +193,11 @@ export async function listOrders(f: OrderFilter = {}) {
   if (f.status === "done") q.nextDelivery = null;
   if (f.q?.trim()) {
     const rx = new RegExp(f.q.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-    q.$or = [{ orderNo: rx }, { vendorName: rx }, { address: rx }, { email: rx }, { "items.brand": rx }, { "items.size": rx }];
+    q.$or = [{ orderNo: rx }, { address: rx }, { email: rx }, { "items.brand": rx }, { "items.size": rx }];
   }
   return (await col()).find(q, { projection: { ipHash: 0 } }).sort({ createdAt: -1 }).limit(500).toArray();
 }
 
-/** The vendor's name, or their email for orders sent before the name was asked. */
-export const vendorLabel = (o: Pick<Order, "vendorName" | "email">) => o.vendorName?.trim() || o.email;
 
 /** One order by its number ("ORD-0007"). */
 export async function getOrder(orderNo: string) {
@@ -196,7 +211,6 @@ export function orderView(o: Order) {
   return {
     id: String(o._id),
     orderNo: o.orderNo,
-    vendorName: vendorLabel(o),
     address: o.address,
     email: o.email,
     source: o.source,

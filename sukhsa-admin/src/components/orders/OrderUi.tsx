@@ -4,14 +4,15 @@ import type { Order } from "@/lib/schema";
 import { Badge } from "@/components/ui/ui";
 import { daysBetween, ddmmyyyy, dueState } from "@/lib/orders/fields";
 
-/** Orders | Order summary */
-export function OrdersTabs({ active }: { active: "orders" | "summary" }) {
+/** Orders | Order summary | Product models */
+export function OrdersTabs({ active }: { active: "orders" | "summary" | "models" }) {
   const tab = (on: boolean) =>
     `inline-flex items-center rounded-xl px-4 py-2 text-sm font-semibold transition ${on ? "bg-brand text-on-brand shadow-sm" : "text-ink-soft hover:bg-surface-2 hover:text-ink"}`;
   return (
     <nav aria-label="Orders" className="inline-flex gap-1 rounded-2xl border border-line bg-surface p-1 shadow-sm">
       <Link href="/orders" className={tab(active === "orders")} aria-current={active === "orders" ? "page" : undefined}>Orders</Link>
       <Link href="/orders/summary" className={tab(active === "summary")} aria-current={active === "summary" ? "page" : undefined}>Order summary</Link>
+      <Link href="/orders/models" className={tab(active === "models")} aria-current={active === "models" ? "page" : undefined}>Product models</Link>
     </nav>
   );
 }
@@ -31,8 +32,6 @@ export const fmtDate = ddmmyyyy;
 const IST = "Asia/Kolkata";
 export const fmtDay = (d: Date) => d.toLocaleDateString("en-IN", { timeZone: IST, day: "2-digit", month: "short", year: "numeric" });
 
-/** The vendor's name, or their email for orders sent before the name was asked. */
-export const vendorOf = (o: Pick<Order, "vendorName" | "email">) => o.vendorName?.trim() || o.email;
 
 /** Order status from its products: the earliest pending delivery decides (or Delivered when all are). */
 export function OrderStatus({ o, today }: { o: Order; today: string }) {
@@ -46,7 +45,7 @@ export function OrderStatus({ o, today }: { o: Order; today: string }) {
 }
 
 /**
- * One order in a list: Order ID, vendor, order date, expected delivery and status.
+ * One order in a list: Order ID, address, email, order date, expected delivery and status.
  * The whole card opens the order's details page.
  */
 export function OrderCard({ o, today }: { o: Order; today: string }) {
@@ -70,8 +69,8 @@ export function OrderCard({ o, today }: { o: Order; today: string }) {
             <span className="text-xs font-bold tracking-wide text-ink-faint">{o.orderNo}</span>
             <OrderStatus o={o} today={today} />
           </div>
-          <div className="mt-1 truncate text-base font-bold text-ink">{vendorOf(o)}</div>
-          <div className="truncate text-xs text-ink-faint">{o.address}{o.vendorName ? ` · ${o.email}` : ""}</div>
+          <div className="mt-1 truncate text-base font-bold text-ink">{o.address}</div>
+          <div className="truncate text-xs text-ink-faint">{o.email || "No email given"}</div>
         </div>
         <ChevronRight className="mt-1 size-5 shrink-0 text-ink-faint transition group-hover:translate-x-0.5 group-hover:text-brand" />
       </div>

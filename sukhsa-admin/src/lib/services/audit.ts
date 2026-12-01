@@ -56,7 +56,7 @@ export async function listAudit(filter: { entity?: AuditEntry["entity"]; entityI
     .toArray();
 }
 
-export const AUDIT_AREAS = ["employee", "attendance", "theka", "payroll", "work", "order", "user", "guard"] as const;
+export const AUDIT_AREAS = ["employee", "attendance", "theka", "payroll", "work", "order", "model", "user", "guard"] as const;
 export const PAGE_SIZE = 50;
 
 /** One page of the activity log, newest first, with optional area / person filters. */

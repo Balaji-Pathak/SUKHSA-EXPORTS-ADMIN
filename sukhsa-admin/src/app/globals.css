@@ -193,3 +193,36 @@ input::-webkit-calendar-picker-indicator:hover { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
   .animate-drop-in, .animate-drop-out, .animate-fade-in, .animate-fade-out { animation-duration: 0.01s; }
 }
+
+/* ---------- Hand cursor on everything clickable ----------
+   Tailwind v4 resets buttons to the default arrow. Put the pointer back on every interactive element,
+   app-wide. In the base layer, so a utility class (e.g. cursor-wait) on an element still wins. */
+@layer base {
+  button,
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"],
+  [role="option"],
+  a[href],
+  summary,
+  select,
+  label:has(> input[type="checkbox"]),
+  label:has(> input[type="radio"]),
+  input[type="checkbox"],
+  input[type="radio"],
+  input[type="file"],
+  input[type="submit"],
+  input[type="button"],
+  input[type="reset"],
+  input[type="color"],
+  input[type="range"] {
+    cursor: pointer;
+  }
+  /* Disabled controls show they can't be clicked. */
+  button:disabled,
+  select:disabled,
+  input:disabled,
+  [aria-disabled="true"] {
+    cursor: not-allowed;
+  }
+}

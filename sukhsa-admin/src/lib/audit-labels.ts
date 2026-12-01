@@ -47,6 +47,10 @@ export const ACTION_LABEL: Record<string, string> = {
   "order.delivered": "Marked a product delivered",
   "order.undelivered": "Marked a product not delivered",
   "order.delete": "Deleted an order",
+  "model.create": "Saved a product model",
+  "model.update": "Edited a product model",
+  "model.delete": "Deleted a product model",
+  "model.import": "Added models from the product sheet",
 };
 
 export const actionLabel = (a: string) => ACTION_LABEL[a] ?? a;

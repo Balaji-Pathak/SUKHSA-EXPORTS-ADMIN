@@ -1,34 +1,41 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, Copy, PackagePlus, Plus, Send, Trash2 } from "lucide-react";
+import { BookmarkPlus, Boxes, CheckCircle2, Copy, Lock, PackagePlus, PencilRuler, Plus, Send, Trash2 } from "lucide-react";
 import { btn, field } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
-import { CHOICE_FIELDS, MAX_PRODUCTS, QTY_MAX, ddmmyyyy, type ChoiceKey } from "@/lib/orders/fields";
+import { CHOICE_FIELDS, MAX_PRODUCTS, MODEL_SPEC_KEYS, QTY_MAX, VARIANTS, ddmmyyyy, fieldOf, modelCode, variantLabel, type ChoiceKey } from "@/lib/orders/fields";
 import { todayIST } from "@/lib/dates";
 
-/** A product while being typed: quantity stays text until it's checked. */
-type Draft = Record<ChoiceKey, string> & { key: number; quantity: string; expectedDelivery: string; note: string };
+/** A saved product model (same shape as modelView() on the server). */
+export interface ModelOption {
+  id: string;
+  code: string;
+  size: string;
+  plate: string;
+  variant: string;
+  specs: Record<(typeof MODEL_SPEC_KEYS)[number], string[]>;
+}
+
+/** A product while being typed. "model" = picked from a saved model, "new" = filled in from scratch. */
+type Draft = Record<ChoiceKey, string> & { key: number; mode: "model" | "new"; modelId: string; variant: string; specialRequirements: string; quantity: string; expectedDelivery: string; note: string };
 type Errors = Record<string, string>;
 
 let nextKey = 1;
-const emptyProduct = (): Draft => ({
-  key: nextKey++,
-  ...(Object.fromEntries(CHOICE_FIELDS.map((f) => [f.key, ""])) as Record<ChoiceKey, string>),
-  quantity: "",
-  expectedDelivery: "",
-  note: "",
-});
+const blankSpecs = () => Object.fromEntries(CHOICE_FIELDS.map((f) => [f.key, ""])) as Record<ChoiceKey, string>;
+const emptyProduct = (mode: Draft["mode"]): Draft => ({ key: nextKey++, mode, modelId: "", ...blankSpecs(), variant: "", specialRequirements: "", quantity: "", expectedDelivery: "", note: "" });
 
 const OTHER = "__other__";
+const req = <span className="text-red-600">*</span>;
+const Err = ({ msg }: { msg?: string }) => (msg ? <span className="mt-1 block text-xs text-red-600">{msg}</span> : null);
 
 /** A choice field. With allowOther (Brand), "Other" lets the vendor type a value that isn't listed. */
-function Choice({ label, options, allowOther = false, value, onChange, error, id }: { label: string; options: string[]; allowOther?: boolean; value: string; onChange: (v: string) => void; error?: string; id: string }) {
+function Choice({ label, options, allowOther = false, value, onChange, error, id, hint }: { label: string; options: string[]; allowOther?: boolean; value: string; onChange: (v: string) => void; error?: string; id: string; hint?: string }) {
   const [other, setOther] = useState(value !== "" && !options.includes(value));
   return (
     <label className="block min-w-0">
-      <span className={field.label}>{label} <span className="text-red-600">*</span></span>
+      <span className={field.label}>{label} {req}</span>
       <select
         id={id}
         value={other ? OTHER : value}
@@ -51,14 +58,29 @@ function Choice({ label, options, allowOther = false, value, onChange, error, id
       {other && (
         <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={`Type the ${label.toLowerCase()}`} maxLength={80} className={`${field.input} mt-1.5 ${error ? "border-red-400" : ""}`} autoFocus />
       )}
-      {error && <span className="mt-1 block text-xs text-red-600">{error}</span>}
+      {hint && !error && <span className={field.hint}>{hint}</span>}
+      <Err msg={error} />
     </label>
+  );
+}
+
+/** A value fixed by the chosen model (shown, not editable). */
+function Fixed({ label, value, error }: { label: string; value: string; error?: string }) {
+  return (
+    <div className="min-w-0">
+      <span className={field.label}>{label}</span>
+      <div className="flex items-center gap-2 rounded-xl border border-dashed border-line bg-surface-2/60 px-3 py-2.5 text-sm font-semibold text-ink">
+        <Lock className="size-3.5 shrink-0 text-ink-faint" /> <span className="truncate">{value || "—"}</span>
+      </div>
+      <Err msg={error} />
+    </div>
   );
 }
 
 /** Check one product the same way the server will (so mistakes show next to the field straight away). */
 function checkProduct(p: Draft, i: number, today: string): Errors {
   const e: Errors = {};
+  if (p.mode === "model" && !p.modelId) e[`items.${i}.modelId`] = "Choose a model";
   for (const f of CHOICE_FIELDS) if (!p[f.key].trim()) e[`items.${i}.${f.key}`] = `Choose ${f.label.toLowerCase()}`;
   const q = Number(p.quantity);
   if (!p.quantity.trim()) e[`items.${i}.quantity`] = "Enter the quantity";
@@ -71,50 +93,118 @@ function checkProduct(p: Draft, i: number, today: string): Errors {
 
 /**
  * The order form: order details once, then any number of products ("Add another product").
- * `mode`: "public" = the vendor link (no sign-in), "panel" = staff entering an order.
+ * Each product either comes from a saved model (Size, Plate, Variant and specs filled in) or is filled in from scratch.
+ * Quantity, Color and Brand are always chosen per product.
+ * `mode`: "public" = the vendor link (no sign-in), "panel" = staff entering an order (can also save models).
  */
 export function OrderForm({ mode }: { mode: "public" | "panel" }) {
   const router = useRouter();
   const today = todayIST();
-  const [vendorName, setVendorName] = useState("");
+  const [models, setModels] = useState<ModelOption[]>([]);
   const [address, setAddress] = useState("");
   const [email, setEmail] = useState("");
   const [website, setWebsite] = useState(""); // hidden spam trap
-  const [items, setItems] = useState<Draft[]>(() => [emptyProduct()]);
+  const [items, setItems] = useState<Draft[]>(() => [emptyProduct("model")]);
   const [errors, setErrors] = useState<Errors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState<number | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const listEnd = useRef<HTMLDivElement>(null);
 
+  // Saved models (the public form reads them through a read-only link).
+  useEffect(() => {
+    fetch(mode === "public" ? "/api/public/product-models" : "/api/v1/product-models", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : { models: [] }))
+      .then((d: { models: ModelOption[] }) => {
+        setModels(d.models ?? []);
+        // No models yet: start every product as "Create new product".
+        if (!d.models?.length) setItems((list) => list.map((p) => (p.mode === "model" && !p.modelId ? { ...p, mode: "new" } : p)));
+      })
+      .catch(() => setItems((list) => list.map((p) => ({ ...p, mode: "new" }))));
+  }, [mode]);
+  const bySize = useMemo(() => {
+    const g = new Map<string, ModelOption[]>();
+    for (const m of models) g.set(m.size, [...(g.get(m.size) ?? []), m]);
+    return [...g.entries()];
+  }, [models]);
+
+  const clearErr = (i: number, keys: string[]) =>
+    setErrors((e) => {
+      const n = { ...e };
+      for (const k of keys) delete n[`items.${i}.${k}`];
+      return n;
+    });
   const setItem = (i: number, k: keyof Draft, v: string) => {
     setFormError(null);
     setItems((list) => list.map((p, j) => (j === i ? { ...p, [k]: v } : p)));
-    setErrors((e) => {
-      const n = { ...e };
-      delete n[`items.${i}.${String(k)}`];
-      return n;
-    });
+    clearErr(i, [String(k)]);
+  };
+  /** Switch a product between "Select existing model" and "Create new product" (Quantity, Color, Brand, date and note stay). */
+  const setMode = (i: number, m: Draft["mode"]) => {
+    setItems((list) =>
+      list.map((p, j) =>
+        j !== i || p.mode === m ? p : { ...p, mode: m, modelId: "", size: "", plate: "", variant: "", ...Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, ""])) },
+      ),
+    );
+    setErrors({});
+  };
+  /** Pick a model: Size, Plate, Variant and every spec with a single value are filled in; the rest are chosen from the model's options. */
+  const pickModel = (i: number, id: string) => {
+    const m = models.find((x) => x.id === id);
+    setItems((list) =>
+      list.map((p, j) =>
+        j !== i ? p : { ...p, modelId: id, size: m?.size ?? "", plate: m?.plate ?? "", variant: m?.variant ?? "", ...Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, m && m.specs[k].length === 1 ? m.specs[k][0] : ""])) },
+      ),
+    );
+    clearErr(i, ["modelId", "size", "plate", "variant", ...MODEL_SPEC_KEYS]);
   };
   const add = (copyOf?: number) => {
     if (items.length >= MAX_PRODUCTS) return toast(`At most ${MAX_PRODUCTS} products in one order`, "error");
-    setItems((list) => [...list, copyOf === undefined ? emptyProduct() : { ...list[copyOf], key: nextKey++ }]);
+    setItems((list) => [...list, copyOf === undefined ? emptyProduct(models.length ? "model" : "new") : { ...list[copyOf], key: nextKey++ }]);
     setTimeout(() => listEnd.current?.scrollIntoView({ behavior: "smooth", block: "end" }), 50);
   };
   const remove = async (i: number) => {
     const p = items[i];
-    const filled = CHOICE_FIELDS.some((f) => p[f.key]) || p.quantity || p.expectedDelivery || p.note;
+    const filled = p.modelId || CHOICE_FIELDS.some((f) => p[f.key]) || p.quantity || p.expectedDelivery || p.note;
     if (filled && !(await confirmDialog({ title: `Remove product ${i + 1}?`, message: "What you entered for this product will be cleared.", tone: "danger", confirmLabel: "Remove" }))) return;
     setItems((list) => list.filter((_, j) => j !== i));
     setErrors({});
   };
 
+  /** Staff: save this product's Size, Plate, Variant and specs as a model (never Quantity, Color or Brand). */
+  const saveAsModel = async (i: number) => {
+    const p = items[i];
+    const need = ["size", "plate", ...MODEL_SPEC_KEYS] as ChoiceKey[];
+    const missing = need.filter((k) => !p[k]);
+    if (missing.length) {
+      setErrors((e) => ({ ...e, ...Object.fromEntries(missing.map((k) => [`items.${i}.${k}`, `Choose ${fieldOf(k).label.toLowerCase()} first`])) }));
+      return toast("Fill in Size, Plate and the specifications first", "error");
+    }
+    const code = modelCode(p.size, p.plate, p.variant);
+    if (!(await confirmDialog({ title: `Save model ${code}?`, message: "Its Size, Plate, Variant and specifications can then be picked in future orders. Quantity, Color and Brand are not saved: they're chosen every time.", confirmLabel: "Save model" }))) return;
+    setSaving(i);
+    try {
+      const res = await fetch("/api/v1/product-models", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ from: "order", size: p.size, plate: p.plate, variant: p.variant, specs: Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, [p[k]]])) }),
+      });
+      const data = (await res.json().catch(() => ({}))) as ModelOption & { error?: string };
+      if (!res.ok) return toast(data.error ?? "Could not save the model", "error");
+      setModels((list) => [...list, data].sort((a, b) => a.code.localeCompare(b.code)));
+      setItems((list) => list.map((x, j) => (j === i ? { ...x, mode: "model", modelId: data.id } : x)));
+      toast(`Model ${data.code} saved`);
+    } finally {
+      setSaving(null);
+    }
+  };
+
   const submit = async () => {
     setFormError(null);
     const e: Errors = {};
-    if (vendorName.trim().length < 2) e.vendorName = "Enter the vendor / firm name";
     if (address.trim().length < 2) e.address = "Enter the address";
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) e.email = "Enter a valid email address";
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) e.email = "Enter a valid email address";
     items.forEach((p, i) => Object.assign(e, checkProduct(p, i, today)));
     setErrors(e);
     if (Object.keys(e).length) {
@@ -125,11 +215,16 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
     setBusy(true);
     try {
       const body = {
-        vendorName: vendorName.trim(),
         address: address.trim(),
         email: email.trim(),
         website,
-        items: items.map(({ key: _k, quantity, note, ...p }) => ({ ...p, quantity: Number(quantity), note: note.trim() })),
+        items: items.map(({ key: _k, mode: m, modelId, specialRequirements, quantity, note, ...p }) => ({
+          ...p,
+          modelId: m === "model" ? modelId : null,
+          specialRequirements: m === "model" ? specialRequirements.trim() || null : null,
+          quantity: Number(quantity),
+          note: note.trim(),
+        })),
       };
       const res = await fetch(mode === "public" ? "/api/public/orders" : "/api/v1/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const data = (await res.json().catch(() => ({}))) as { error?: string; details?: { field: string; message: string }[]; orderNo?: string };
@@ -158,13 +253,13 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
         <CheckCircle2 className="mx-auto size-12 text-brand" />
         <h2 className="mt-3 text-xl font-bold text-ink">Order received</h2>
         <p className="mt-1 text-sm text-ink-soft">
-          Your order number is <b className="text-ink">{done}</b>. Thank you, {vendorName.trim()}. We will contact you at {email.trim()}.
+          Your order number is <b className="text-ink">{done}</b>. Thank you.{email.trim() ? ` We will contact you at ${email.trim()}.` : ""}
         </p>
         <button
           type="button"
           onClick={() => {
             setDone(null);
-            setItems([emptyProduct()]);
+            setItems([emptyProduct(models.length ? "model" : "new")]);
             setErrors({});
           }}
           className={`${btn.secondary} mt-5`}
@@ -177,6 +272,7 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
 
   const totalQty = items.reduce((s, p) => s + (Number(p.quantity) > 0 ? Number(p.quantity) : 0), 0);
   const err = (k: string) => errors[k];
+  const seg = (on: boolean) => `inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${on ? "bg-brand text-on-brand shadow-sm" : "text-ink-soft hover:bg-surface-2 hover:text-ink"}`;
 
   return (
     <form onSubmit={(e) => { e.preventDefault(); void submit(); }} noValidate className="space-y-5">
@@ -184,20 +280,15 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
       <section className="rounded-2xl border border-line bg-surface shadow-soft">
         <div className="border-b border-line px-5 py-3.5"><h2 className="text-sm font-bold text-ink">Order details</h2></div>
         <div className="grid gap-4 p-5 sm:grid-cols-2">
-          <label className="block sm:col-span-2">
-            <span className={field.label}>Vendor / firm name <span className="text-red-600">*</span></span>
-            <input value={vendorName} onChange={(e) => { setVendorName(e.target.value); setFormError(null); setErrors((x) => ({ ...x, vendorName: "" })); }} maxLength={120} placeholder="e.g. Shree Ram Traders" autoComplete="organization" className={`${field.input} ${err("vendorName") ? "border-red-400" : ""}`} aria-invalid={!!err("vendorName")} />
-            {err("vendorName") && <span className="mt-1 block text-xs text-red-600">{err("vendorName")}</span>}
-          </label>
           <label className="block sm:col-span-1">
-            <span className={field.label}>Address <span className="text-red-600">*</span></span>
+            <span className={field.label}>Address {req}</span>
             <textarea value={address} onChange={(e) => { setAddress(e.target.value); setFormError(null); setErrors((x) => ({ ...x, address: "" })); }} rows={2} maxLength={300} placeholder="e.g. Bagru, Jaipur" className={`${field.input} ${err("address") ? "border-red-400" : ""}`} aria-invalid={!!err("address")} />
-            {err("address") && <span className="mt-1 block text-xs text-red-600">{err("address")}</span>}
+            <Err msg={err("address")} />
           </label>
           <label className="block">
-            <span className={field.label}>Email address <span className="text-red-600">*</span></span>
+            <span className={field.label}>Email address <span className="font-normal text-ink-faint">(optional)</span></span>
             <input type="email" value={email} onChange={(e) => { setEmail(e.target.value); setFormError(null); setErrors((x) => ({ ...x, email: "" })); }} maxLength={120} placeholder="name@example.com" autoComplete="email" className={`${field.input} ${err("email") ? "border-red-400" : ""}`} aria-invalid={!!err("email")} />
-            {err("email") && <span className="mt-1 block text-xs text-red-600">{err("email")}</span>}
+            <Err msg={err("email")} />
           </label>
           {/* Spam trap: hidden from people, bots fill it */}
           <input type="text" name="website" value={website} onChange={(e) => setWebsite(e.target.value)} tabIndex={-1} autoComplete="off" className="hidden" aria-hidden="true" />
@@ -205,44 +296,140 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
       </section>
 
       {/* Products: one card each */}
-      {items.map((p, i) => (
-        <section key={p.key} className="rounded-2xl border border-line bg-surface shadow-soft">
-          <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3">
-            <h2 className="text-sm font-bold text-ink">Product {i + 1}</h2>
-            <div className="flex items-center gap-1">
-              <button type="button" onClick={() => add(i)} className={btn.ghost} title="Add a copy of this product, then change what's different">
-                <Copy className="size-3.5" /> Duplicate
-              </button>
-              {items.length > 1 && (
-                <button type="button" onClick={() => void remove(i)} className={`${btn.ghost} text-red-600`}>
-                  <Trash2 className="size-3.5" /> Remove
-                </button>
-              )}
-            </div>
-          </div>
-          <div className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3">
-            <Choice id={`p${p.key}-size`} label="Size" options={CHOICE_FIELDS[0].options} value={p.size} onChange={(v) => setItem(i, "size", v)} error={err(`items.${i}.size`)} />
+      {items.map((p, i) => {
+        const m = p.mode === "model" ? models.find((x) => x.id === p.modelId) : undefined;
+        const perItem = (
+          <>
             <label className="block">
-              <span className={field.label}>Quantity <span className="text-red-600">*</span></span>
+              <span className={field.label}>Quantity {req}</span>
               <input type="number" inputMode="numeric" min={1} max={QTY_MAX} step={1} value={p.quantity} onChange={(e) => setItem(i, "quantity", e.target.value)} placeholder="e.g. 25" className={`${field.input} ${err(`items.${i}.quantity`) ? "border-red-400" : ""}`} aria-invalid={!!err(`items.${i}.quantity`)} />
-              {err(`items.${i}.quantity`) && <span className="mt-1 block text-xs text-red-600">{err(`items.${i}.quantity`)}</span>}
+              <Err msg={err(`items.${i}.quantity`)} />
             </label>
-            {CHOICE_FIELDS.slice(1).map((f) => (
-              <Choice key={f.key} id={`p${p.key}-${f.key}`} label={f.label} options={f.options} allowOther={f.allowOther} value={p[f.key]} onChange={(v) => setItem(i, f.key, v)} error={err(`items.${i}.${f.key}`)} />
-            ))}
+            <Choice id={`p${p.key}-color`} label="Color" options={fieldOf("color").options} value={p.color} onChange={(v) => setItem(i, "color", v)} error={err(`items.${i}.color`)} />
+            <Choice key={`brand-${p.key}`} id={`p${p.key}-brand`} label="Brand" options={fieldOf("brand").options} allowOther value={p.brand} onChange={(v) => setItem(i, "brand", v)} error={err(`items.${i}.brand`)} />
+          </>
+        );
+        const dateAndNote = (
+          <>
             <label className="block sm:col-span-2">
               <span className={field.label}>Note <span className="font-normal text-ink-faint">(optional)</span></span>
               <textarea value={p.note} onChange={(e) => setItem(i, "note", e.target.value)} rows={2} maxLength={500} placeholder="Anything special about this product" className={field.input} />
             </label>
-            <label className="block">
-              <span className={field.label}>Expected delivery date <span className="text-red-600">*</span></span>
-              <input type="date" min={today} value={p.expectedDelivery} onChange={(e) => setItem(i, "expectedDelivery", e.target.value)} className={`${field.input} ${err(`items.${i}.expectedDelivery`) ? "border-red-400" : ""}`} aria-invalid={!!err(`items.${i}.expectedDelivery`)} />
-              {p.expectedDelivery && !err(`items.${i}.expectedDelivery`) && <span className={field.hint}>{ddmmyyyy(p.expectedDelivery)}</span>}
-              {err(`items.${i}.expectedDelivery`) && <span className="mt-1 block text-xs text-red-600">{err(`items.${i}.expectedDelivery`)}</span>}
-            </label>
-          </div>
-        </section>
-      ))}
+            <div>
+              <label className="block">
+                <span className={field.label}>Expected delivery date {req}</span>
+                <input type="date" min={today} value={p.expectedDelivery} onChange={(e) => setItem(i, "expectedDelivery", e.target.value)} className={`${field.input} ${err(`items.${i}.expectedDelivery`) ? "border-red-400" : ""}`} aria-invalid={!!err(`items.${i}.expectedDelivery`)} />
+                {p.expectedDelivery && !err(`items.${i}.expectedDelivery`) && <span className={field.hint}>{ddmmyyyy(p.expectedDelivery)}</span>}
+                <Err msg={err(`items.${i}.expectedDelivery`)} />
+              </label>
+              {mode === "panel" && p.mode === "new" && (
+                <button type="button" disabled={saving === i} onClick={() => void saveAsModel(i)} className={`${btn.secondary} mt-2 w-full px-3 py-2 text-xs`} title="Save Size, Plate, Variant and specifications for future orders (not Quantity, Color or Brand)">
+                  <BookmarkPlus className="size-3.5" /> {saving === i ? "Saving…" : "Save as Model"}
+                </button>
+              )}
+            </div>
+          </>
+        );
+        return (
+          <section key={p.key} className="rounded-2xl border border-line bg-surface shadow-soft">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <h2 className="text-sm font-bold text-ink">Product {i + 1}</h2>
+                <div className="inline-flex gap-1 rounded-xl border border-line bg-surface p-1" role="tablist" aria-label={`Product ${i + 1}: how to add it`}>
+                  <button type="button" role="tab" aria-selected={p.mode === "model"} disabled={!models.length} onClick={() => setMode(i, "model")} className={seg(p.mode === "model")} title={models.length ? undefined : "No saved models yet"}>
+                    <Boxes className="size-3.5" /> Select existing model
+                  </button>
+                  <button type="button" role="tab" aria-selected={p.mode === "new"} onClick={() => setMode(i, "new")} className={seg(p.mode === "new")}>
+                    <PencilRuler className="size-3.5" /> Create new product
+                  </button>
+                </div>
+              </div>
+              <div className="flex items-center gap-1">
+                <button type="button" onClick={() => add(i)} className={btn.ghost} title="Add a copy of this product, then change what's different">
+                  <Copy className="size-3.5" /> Duplicate
+                </button>
+                {items.length > 1 && (
+                  <button type="button" onClick={() => void remove(i)} className={`${btn.ghost} text-red-600`}>
+                    <Trash2 className="size-3.5" /> Remove
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {p.mode === "model" ? (
+              <div className="space-y-4 p-5">
+                <label className="block">
+                  <span className={field.label}>Model {req}</span>
+                  <select value={p.modelId} onChange={(e) => pickModel(i, e.target.value)} className={`${field.input} ${err(`items.${i}.modelId`) ? "border-red-400" : ""}`} aria-invalid={!!err(`items.${i}.modelId`)}>
+                    <option value="">Choose a model…</option>
+                    {bySize.map(([size, list]) => (
+                      <optgroup key={size} label={size}>
+                        {list.map((x) => <option key={x.id} value={x.id}>{x.code}</option>)}
+                      </optgroup>
+                    ))}
+                  </select>
+                  <Err msg={err(`items.${i}.modelId`)} />
+                </label>
+                {m && (
+                  <>
+                    <div className="grid gap-4 sm:grid-cols-3">
+                      <Fixed label="Size" value={m.size} error={err(`items.${i}.size`)} />
+                      <Fixed label="Plate" value={m.plate} error={err(`items.${i}.plate`)} />
+                      <Fixed label="Variant" value={variantLabel(m.variant) || "—"} error={err(`items.${i}.variant`)} />
+                    </div>
+                    <div className="rounded-xl border border-line bg-surface-2/40 p-4">
+                      <div className="mb-3 text-xs font-semibold uppercase tracking-wider text-ink-faint">Specifications from {m.code}</div>
+                      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                        {MODEL_SPEC_KEYS.map((k) =>
+                          m.specs[k].length === 1 ? (
+                            <Fixed key={k} label={fieldOf(k).label} value={m.specs[k][0]} error={err(`items.${i}.${k}`)} />
+                          ) : (
+                            <Choice key={`${p.key}-${m.id}-${k}`} id={`p${p.key}-${k}`} label={fieldOf(k).label} options={m.specs[k]} value={p[k]} onChange={(v) => setItem(i, k, v)} error={err(`items.${i}.${k}`)} hint={`${m.specs[k].length} options for this model`} />
+                          ),
+                        )}
+                      </div>
+                    </div>
+                    <label className="block">
+                      <span className={field.label}>Special requirements / corrections <span className="font-normal text-ink-faint">(optional)</span></span>
+                      <textarea
+                        value={p.specialRequirements}
+                        onChange={(e) => setItem(i, "specialRequirements", e.target.value)}
+                        rows={2}
+                        maxLength={500}
+                        placeholder={`Any change to ${m.code}, e.g. "B46 FENNER instead of ${m.specs.belt[0]}"`}
+                        className={field.input}
+                      />
+                      <Err msg={err(`items.${i}.specialRequirements`)} />
+                    </label>
+                  </>
+                )}
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {perItem}
+                  {dateAndNote}
+                </div>
+              </div>
+            ) : (
+              <div className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3">
+                <Choice key={`size-${p.key}`} id={`p${p.key}-size`} label="Size" options={fieldOf("size").options} value={p.size} onChange={(v) => setItem(i, "size", v)} error={err(`items.${i}.size`)} />
+                <label className="block">
+                  <span className={field.label}>Variant <span className="font-normal text-ink-faint">(optional)</span></span>
+                  <select value={p.variant} onChange={(e) => setItem(i, "variant", e.target.value)} className={field.input}>
+                    <option value="">None</option>
+                    {VARIANTS.map((v) => <option key={v.code} value={v.code}>{v.label}</option>)}
+                  </select>
+                  <Err msg={err(`items.${i}.variant`)} />
+                </label>
+                <Choice key={`plate-${p.key}`} id={`p${p.key}-plate`} label="Plate" options={fieldOf("plate").options} value={p.plate} onChange={(v) => setItem(i, "plate", v)} error={err(`items.${i}.plate`)} />
+                {perItem}
+                {MODEL_SPEC_KEYS.map((k) => (
+                  <Choice key={`${k}-${p.key}`} id={`p${p.key}-${k}`} label={fieldOf(k).label} options={fieldOf(k).options} value={p[k]} onChange={(v) => setItem(i, k, v)} error={err(`items.${i}.${k}`)} />
+                ))}
+                {dateAndNote}
+              </div>
+            )}
+          </section>
+        );
+      })}
       <div ref={listEnd} />
 
       <button type="button" onClick={() => add()} className="flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-line px-4 py-4 text-sm font-semibold text-ink-soft transition hover:border-brand/50 hover:text-brand">

@@ -37,7 +37,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       <div className="flex flex-wrap items-center justify-between gap-3">
         <form className="relative w-full max-w-sm" action="/orders">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-faint" />
-          <input name="q" defaultValue={sp.q ?? ""} placeholder="Search order ID, vendor, address, email, brand" className={`${field.input} pl-9`} />
+          <input name="q" defaultValue={sp.q ?? ""} placeholder="Search order ID, address, email, brand, size" className={`${field.input} pl-9`} />
           {sp.status && <input type="hidden" name="status" value={sp.status} />}
         </form>
         <div className="flex flex-wrap items-center gap-2">

@@ -1,0 +1,139 @@
+import "server-only";
+import { ObjectId } from "mongodb";
+import { z } from "zod";
+import { getDb } from "@/lib/mongodb";
+import { COLLECTIONS, INDEXES, type ProductModel } from "@/lib/schema";
+import { ApiError, notFound, type Actor } from "@/lib/api/errors";
+import { MODEL_SPEC_KEYS, SINGLE_VALUE_SPECS, VARIANT_CODES, fieldOf, modelCode, type ModelSpecKey } from "@/lib/orders/fields";
+import { SHEET_MODELS } from "@/lib/orders/sheet-models";
+import { logChange } from "./audit";
+
+/**
+ * Product models (templates) for faster order entry. A model = Size + Plate + Variant plus the allowed values of
+ * each spec. Quantity, Color and Brand are never stored here.
+ * Anyone who sees orders (CEO, Admin, Supervisor) can save a model from the order form; Admin / CEO manage them.
+ */
+
+const optionOf = (key: "size" | "plate" | ModelSpecKey, label: string) =>
+  z.string().trim().refine((v) => fieldOf(key).options.includes(v), `Choose one of the listed ${label} options`);
+
+export const modelInput = z.object({
+  size: optionOf("size", "size"),
+  plate: optionOf("plate", "plate"),
+  variant: z.string().trim().refine((v) => v === "" || VARIANT_CODES.includes(v), "Choose a listed variant").default(""),
+  specs: z.object(
+    Object.fromEntries(
+      MODEL_SPEC_KEYS.map((k) => [
+        k,
+        z
+          .array(optionOf(k, fieldOf(k).label.toLowerCase()))
+          .min(1, `Choose at least one ${fieldOf(k).label.toLowerCase()}`)
+          .max(SINGLE_VALUE_SPECS.includes(k) ? 1 : 30, `A model has one ${fieldOf(k).label.toLowerCase()}`),
+      ]),
+    ) as Record<ModelSpecKey, z.ZodArray<z.ZodString>>,
+  ),
+  note: z.string().trim().max(300).nullable().optional(),
+});
+export type ModelInput = z.infer<typeof modelInput>;
+
+let ready: Promise<unknown> | null = null;
+async function col() {
+  const c = (await getDb()).collection<ProductModel>(COLLECTIONS.productModels);
+  ready ??= Promise.all((INDEXES[COLLECTIONS.productModels] ?? []).map(([spec, opts]) => c.createIndex(spec, opts))).catch((e) => {
+    ready = null;
+    console.error("[models] index setup failed:", e);
+  });
+  await ready;
+  return c;
+}
+
+const ADMINS = new Set(["admin", "super_admin"]);
+const clean = (specs: ModelInput["specs"]) => Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, [...new Set(specs[k])]])) as ProductModel["specs"];
+
+/** All models, by size, then plate (numerically), then variant. */
+export async function listModels() {
+  const all = await (await col()).find({}).toArray();
+  const mm = (p: string) => parseFloat(p) || 0;
+  return all.sort((a, b) => a.size.localeCompare(b.size) || mm(a.plate) - mm(b.plate) || a.variant.localeCompare(b.variant));
+}
+
+export async function getModel(id: string) {
+  if (!ObjectId.isValid(id)) throw notFound("Model");
+  const m = await (await col()).findOne({ _id: new ObjectId(id) });
+  if (!m) throw notFound("Model");
+  return m;
+}
+
+/** Save a model. From the order form (source "order") or the Models page ("manual"). */
+export async function createModel(input: ModelInput, actor: Actor, source: "order" | "manual" = "manual") {
+  const code = modelCode(input.size, input.plate, input.variant);
+  const now = new Date();
+  const doc: ProductModel = { code, size: input.size, plate: input.plate, variant: input.variant, specs: clean(input.specs), note: input.note ?? null, source, createdBy: actor.email, createdAt: now, updatedAt: now };
+  try {
+    const res = await (await col()).insertOne(doc);
+    doc._id = res.insertedId;
+  } catch (e) {
+    if ((e as { code?: number }).code === 11000) throw new ApiError(409, `Model ${code} already exists. Pick it from the saved models, or change Size, Plate or Variant.`);
+    throw e;
+  }
+  await logChange(actor, { action: "model.create", entity: "model", entityId: code, changes: { model: { from: null, to: code } } });
+  return doc;
+}
+
+export async function updateModel(id: string, input: ModelInput, actor: Actor) {
+  if (!ADMINS.has(actor.role)) throw new ApiError(403, "Only Admin or the CEO can change product models");
+  const before = await getModel(id);
+  const code = modelCode(input.size, input.plate, input.variant);
+  const set = { code, size: input.size, plate: input.plate, variant: input.variant, specs: clean(input.specs), note: input.note ?? null, updatedAt: new Date() };
+  try {
+    await (await col()).updateOne({ _id: before._id }, { $set: set });
+  } catch (e) {
+    if ((e as { code?: number }).code === 11000) throw new ApiError(409, `Model ${code} already exists`);
+    throw e;
+  }
+  await logChange(actor, { action: "model.update", entity: "model", entityId: code, changes: { model: { from: before.code, to: code } } });
+  return { ...before, ...set };
+}
+
+/** Removing a model doesn't change past orders: they keep the model code and every spec they were ordered with. */
+export async function deleteModel(id: string, actor: Actor) {
+  if (!ADMINS.has(actor.role)) throw new ApiError(403, "Only Admin or the CEO can delete product models");
+  const m = await getModel(id);
+  await (await col()).deleteOne({ _id: m._id });
+  await logChange(actor, { action: "model.delete", entity: "model", entityId: m.code, changes: { model: { from: m.code, to: null } } });
+  return { deleted: true };
+}
+
+/** Add the product sheet's models that aren't saved yet (never overwrites a saved model). */
+export async function importSheetModels(actor: Actor) {
+  if (!ADMINS.has(actor.role)) throw new ApiError(403, "Only Admin or the CEO can import product models");
+  const c = await col();
+  const have = new Set((await c.find({}, { projection: { code: 1 } }).toArray()).map((m) => m.code));
+  const now = new Date();
+  const add = SHEET_MODELS.filter((s) => !have.has(modelCode(s.size, s.plate, s.variant))).map(
+    (s): ProductModel => ({ code: modelCode(s.size, s.plate, s.variant), size: s.size, plate: s.plate, variant: s.variant, specs: s.specs, note: s.note ?? null, source: "sheet", createdBy: actor.email, createdAt: now, updatedAt: now }),
+  );
+  if (add.length) await c.insertMany(add);
+  if (add.length) await logChange(actor, { action: "model.import", entity: "model", entityId: "product sheet", changes: { "models added": { from: null, to: add.length } } });
+  return { added: add.length, skipped: SHEET_MODELS.length - add.length };
+}
+
+/**
+ * An order item made from a model must match it: same Size, Plate, Variant, and each spec one of the model's values.
+ * Returns the model's code (stored on the item), or throws a field error.
+ */
+export async function checkAgainstModel(i: number, item: Record<string, unknown>, modelId: string) {
+  const m = await getModel(modelId).catch(() => null);
+  if (!m) throw new ApiError(400, `Product ${i + 1}: the chosen model no longer exists. Choose another or fill it in yourself.`, [{ field: `items.${i}.modelId`, message: "Model not found" }]);
+  const wrong: { field: string; message: string }[] = [];
+  if (item.size !== m.size) wrong.push({ field: `items.${i}.size`, message: `Model ${m.code} is size ${m.size}` });
+  if (item.plate !== m.plate) wrong.push({ field: `items.${i}.plate`, message: `Model ${m.code} has plate ${m.plate}` });
+  if ((item.variant ?? "") !== m.variant) wrong.push({ field: `items.${i}.variant`, message: `Model ${m.code} is variant ${m.variant || "none"}` });
+  for (const k of MODEL_SPEC_KEYS) if (!m.specs[k].includes(String(item[k]))) wrong.push({ field: `items.${i}.${k}`, message: `For ${m.code}: ${m.specs[k].join(" or ")}` });
+  if (wrong.length) throw new ApiError(400, `Product ${i + 1} doesn't match model ${m.code}`, wrong);
+  return m.code;
+}
+
+/** Plain JSON for the browser (and the public order form). */
+export const modelView = (m: ProductModel) => ({ id: String(m._id), code: m.code, size: m.size, plate: m.plate, variant: m.variant, specs: m.specs, note: m.note ?? null, source: m.source });
+export type ModelView = ReturnType<typeof modelView>;
