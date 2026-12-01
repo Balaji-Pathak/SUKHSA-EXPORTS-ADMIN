@@ -16,7 +16,55 @@ export const COLLECTIONS = {
   payrollRuns: "payroll_runs",
   notifications: "notifications",
   workTasks: "work_tasks",
+  orders: "orders",
 } as const;
+
+/**
+ * A product order (from the vendor order form). One document per order; its products are an array,
+ * so an order can have any number of products without extra columns or collections.
+ */
+export interface OrderItem {
+  /** Short id, unique within the order (used to mark one product delivered). */
+  id: string;
+  size: string;
+  quantity: number;
+  plate: string;
+  angle: string;
+  color: string;
+  khuta: string;
+  pulley: string;
+  belt: string;
+  handi: string;
+  brand: string;
+  hoper: string;
+  shaft: string;
+  stone: string;
+  /** "YYYY-MM-DD" */
+  expectedDelivery: string;
+  note: string;
+  delivered: boolean;
+  deliveredAt: Date | null;
+  deliveredBy?: string | null;
+}
+export interface Order {
+  _id?: import("mongodb").ObjectId;
+  /** "ORD-0001" */
+  orderNo: string;
+  /** Vendor / firm name (older orders may not have one: show the email). */
+  vendorName?: string;
+  address: string;
+  email: string;
+  items: OrderItem[];
+  /** Earliest expected delivery among products not yet delivered (null when all are delivered). For sorting. */
+  nextDelivery: string | null;
+  /** "form" = the public order link; "panel" = entered by staff. */
+  source: "form" | "panel";
+  submittedBy: string | null;
+  /** Hashed IP of a public submission (spam limit), never the IP itself. */
+  ipHash?: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
 
 /**
  * Work allotment: a production plan. Any supervisor gives any employee work (type + quantity/details)
@@ -64,7 +112,7 @@ export interface AuditEntry {
   at: Date;
   actor: { id: string; email: string; role: string };
   action: string; // e.g. "employee.update"
-  entity: "employee" | "attendance" | "theka" | "user" | "payroll" | "guard" | "work";
+  entity: "employee" | "attendance" | "theka" | "user" | "payroll" | "guard" | "work" | "order";
   entityId: string;
   reason?: string;
   changes?: Record<string, { from: unknown; to: unknown }>;
@@ -277,6 +325,12 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
     [{ userId: 1, createdAt: -1 }, { name: "inbox" }],
     [{ userId: 1, readAt: 1 }, { name: "unread" }],
     [{ createdAt: 1 }, { name: "expire_90d", expireAfterSeconds: 60 * 60 * 24 * 90 }],
+  ],
+  [COLLECTIONS.orders]: [
+    [{ orderNo: 1 }, { unique: true, name: "orderNo_unique" }],
+    [{ createdAt: -1 }, { name: "recent" }],
+    [{ nextDelivery: 1 }, { name: "next_delivery" }],
+    [{ ipHash: 1, createdAt: -1 }, { name: "spam_limit", partialFilterExpression: { ipHash: { $type: "string" } } }],
   ],
   [COLLECTIONS.workTasks]: [
     [{ date: 1, employeeId: 1 }, { name: "date_employee" }],

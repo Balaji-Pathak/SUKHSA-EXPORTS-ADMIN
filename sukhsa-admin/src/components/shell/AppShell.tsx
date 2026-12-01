@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { getDb } from "@/lib/mongodb";
-import { COLLECTIONS, type PayrollRun } from "@/lib/schema";
+import { COLLECTIONS, type Order, type PayrollRun } from "@/lib/schema";
+import { todayIST } from "@/lib/dates";
 import type { AppRole } from "@/lib/access";
 import { AppFrame } from "./AppFrame";
 
@@ -13,6 +14,11 @@ export async function AppShell({ user, children }: { user: { name?: string | nul
     if (user.role === "super_admin") badges.approvals = await runs.countDocuments({ status: "submitted" });
     // Admin: months the CEO sent back, or approved and waiting to be paid.
     else badges.payroll = await runs.countDocuments({ status: { $in: ["rejected", "approved"] } });
+  }
+  if (user.role === "super_admin" || user.role === "admin" || user.role === "supervisor") {
+    // Orders with a product past its expected delivery date (its earliest pending date is before today).
+    const db = await getDb();
+    badges.orders = await db.collection<Order>(COLLECTIONS.orders).countDocuments({ nextDelivery: { $lt: todayIST() } });
   }
   return (
     <AppFrame user={{ name: user.name, email: user.email, role: user.role }} badges={badges}>

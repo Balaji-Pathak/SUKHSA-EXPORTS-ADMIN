@@ -4,7 +4,7 @@
  */
 import type { NextAuthConfig } from "next-auth";
 import Google from "next-auth/providers/google";
-import { ADMIN_ROLES, CEO_ROLES, GATE_ROLES, SUPERVISOR_ROLES, homeFor, type AppRole } from "@/lib/access";
+import { ADMIN_ROLES, CEO_ROLES, GATE_ROLES, ORDER_ROLES, SUPERVISOR_ROLES, homeFor, type AppRole } from "@/lib/access";
 
 export default {
   // Google (Admins / Supervisors). Guard username+password is added in src/auth.ts.
@@ -28,6 +28,7 @@ export default {
         path.startsWith("/admin") ? ADMIN_ROLES.includes(role) :
         path.startsWith("/supervisor") ? SUPERVISOR_ROLES.includes(role) :
         path.startsWith("/gate") ? GATE_ROLES.includes(role) :
+        path.startsWith("/orders") ? ORDER_ROLES.includes(role) :
         true;
       return allowed ? true : Response.redirect(new URL(homeFor(role), request.nextUrl));
     },

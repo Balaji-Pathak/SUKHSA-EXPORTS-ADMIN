@@ -17,7 +17,8 @@ export async function readJson(req: Request): Promise<unknown> {
 
 export const searchParams = (req: Request) => Object.fromEntries(new URL(req.url).searchParams);
 
-function toErrorResponse(err: unknown) {
+/** Turn any error into a clean JSON error response (also used by public routes without withAuth). */
+export function toErrorResponse(err: unknown) {
   if (err instanceof ApiError) {
     return NextResponse.json({ error: err.message, details: err.details }, { status: err.status });
   }

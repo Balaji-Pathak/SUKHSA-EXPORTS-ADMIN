@@ -43,6 +43,10 @@ export const ACTION_LABEL: Record<string, string> = {
   "user.add": "Added user",
   "user.update": "Changed user",
   "audit.delete": "Deleted activity log entries",
+  "order.create": "New order",
+  "order.delivered": "Marked a product delivered",
+  "order.undelivered": "Marked a product not delivered",
+  "order.delete": "Deleted an order",
 };
 
 export const actionLabel = (a: string) => ACTION_LABEL[a] ?? a;

@@ -71,13 +71,15 @@ export function NotificationBell() {
           setLeaving(false);
           setPaused(false);
           setToast({ item: fresh[0], more: fresh.length - 1, key: Date.now() });
+          // Something changed (e.g. a new order): reload the page's data so lists already open show it.
+          router.refresh();
         }
       }
       seen.current = new Set(data.items.map((i) => i.id));
     } catch {
       /* offline for a moment: try again on the next tick */
     }
-  }, []);
+  }, [router]);
 
   useEffect(() => {
     load();
@@ -141,6 +143,8 @@ export function NotificationBell() {
     setToast(null);
     if (!i.read) markRead([i.id]);
     router.push(i.link);
+    // Always fetch fresh data: if this page was already open, it would otherwise keep showing the old list.
+    router.refresh();
     const hash = i.link.split("#")[1];
     // Same page: Next.js doesn't fire "hashchange", so tell the page which item to show.
     if (hash) setTimeout(() => window.dispatchEvent(new CustomEvent("sukhsa:focus", { detail: hash })), 350);

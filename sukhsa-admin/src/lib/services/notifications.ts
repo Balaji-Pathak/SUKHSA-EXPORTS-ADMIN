@@ -60,7 +60,7 @@ export async function notifyUser(userId: string, n: NewNotification, actor?: Act
  * the person had another role.
  */
 export function kindsFilter(role: string | undefined): Record<string, unknown> {
-  if (role === "supervisor") return { kind: { $regex: "^(team|work)\\." } };
+  if (role === "supervisor") return { kind: { $regex: "^(team|work|order)\\." } };
   if (role === "admin" || role === "super_admin") return { kind: { $not: { $regex: "^(team|work)\\." } } };
   return { kind: "__none__" };
 }

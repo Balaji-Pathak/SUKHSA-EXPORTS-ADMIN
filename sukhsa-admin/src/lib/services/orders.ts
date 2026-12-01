@@ -1,0 +1,209 @@
+import "server-only";
+import { createHash, randomBytes } from "node:crypto";
+import { ObjectId } from "mongodb";
+import { z } from "zod";
+import { getDb } from "@/lib/mongodb";
+import { COLLECTIONS, INDEXES, type Order, type OrderItem } from "@/lib/schema";
+import { ApiError, notFound, type Actor } from "@/lib/api/errors";
+import { DATE_RE, todayIST } from "@/lib/dates";
+import { CHOICE_FIELDS, MAX_PRODUCTS, QTY_MAX, type ChoiceKey } from "@/lib/orders/fields";
+import { logChange } from "./audit";
+import { notifyRoles } from "./notifications";
+
+/**
+ * Orders from the vendor order form. One document per order; products are an array of items.
+ * Staff (CEO, Admin, Supervisor) see all orders and the delivery summary, and mark products delivered.
+ * Admin / CEO can delete an order. Guards have no access.
+ */
+
+/** Fixed choices accept only the listed values; Brand also accepts a typed "Other". */
+const choiceShape = Object.fromEntries(
+  CHOICE_FIELDS.map((f) => {
+    const base = z.string().trim().min(1, `Choose ${f.label.toLowerCase()}`).max(80, `${f.label} is too long`);
+    return [f.key, f.allowOther ? base : base.refine((v) => f.options.includes(v), `Choose one of the listed ${f.label.toLowerCase()} options`)];
+  }),
+) as unknown as Record<ChoiceKey, z.ZodString>;
+
+export const productInput = z.object({
+  ...choiceShape,
+  quantity: z.coerce
+    .number({ message: "Enter the quantity" })
+    .int("Quantity must be a whole number")
+    .min(1, "Quantity must be at least 1")
+    .max(QTY_MAX, `Quantity can be at most ${QTY_MAX}`),
+  expectedDelivery: z.string().regex(DATE_RE, "Choose the expected delivery date"),
+  note: z.string().trim().max(500, "Note is too long").default(""),
+});
+
+export const orderInput = z.object({
+  vendorName: z.string({ message: "Enter the vendor / firm name" }).trim().min(2, "Enter the vendor / firm name").max(120, "Name is too long"),
+  address: z.string({ message: "Enter the address" }).trim().min(2, "Enter the address").max(300, "Address is too long"),
+  email: z.string({ message: "Enter a valid email address" }).trim().toLowerCase().email("Enter a valid email address").max(120),
+  items: z.array(productInput).min(1, "Add at least one product").max(MAX_PRODUCTS, `At most ${MAX_PRODUCTS} products in one order`),
+});
+export type OrderInput = z.infer<typeof orderInput>;
+
+let ready: Promise<unknown> | null = null;
+async function col() {
+  const c = (await getDb()).collection<Order>(COLLECTIONS.orders);
+  ready ??= Promise.all((INDEXES[COLLECTIONS.orders] ?? []).map(([spec, opts]) => c.createIndex(spec, opts))).catch((e) => {
+    ready = null;
+    console.error("[orders] index setup failed:", e);
+  });
+  await ready;
+  return c;
+}
+
+/** "ORD-0001", "ORD-0002", … from a counter (never reused, even if an order is deleted). */
+async function nextOrderNo() {
+  const db = await getDb();
+  const r = await db
+    .collection<{ _id: string; seq: number }>(COLLECTIONS.settings)
+    .findOneAndUpdate({ _id: "order_counter" }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: "after" });
+  return `ORD-${String(r?.seq ?? 1).padStart(4, "0")}`;
+}
+
+const nextDelivery = (items: OrderItem[]) => items.filter((i) => !i.delivered).map((i) => i.expectedDelivery).sort()[0] ?? null;
+
+/** Hash of the sender's IP (with the app secret), only to limit spam on the public link. */
+export const hashIp = (ip: string) => createHash("sha256").update(`${process.env.AUTH_SECRET ?? ""}:${ip}`).digest("hex").slice(0, 32);
+
+/**
+ * Save an order. `by` is the staff member (panel) or null (public link).
+ * New orders: expected delivery dates can't be in the past.
+ */
+export async function createOrder(input: OrderInput, by: Actor | null, ipHash: string | null = null) {
+  const today = todayIST();
+  input.items.forEach((p, i) => {
+    if (p.expectedDelivery < today)
+      throw new ApiError(400, `Product ${i + 1}: the expected delivery date can't be in the past`, [{ field: `items.${i}.expectedDelivery`, message: "Can't be in the past" }]);
+  });
+  const c = await col();
+  if (ipHash) {
+    const recent = await c.countDocuments({ ipHash, createdAt: { $gt: new Date(Date.now() - 10 * 60_000) } });
+    if (recent >= 5) throw new ApiError(429, "Too many orders from this connection. Please wait a few minutes and try again.");
+  }
+  const now = new Date();
+  const items: OrderItem[] = input.items.map((p) => ({ id: randomBytes(4).toString("hex"), ...p, note: p.note ?? "", delivered: false, deliveredAt: null }));
+  const doc: Order = {
+    orderNo: await nextOrderNo(),
+    vendorName: input.vendorName,
+    address: input.address,
+    email: input.email,
+    items,
+    nextDelivery: nextDelivery(items),
+    source: by ? "panel" : "form",
+    submittedBy: by?.email ?? null,
+    ipHash,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const res = await c.insertOne(doc);
+  doc._id = res.insertedId;
+  // Public link: the log shows the vendor's email with the role "vendor".
+  const actor = by ?? ({ id: "public:order-form", email: input.email, role: "vendor" } as unknown as Actor);
+  await logChange(actor, {
+    action: "order.create",
+    entity: "order",
+    entityId: doc.orderNo,
+    changes: { address: { from: null, to: doc.address }, products: { from: null, to: items.length }, "total qty": { from: null, to: items.reduce((s, i) => s + i.quantity, 0) } },
+  });
+  const qty = items.reduce((s, i) => s + i.quantity, 0);
+  await notifyRoles(
+    ["super_admin", "admin", "supervisor"],
+    {
+      kind: "order.new",
+      title: `New order ${doc.orderNo} · ${doc.vendorName}`,
+      body: `${items.length} product${items.length === 1 ? "" : "s"} · ${qty} pcs · first delivery ${doc.nextDelivery} · ${doc.email}`,
+      link: `/orders/${doc.orderNo}`,
+    },
+    by,
+  );
+  return doc;
+}
+
+function oid(id: string) {
+  if (!ObjectId.isValid(id)) throw notFound("Order");
+  return new ObjectId(id);
+}
+
+/** Mark one product delivered (or not delivered again). */
+export async function setDelivered(orderId: string, itemId: string, delivered: boolean, actor: Actor) {
+  const c = await col();
+  const o = await c.findOne({ _id: oid(orderId) });
+  if (!o) throw notFound("Order");
+  const item = o.items.find((i) => i.id === itemId);
+  if (!item) throw notFound("Product");
+  if (item.delivered === delivered) return o;
+  const items = o.items.map((i) => (i.id === itemId ? { ...i, delivered, deliveredAt: delivered ? new Date() : null, deliveredBy: delivered ? actor.email : null } : i));
+  await c.updateOne({ _id: o._id }, { $set: { items, nextDelivery: nextDelivery(items), updatedAt: new Date() } });
+  const n = o.items.indexOf(item) + 1;
+  await logChange(actor, {
+    action: delivered ? "order.delivered" : "order.undelivered",
+    entity: "order",
+    entityId: o.orderNo,
+    changes: { [`product ${n} (${item.size}, ${item.quantity} pcs)`]: { from: delivered ? "pending" : "delivered", to: delivered ? "delivered" : "pending" } },
+  });
+  return { ...o, items };
+}
+
+/** Admin / CEO: remove an order (a mistaken or duplicate submission). Kept in the activity log. */
+export async function deleteOrder(orderId: string, actor: Actor) {
+  if (actor.role !== "admin" && actor.role !== "super_admin") throw new ApiError(403, "Only Admin or the CEO can delete orders");
+  const c = await col();
+  const o = await c.findOne({ _id: oid(orderId) });
+  if (!o) throw notFound("Order");
+  await c.deleteOne({ _id: o._id });
+  await logChange(actor, {
+    action: "order.delete",
+    entity: "order",
+    entityId: o.orderNo,
+    changes: { address: { from: o.address, to: null }, email: { from: o.email, to: null }, products: { from: o.items.length, to: null } },
+  });
+  return { deleted: true };
+}
+
+export interface OrderFilter {
+  q?: string;
+  /** "open" = has products not yet delivered; "done" = everything delivered */
+  status?: "open" | "done";
+}
+
+/** Orders, newest first. */
+export async function listOrders(f: OrderFilter = {}) {
+  const q: Record<string, unknown> = {};
+  if (f.status === "open") q.nextDelivery = { $ne: null };
+  if (f.status === "done") q.nextDelivery = null;
+  if (f.q?.trim()) {
+    const rx = new RegExp(f.q.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+    q.$or = [{ orderNo: rx }, { vendorName: rx }, { address: rx }, { email: rx }, { "items.brand": rx }, { "items.size": rx }];
+  }
+  return (await col()).find(q, { projection: { ipHash: 0 } }).sort({ createdAt: -1 }).limit(500).toArray();
+}
+
+/** The vendor's name, or their email for orders sent before the name was asked. */
+export const vendorLabel = (o: Pick<Order, "vendorName" | "email">) => o.vendorName?.trim() || o.email;
+
+/** One order by its number ("ORD-0007"). */
+export async function getOrder(orderNo: string) {
+  const o = await (await col()).findOne({ orderNo: orderNo.toUpperCase() }, { projection: { ipHash: 0 } });
+  if (!o) throw notFound("Order");
+  return o;
+}
+
+/** Plain JSON for the browser. */
+export function orderView(o: Order) {
+  return {
+    id: String(o._id),
+    orderNo: o.orderNo,
+    vendorName: vendorLabel(o),
+    address: o.address,
+    email: o.email,
+    source: o.source,
+    submittedBy: o.submittedBy,
+    createdAt: o.createdAt.toISOString(),
+    nextDelivery: o.nextDelivery,
+    items: o.items.map((i) => ({ ...i, deliveredAt: i.deliveredAt ? i.deliveredAt.toISOString() : null })),
+  };
+}
+export type OrderView = ReturnType<typeof orderView>;

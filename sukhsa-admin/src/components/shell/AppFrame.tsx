@@ -15,6 +15,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  Package,
   ShieldCheck,
   UserCog,
   Users,
@@ -39,6 +40,7 @@ function navFor(role: AppRole): Section[] {
     { href: "/admin/payroll", label: "Payroll", icon: IndianRupee, badge: "payroll" },
     { href: "/admin/sheets", label: "Sheets & Export", short: "Sheets", icon: FileSpreadsheet },
     { href: "/admin/work", label: "Work allotment", short: "Work", icon: ClipboardCheck },
+    { href: "/orders", label: "Orders", icon: Package, badge: "orders" },
     { href: "/admin/guards", label: "Guards", icon: ShieldCheck },
   ];
   if (role === "super_admin")
@@ -68,6 +70,7 @@ function navFor(role: AppRole): Section[] {
     {
       items: [
         { href: "/supervisor", label: "Work allotment", short: "Work", icon: ClipboardCheck, exact: true },
+        { href: "/orders", label: "Orders", icon: Package, badge: "orders" },
         { href: "/supervisor/attendance", label: "Attendance", short: "Attend.", icon: ClipboardList },
         { href: "/gate", label: "Gate Desk", short: "Gate", icon: DoorOpen },
       ],

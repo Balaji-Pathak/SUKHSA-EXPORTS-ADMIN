@@ -19,6 +19,8 @@ export const ADMIN_ROLES: AppRole[] = ["super_admin", "admin"];
 export const SUPERVISOR_ROLES: AppRole[] = ["super_admin", "supervisor"];
 /** Read access to employees/attendance through the API (supervisors get no pay data). */
 export const STAFF_READ_ROLES: AppRole[] = ["super_admin", "admin", "supervisor"];
+/** Orders (/orders): view orders and the delivery summary. Guards have no access. */
+export const ORDER_ROLES: AppRole[] = ["super_admin", "admin", "supervisor"];
 /** Who may use the Gate Desk (supervisors for every worker). */
 export const GATE_ROLES: AppRole[] = ["super_admin", "admin", "supervisor", "guard"];
 
