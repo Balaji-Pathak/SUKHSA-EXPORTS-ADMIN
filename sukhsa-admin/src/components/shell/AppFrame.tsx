@@ -2,8 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Suspense, use, useEffect, useState, useTransition, type ReactNode } from "react";
-import { NavProgress } from "./NavProgress";
+import { Suspense, use, useEffect, useState, type ReactNode } from "react";
 import {
   BadgeCheck,
   CalendarCheck,
@@ -105,8 +104,8 @@ export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUs
   const router = useRouter();
   /**
    * Menu click: change the address bar (and the highlighted menu item) at once — Next.js keeps native
-   * history.pushState in sync with its router — then load the page in a transition: the current page stays
-   * until the new one is ready and a slim bar shows progress. replace() keeps one history entry, so Back works normally.
+   * history.pushState in sync with its router — then load the page; its skeleton (loading.tsx) shows meanwhile.
+   * replace() keeps one history entry, so Back works normally.
    * Ctrl / Cmd / middle clicks still open a new tab as usual.
    */
   const go = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
@@ -114,9 +113,8 @@ export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUs
     if (href === window.location.pathname) return;
     e.preventDefault();
     window.history.pushState(null, "", href);
-    startNav(() => router.replace(href));
+    router.replace(href);
   };
-  const [navPending, startNav] = useTransition();
   const [open, setOpen] = useState(false);
   const sections = navFor(user.role);
 
@@ -198,9 +196,6 @@ export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUs
 
   return (
     <div className="bg-mesh min-h-dvh">
-      <Suspense fallback={null}>
-        <NavProgress pending={navPending} />
-      </Suspense>
       {/* Top bar */}
       <header className="sticky top-0 z-30 h-16 border-b border-line bg-bg/85 backdrop-blur-lg">
         <div className="flex h-full items-center justify-between gap-3 px-3 sm:px-5">
