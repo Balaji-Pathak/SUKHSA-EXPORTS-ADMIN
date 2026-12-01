@@ -1,6 +1,6 @@
 import "server-only";
 import { getDb } from "@/lib/mongodb";
-import { COLLECTIONS, type AttendanceRecord, type Employee, type MonthlyTheka } from "@/lib/schema";
+import { COLLECTIONS, type AttendanceRecord, type Employee, type MonthlyTheka, type PayrollRun } from "@/lib/schema";
 import { calculateMonth, calculateStatutory, countPayDays, minutesToHours } from "@/lib/payroll";
 import { monthLabel } from "@/lib/dates";
 import { getRun, STATUS_LABEL } from "./locks";
@@ -41,20 +41,42 @@ export interface PayrollRow {
  * Lists every active employee (zeros if no attendance) plus inactive ones who worked that month.
  */
 export async function monthlyPayroll(month: string, category?: "permanent" | "temporary") {
-  const db = await getDb();
-  const [records, theka, run] = await Promise.all([
-    db.collection<AttendanceRecord>(COLLECTIONS.attendance).find({ month }, { projection: { employeeId: 1, calc: 1 } }).toArray(),
-    db.collection<MonthlyTheka>(COLLECTIONS.monthlyTheka).find({ month }).toArray(),
-    getRun(month),
-  ]);
+  return (await monthlyPayrolls([month], category))[0];
+}
 
+/**
+ * Payroll for one or more months in a single database round trip (4 queries side by side), e.g. the CEO's
+ * 6-month trend. Employees are read in the same round trip and filtered here (active, or worked that month),
+ * so a page doesn't wait for the attendance first and then for the employees.
+ */
+export async function monthlyPayrolls(months: string[], category?: "permanent" | "temporary") {
+  const db = await getDb();
+  const [records, theka, runs, allEmployees] = await Promise.all([
+    // Large batches: months of attendance arrive in one reply instead of several follow-up round trips.
+    db.collection<AttendanceRecord>(COLLECTIONS.attendance).find({ month: { $in: months } }, { projection: { employeeId: 1, calc: 1, month: 1 }, batchSize: 20000 }).toArray(),
+    db.collection<MonthlyTheka>(COLLECTIONS.monthlyTheka).find({ month: { $in: months } }).toArray(),
+    db.collection<PayrollRun>(COLLECTIONS.payrollRuns).find({ _id: { $in: months } }).toArray(),
+    db.collection<Employee>(COLLECTIONS.employees).find(category ? { category } : {}).sort({ empCode: 1 }).toArray(),
+  ]);
+  return months.map((month) =>
+    buildPayroll(
+      month,
+      category,
+      records.filter((r) => r.month === month),
+      theka.filter((t) => t.month === month),
+      runs.find((r) => r._id === month) ?? null,
+      allEmployees,
+    ),
+  );
+}
+
+function buildPayroll(month: string, category: "permanent" | "temporary" | undefined, records: AttendanceRecord[], theka: MonthlyTheka[], run: PayrollRun | null, allEmployees: Employee[]) {
   const byEmp = new Map<string, AttendanceRecord[]>();
   for (const r of records) byEmp.set(r.employeeId, [...(byEmp.get(r.employeeId) ?? []), r]);
   const thekaBy = new Map(theka.map((t) => [t.employeeId, t.thekaMinutes]));
 
-  const empFilter: Record<string, unknown> = { $or: [{ active: true }, { _id: { $in: [...byEmp.keys()] } }] };
-  if (category) empFilter.category = category;
-  const employees = await db.collection<Employee>(COLLECTIONS.employees).find(empFilter).sort({ empCode: 1 }).toArray();
+  // Every active employee, plus inactive ones who worked that month.
+  const employees = allEmployees.filter((e) => e.active || byEmp.has(e._id));
 
   // A submitted / approved / paid month keeps the rates it was submitted with.
   const frozen = run && ["submitted", "approved", "paid"].includes(run.status);

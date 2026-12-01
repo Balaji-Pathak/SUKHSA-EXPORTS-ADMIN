@@ -28,10 +28,11 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
   const month = isValidMonth(sp.month) ? sp.month : currentMonthIST();
   const category = sp.category === "permanent" || sp.category === "temporary" ? sp.category : undefined;
   const onlyWorked = sp.worked === "1";
-  const [p, session, google, sheets] = await Promise.all([monthlyPayroll(month, category), auth(), googleStatus(), monthSheets(month)]);
+  // The whole month (for approval) loads side by side with the filtered view, not after it.
+  const [p, fullIfFiltered, session, google, sheets] = await Promise.all([monthlyPayroll(month, category), category ? monthlyPayroll(month) : null, auth(), googleStatus(), monthSheets(month)]);
   const payrollSheet = sheets.payroll ? { url: sheets.payroll.url, syncedAt: new Date(sheets.payroll.syncedAt).toISOString() } : null;
   // Approval always covers the whole month (both categories), even when a filter is on.
-  const full = category ? await monthlyPayroll(month) : p;
+  const full = fullIfFiltered ?? p;
   const run = p.run;
   const openNoteCount = run.remarks.filter((r) => r.status === "open").length;
   // Approve appears only when nothing is left open (a submitted month is checked when it is approved).

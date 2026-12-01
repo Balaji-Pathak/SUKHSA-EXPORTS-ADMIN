@@ -237,11 +237,12 @@ async function connectedEmail() {
 
 export async function sheetsState() {
   const db = await getDb();
-  const [doc, emps] = await Promise.all([
+  const [doc, emps, ids] = await Promise.all([
     db.collection<SheetsDoc>(COLLECTIONS.settings).findOne({ _id: "sheets" }),
     db.collection<Employee>(COLLECTIONS.employees).find({}, { projection: { empCode: 1, name: 1, active: 1, category: 1, sheets: 1 } }).sort({ empCode: 1 }).toArray(),
+    db.collection(COLLECTIONS.attendance).distinct("employeeId"),
   ]);
-  const withData = new Set((await db.collection(COLLECTIONS.attendance).distinct("employeeId")) as string[]);
+  const withData = new Set(ids as string[]);
   return {
     masters: doc?.masters ?? {},
     employees: emps.map((e) => ({

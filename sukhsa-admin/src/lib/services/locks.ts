@@ -20,6 +20,12 @@ export async function getRun(month: string): Promise<PayrollRun | null> {
   return db.collection<PayrollRun>(COLLECTIONS.payrollRuns).findOne({ _id: month });
 }
 
+/** Every payroll run (one per month, so a short list), for pages that need the run of a month they don't know yet. */
+export async function allRuns(): Promise<PayrollRun[]> {
+  const db = await getDb();
+  return db.collection<PayrollRun>(COLLECTIONS.payrollRuns).find({}).toArray();
+}
+
 /** The month's run if it is frozen (submitted / approved / paid), otherwise null. */
 export async function getLock(month: string): Promise<PayrollRun | null> {
   const run = await getRun(month);

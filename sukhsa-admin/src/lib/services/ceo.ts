@@ -2,7 +2,7 @@ import "server-only";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type AttendanceRecord, type Employee } from "@/lib/schema";
 import { currentMonthIST, monthLabel, shiftMonth, todayIST } from "@/lib/dates";
-import { monthlyPayroll } from "./payroll";
+import { monthlyPayrolls } from "./payroll";
 import { gateBoard } from "./gate";
 import { listRuns } from "./payroll-runs";
 
@@ -14,7 +14,7 @@ export async function ceoOverview() {
   const today = todayIST();
 
   const [trend, pending, recentRuns, board, empStats, openShifts] = await Promise.all([
-    Promise.all(months.map((m) => monthlyPayroll(m))),
+    monthlyPayrolls(months),
     listRuns({ status: ["submitted"] }),
     listRuns({ limit: 6 }),
     gateBoard(),

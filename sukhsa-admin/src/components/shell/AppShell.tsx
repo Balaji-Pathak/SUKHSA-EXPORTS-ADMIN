@@ -5,9 +5,25 @@ import { todayIST } from "@/lib/dates";
 import type { AppRole } from "@/lib/access";
 import { AppFrame } from "./AppFrame";
 
-/** Server wrapper: adds live menu badges (e.g. payroll waiting for the CEO) to the shared layout. */
-export async function AppShell({ user, children }: { user: { name?: string | null; email?: string | null; role: AppRole }; children: ReactNode }) {
+/**
+ * Server wrapper: adds live menu badges (e.g. payroll waiting for the CEO) to the shared layout.
+ * The counts are not awaited here: the page renders straight away and the badges stream in when ready.
+ */
+export function AppShell({ user, children }: { user: { name?: string | null; email?: string | null; role: AppRole }; children: ReactNode }) {
+  const badges = loadBadges(user.role).catch((e) => {
+    console.error("[menu] badge counts failed:", e);
+    return {} as Record<string, number>;
+  });
+  return (
+    <AppFrame user={{ name: user.name, email: user.email, role: user.role }} badges={badges}>
+      {children}
+    </AppFrame>
+  );
+}
+
+async function loadBadges(role: AppRole) {
   const badges: Record<string, number> = {};
+  const user = { role };
   if (user.role !== "guard") {
     // The menu badges, counted in parallel (one round trip instead of two in a row).
     const db = await getDb();
@@ -26,9 +42,5 @@ export async function AppShell({ user, children }: { user: { name?: string | nul
     if (user.role === "admin") badges.payroll = payroll;
     badges.orders = orders;
   }
-  return (
-    <AppFrame user={{ name: user.name, email: user.email, role: user.role }} badges={badges}>
-      {children}
-    </AppFrame>
-  );
+  return badges;
 }

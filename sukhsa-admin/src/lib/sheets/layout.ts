@@ -49,8 +49,10 @@ const generated = () =>
 export async function monthsWithData(employeeId?: string): Promise<string[]> {
   const db = await getDb();
   const filter = employeeId ? { employeeId } : {};
-  const months = (await db.collection<AttendanceRecord>(COLLECTIONS.attendance).distinct("month", filter)) as string[];
-  const theka = (await db.collection(COLLECTIONS.monthlyTheka).distinct("month", filter)) as string[];
+  const [months, theka] = (await Promise.all([
+    db.collection<AttendanceRecord>(COLLECTIONS.attendance).distinct("month", filter),
+    db.collection(COLLECTIONS.monthlyTheka).distinct("month", filter),
+  ])) as [string[], string[]];
   const set = new Set([...months, ...theka]);
   if (!employeeId) set.add(currentMonthIST());
   return [...set].sort().reverse();

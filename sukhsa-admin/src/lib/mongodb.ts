@@ -15,7 +15,9 @@ export function getClient(): Promise<MongoClient> {
     }
     globalForMongo._mongoClient = new MongoClient(uri, {
       appName: "sukhsa-admin",
-      maxPoolSize: 10,
+      // The busiest pages (CEO / Admin overview) send ~12 queries at once; with 10 connections the last ones
+      // waited a whole extra round trip. 20 per server instance stays far below Atlas's 500-connection limit.
+      maxPoolSize: 20,
       // If Atlas can't be reached (internet / DNS drop), fail in seconds instead of hanging a page for 30s+.
       serverSelectionTimeoutMS: 8000,
       connectTimeoutMS: 8000,

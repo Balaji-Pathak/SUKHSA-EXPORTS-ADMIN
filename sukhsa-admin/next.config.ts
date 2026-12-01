@@ -5,6 +5,11 @@ const nextConfig: NextConfig = {
   distDir: process.env.NEXT_DIST_DIR || ".next",
   // The MongoDB driver must run on the Node.js server, never in the browser bundle.
   serverExternalPackages: ["mongodb", "exceljs"],
+  experimental: {
+    // Pages opened in the last 30 s show again instantly (Back, or switching between two tabs).
+    // Every save calls router.refresh(), which clears this cache, so your own changes always show.
+    staleTimes: { dynamic: 30 },
+  },
   images: {
     // Serve small modern formats; fall back to the original for old browsers.
     formats: ["image/avif", "image/webp"],

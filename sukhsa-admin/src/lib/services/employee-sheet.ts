@@ -11,12 +11,14 @@ import { notFound } from "@/lib/api/errors";
  */
 export async function employeeSheet(employeeId: string, month?: string) {
   const db = await getDb();
-  const emp = await db.collection<Employee>(COLLECTIONS.employees).findOne({ _id: employeeId });
-  if (!emp) throw notFound("Employee");
-  const [records, theka] = await Promise.all([
+  // One round trip: the employee, their attendance and theka, and the frozen months' rates (one run per month, a small list).
+  const [emp, records, theka, runs] = await Promise.all([
+    db.collection<Employee>(COLLECTIONS.employees).findOne({ _id: employeeId }),
     db.collection<AttendanceRecord>(COLLECTIONS.attendance).find({ employeeId }, { projection: { source: 0, legacy: 0 } }).sort({ date: 1 }).toArray(),
     db.collection<MonthlyTheka>(COLLECTIONS.monthlyTheka).find({ employeeId }).toArray(),
+    db.collection<PayrollRun>(COLLECTIONS.payrollRuns).find({ status: { $in: ["submitted", "approved", "paid"] } }, { projection: { rates: 1 } }).toArray(),
   ]);
+  if (!emp) throw notFound("Employee");
   const thekaBy = new Map(theka.map((t) => [t.month, t.thekaMinutes]));
 
   const byMonth = new Map<string, AttendanceRecord[]>();
@@ -24,10 +26,6 @@ export async function employeeSheet(employeeId: string, month?: string) {
   for (const m of thekaBy.keys()) if (!byMonth.has(m)) byMonth.set(m, []);
 
   // Months already submitted / approved / paid keep the rate they were submitted with.
-  const runs = await db
-    .collection<PayrollRun>(COLLECTIONS.payrollRuns)
-    .find({ _id: { $in: [...byMonth.keys()] }, status: { $in: ["submitted", "approved", "paid"] } }, { projection: { rates: 1 } })
-    .toArray();
   const frozen = new Map(runs.map((r) => [r._id, r.rates?.[employeeId]]));
   const rateFor = (m: string) => frozen.get(m) ?? emp.hourlyRate;
 

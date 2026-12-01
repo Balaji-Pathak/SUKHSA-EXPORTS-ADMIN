@@ -5,7 +5,7 @@ import { ArrowLeft, CalendarCheck, Download, ExternalLink, FileSpreadsheet, Indi
 import { ApiError } from "@/lib/api/errors";
 import { getEmployee, listDepartments } from "@/lib/services/employees";
 import { employeeSheet } from "@/lib/services/employee-sheet";
-import { getLock, getRun } from "@/lib/services/locks";
+import { FROZEN, allRuns } from "@/lib/services/locks";
 import { listAudit } from "@/lib/services/audit";
 import { fmtRate, fmtRupees, isValidMonth, monthLabel } from "@/lib/dates";
 import { Badge, Card, CardHeader, EmptyState, MonthPicker, StatCard, btn, table } from "@/components/ui/ui";
@@ -18,9 +18,17 @@ import { BuildEmployeeSheet } from "@/components/admin/BuildEmployeeSheet";
 
 export const metadata: Metadata = { title: "Employee · Sukhsa Exports Admin" };
 
-async function load(id: string) {
+/** Everything the page needs, in one database round trip (the queries run side by side). */
+async function load(id: string, month: string | undefined) {
   try {
-    return await getEmployee(id);
+    return await Promise.all([
+      getEmployee(id),
+      employeeSheet(id, month),
+      listDepartments(),
+      listAudit({ entity: "employee", entityId: id, limit: 20 }),
+      listAudit({ entity: "theka", entityId: id, limit: 20 }),
+      allRuns(),
+    ]);
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) notFound();
     throw e;
@@ -32,17 +40,12 @@ const h2 = (n: number | null) => (n === null ? "—" : `${n.toFixed(2)}h`);
 export default async function EmployeePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ month?: string }> }) {
   const { id } = await params;
   const sp = await searchParams;
-  const e = await load(id);
-  const sheet = await employeeSheet(id, isValidMonth(sp.month) ? sp.month : undefined);
+  const [e, sheet, departments, history, thekaHistory, runs] = await load(id, isValidMonth(sp.month) ? sp.month : undefined);
   const month = sheet.month ?? new Date().toISOString().slice(0, 7);
-  const [departments, lock, history, thekaHistory] = await Promise.all([
-    listDepartments(),
-    getLock(month),
-    listAudit({ entity: "employee", entityId: id, limit: 20 }),
-    listAudit({ entity: "theka", entityId: id, limit: 20 }),
-  ]);
+  const run = runs.find((r) => r._id === month) ?? null;
+  const lock = run && FROZEN.includes(run.status) ? run : null;
   const m = sheet.summary;
-  const notes = ((await getRun(month))?.remarks ?? []).filter((r) => r.employeeId === id && r.status === "open");
+  const notes = (run?.remarks ?? []).filter((r) => r.employeeId === id && r.status === "open");
   const totalRecords = sheet.months.reduce((s, x) => s + x.entries, 0);
   const changes = [...history, ...thekaHistory].sort((a, b) => +new Date(b.at) - +new Date(a.at)).slice(0, 20);
 

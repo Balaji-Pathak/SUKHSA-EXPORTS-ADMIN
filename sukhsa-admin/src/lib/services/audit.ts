@@ -66,13 +66,13 @@ export async function pageAudit(f: { entity?: string; actor?: string; page?: num
   if (f.actor) q["actor.email"] = f.actor;
   const size = Math.min(Math.max(f.size ?? PAGE_SIZE, 10), 200);
   const c = await col();
-  const total = await c.countDocuments(q);
+  const want = Math.max(1, Math.floor(f.page ?? 1));
+  const pageOf = (p: number) => c.find(q).sort({ at: -1, _id: -1 }).skip((p - 1) * size).limit(size).toArray();
+  // Count, page and people side by side (one round trip); only a page past the end is fetched again.
+  let [total, entries, actors] = await Promise.all([c.countDocuments(q), pageOf(want), c.distinct("actor.email")]);
   const pages = Math.max(1, Math.ceil(total / size));
-  const page = Math.min(Math.max(1, Math.floor(f.page ?? 1)), pages);
-  const [entries, actors] = await Promise.all([
-    c.find(q).sort({ at: -1, _id: -1 }).skip((page - 1) * size).limit(size).toArray(),
-    c.distinct("actor.email"),
-  ]);
+  const page = Math.min(want, pages);
+  if (page !== want) entries = await pageOf(page);
   return { entries, total, page, pages, size, actors: (actors as string[]).filter(Boolean).sort() };
 }
 

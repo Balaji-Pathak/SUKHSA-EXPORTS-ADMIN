@@ -160,8 +160,13 @@ input::-webkit-calendar-picker-indicator:hover { opacity: 1; }
 .animate-slide-in { animation: slide-in 0.22s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 .animate-rise { animation: rise 0.25s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 
+/* Page-load bar: waits 120 ms (instant pages never show it), then creeps towards the end until the page arrives. */
+@keyframes nav-progress { 0% { width: 0; opacity: 0; } 1% { opacity: 1; } 30% { width: 45%; } 100% { width: 92%; opacity: 1; } }
+.nav-progress { width: 0; opacity: 0; animation: nav-progress 6s cubic-bezier(0.1, 0.6, 0.2, 1) 120ms forwards; box-shadow: 0 0 8px var(--brand); }
+
 @media (prefers-reduced-motion: reduce) {
   .cube, .animate-float, .animate-rise { animation: none !important; }
+  .nav-progress { animation: none; width: 60%; opacity: 1; }
   .stage { transition: none; }
 }
 

@@ -44,9 +44,10 @@ async function col() {
   const db = await getDb();
   const c = db.collection<WorkTask>(COLLECTIONS.workTasks);
   ready ??= (async () => {
+    // Old timer-era indexes go first (one could clash with a new one); the rest run side by side, not one after another.
     const have = new Set((await c.indexes().catch(() => [])).map((i) => i.name));
-    for (const old of ["one_running_task", "employee_history", "day"]) if (have.has(old)) await c.dropIndex(old);
-    for (const [spec, opts] of INDEXES[COLLECTIONS.workTasks] ?? []) await c.createIndex(spec, opts);
+    await Promise.all(["one_running_task", "employee_history", "day"].filter((old) => have.has(old)).map((old) => c.dropIndex(old)));
+    await Promise.all((INDEXES[COLLECTIONS.workTasks] ?? []).map(([spec, opts]) => c.createIndex(spec, opts)));
   })().catch((e) => {
     ready = null;
     console.error("[work] index setup failed:", e);

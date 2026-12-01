@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { Suspense, use, useEffect, useState, useTransition, type ReactNode } from "react";
+import { NavProgress } from "./NavProgress";
 import {
   BadgeCheck,
   CalendarCheck,
@@ -91,12 +92,21 @@ export interface FrameUser {
  *   tablet  (768–1279) slim icon rail with short labels, no scrollbars
  *   desktop (≥1280)    full sidebar
  */
-export function AppFrame({ user, badges = {}, children }: { user: FrameUser; badges?: Record<string, number>; children: ReactNode }) {
+/** A menu badge. The counts arrive a moment after the page (they never hold it up), so this waits on its own. */
+function BadgeCount({ badges, k, className = "" }: { badges: Promise<Record<string, number>>; k: string; className?: string }) {
+  const n = use(badges)[k];
+  return n ? <span className={`grid min-w-5 place-items-center rounded-full bg-red-600 px-1.5 text-[11px] font-bold leading-5 text-white ${className}`}>{n}</span> : null;
+}
+
+const NO_BADGES: Promise<Record<string, number>> = Promise.resolve({});
+
+export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUser; badges?: Promise<Record<string, number>>; children: ReactNode }) {
   const path = usePathname();
   const router = useRouter();
   /**
-   * Menu click: change the address bar at once (Next.js keeps native history.pushState in sync with its router),
-   * then load the page. replace() keeps one history entry, so Back still works normally.
+   * Menu click: change the address bar (and the highlighted menu item) at once — Next.js keeps native
+   * history.pushState in sync with its router — then load the page in a transition: the current page stays
+   * until the new one is ready and a slim bar shows progress. replace() keeps one history entry, so Back works normally.
    * Ctrl / Cmd / middle clicks still open a new tab as usual.
    */
   const go = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
@@ -104,8 +114,9 @@ export function AppFrame({ user, badges = {}, children }: { user: FrameUser; bad
     if (href === window.location.pathname) return;
     e.preventDefault();
     window.history.pushState(null, "", href);
-    router.replace(href);
+    startNav(() => router.replace(href));
   };
+  const [navPending, startNav] = useTransition();
   const [open, setOpen] = useState(false);
   const sections = navFor(user.role);
 
@@ -125,8 +136,12 @@ export function AppFrame({ user, badges = {}, children }: { user: FrameUser; bad
     .map((s) => s[0]!.toUpperCase())
     .join("");
 
-  const count = (n?: number, className = "") =>
-    n ? <span className={`grid min-w-5 place-items-center rounded-full bg-red-600 px-1.5 text-[11px] font-bold leading-5 text-white ${className}`}>{n}</span> : null;
+  const count = (key: string | undefined, className = "") =>
+    key ? (
+      <Suspense fallback={null}>
+        <BadgeCount badges={badges} k={key} className={className} />
+      </Suspense>
+    ) : null;
 
   const avatar = (size: string) => (
     <span className={`grid shrink-0 place-items-center rounded-full bg-brand-soft text-sm font-bold text-brand ${size}`} aria-hidden="true">
@@ -170,7 +185,7 @@ export function AppFrame({ user, badges = {}, children }: { user: FrameUser; bad
                   >
                     <i.icon className="size-[18px] shrink-0" />
                     <span className="flex-1">{i.label}</span>
-                    {count(i.badge ? badges[i.badge] : 0, on ? "bg-on-brand! text-brand!" : "")}
+                    {count(i.badge, on ? "bg-on-brand! text-brand!" : "")}
                   </Link>
                 </li>
               );
@@ -183,6 +198,9 @@ export function AppFrame({ user, badges = {}, children }: { user: FrameUser; bad
 
   return (
     <div className="bg-mesh min-h-dvh">
+      <Suspense fallback={null}>
+        <NavProgress pending={navPending} />
+      </Suspense>
       {/* Top bar */}
       <header className="sticky top-0 z-30 h-16 border-b border-line bg-bg/85 backdrop-blur-lg">
         <div className="flex h-full items-center justify-between gap-3 px-3 sm:px-5">
@@ -225,7 +243,6 @@ export function AppFrame({ user, badges = {}, children }: { user: FrameUser; bad
               <div key={si} className={si > 0 ? "mt-1 border-t border-line pt-2" : ""}>
                 {s.items.map((i) => {
                   const on = isActive(i);
-                  const n = i.badge ? badges[i.badge] : 0;
                   return (
                     <Link
                       key={i.href}
@@ -239,7 +256,7 @@ export function AppFrame({ user, badges = {}, children }: { user: FrameUser; bad
                     >
                       <i.icon className="size-5" />
                       <span className="text-[11px] font-semibold leading-tight">{i.short ?? i.label}</span>
-                      {count(n, "absolute right-1.5 top-1")}
+                      {count(i.badge, "absolute right-1.5 top-1")}
                     </Link>
                   );
                 })}
