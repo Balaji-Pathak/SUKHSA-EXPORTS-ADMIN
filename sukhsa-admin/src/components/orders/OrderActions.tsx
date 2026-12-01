@@ -2,7 +2,7 @@
 
 import { useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Check, ClipboardCopy, Link2, Trash2, Undo2 } from "lucide-react";
+import { BookmarkPlus, Check, ClipboardCopy, Link2, Trash2, Undo2 } from "lucide-react";
 import { btn } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
@@ -82,6 +82,42 @@ export function DeleteOrderButton({ orderId, orderNo, redirectTo }: { orderId: s
   return (
     <button type="button" disabled={pending} onClick={() => void remove()} className={`${btn.ghost} text-red-600`}>
       <Trash2 className="size-3.5" /> Delete
+    </button>
+  );
+}
+
+/**
+ * Save one product of an existing order as a reusable model (e.g. to repeat last month's order).
+ * Takes the product's Size, Plate, Variant and specifications; never Quantity, Color or Brand.
+ */
+export function SaveItemAsModel({ item, orderNo, n }: { item: { size: string; plate: string; variant?: string | null } & Record<"angle" | "khuta" | "pulley" | "stone" | "belt" | "shaft" | "handi" | "hoper", string>; orderNo: string; n: number }) {
+  const router = useRouter();
+  const [pending, run] = useTransition();
+  const code = [item.size, item.plate.replace(/\s+/g, ""), item.variant].filter(Boolean).join(" ").toUpperCase();
+  const save = async () => {
+    const ok = await confirmDialog({
+      title: `Save model ${code}?`,
+      message: `From ${orderNo}, product ${n}: its Size, Plate, Variant and specifications become a model you can pick in new orders. Quantity, Color and Brand are not saved.`,
+      confirmLabel: "Save model",
+    });
+    if (!ok) return;
+    run(async () => {
+      try {
+        const keys = ["angle", "khuta", "pulley", "stone", "belt", "shaft", "handi", "hoper"] as const;
+        await api("/api/v1/product-models", {
+          method: "POST",
+          body: { from: "order", size: item.size, plate: item.plate, variant: item.variant ?? "", specs: Object.fromEntries(keys.map((k) => [k, [item[k]]])) },
+        });
+        toast(`Model ${code} saved. Pick it under "Select existing model" in new orders.`);
+        router.refresh();
+      } catch (e) {
+        toast((e as Error).message, "error");
+      }
+    });
+  };
+  return (
+    <button type="button" disabled={pending} onClick={() => void save()} className={`${btn.ghost} whitespace-nowrap`} title="Save this product as a reusable model">
+      <BookmarkPlus className="size-3.5" /> {pending ? "Saving…" : "Save as Model"}
     </button>
   );
 }

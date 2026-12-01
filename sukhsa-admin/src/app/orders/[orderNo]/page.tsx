@@ -9,7 +9,7 @@ import { orderDescription, variantLabel } from "@/lib/orders/fields";
 import type { OrderItem } from "@/lib/schema";
 import { Badge, Card } from "@/components/ui/ui";
 import { DueBadge, OrderStatus, fmtDate, fmtDay } from "@/components/orders/OrderUi";
-import { CopyOrderText, DeleteOrderButton, DeliveredToggle } from "@/components/orders/OrderActions";
+import { CopyOrderText, DeleteOrderButton, DeliveredToggle, SaveItemAsModel } from "@/components/orders/OrderActions";
 
 export const dynamic = "force-dynamic";
 
@@ -109,7 +109,11 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
                   {it.modelCode && <div className="mt-0.5"><Badge tone="blue">Saved model</Badge></div>}
                 </div>
               </div>
-              <DeliveredToggle orderId={String(o._id)} itemId={it.id} delivered={it.delivered} label={`${o.orderNo} product ${i + 1}`} />
+              <div className="flex flex-wrap items-center justify-end gap-1">
+                {/* A product already made from a saved model is that model: nothing new to save */}
+                {!it.modelCode && <SaveItemAsModel item={it} orderNo={o.orderNo} n={i + 1} />}
+                <DeliveredToggle orderId={String(o._id)} itemId={it.id} delivered={it.delivered} label={`${o.orderNo} product ${i + 1}`} />
+              </div>
             </div>
 
             {/* the three things people look for first */}
