@@ -23,9 +23,11 @@ export interface ModelOption {
 type Draft = Record<ChoiceKey, string> & { key: number; mode: "model" | "new"; modelId: string; variant: string; glass: string; specialRequirements: string; quantity: string; expectedDelivery: string; note: string };
 type Errors = Record<string, string>;
 
+// Keys for products added in the browser. The first product always uses key 0, so the server-rendered HTML
+// and the browser match (a module-level counter keeps counting on the server across page loads).
 let nextKey = 1;
 const blankSpecs = () => Object.fromEntries(CHOICE_FIELDS.map((f) => [f.key, ""])) as Record<ChoiceKey, string>;
-const emptyProduct = (mode: Draft["mode"]): Draft => ({ key: nextKey++, mode, modelId: "", ...blankSpecs(), variant: "", glass: "", specialRequirements: "", quantity: "", expectedDelivery: "", note: "" });
+const emptyProduct = (mode: Draft["mode"], key = nextKey++): Draft => ({ key, mode, modelId: "", ...blankSpecs(), variant: "", glass: "", specialRequirements: "", quantity: "", expectedDelivery: "", note: "" });
 
 const OTHER = "__other__";
 const req = <span className="text-red-600">*</span>;
@@ -106,7 +108,7 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
   const [address, setAddress] = useState("");
   const [email, setEmail] = useState("");
   const [website, setWebsite] = useState(""); // hidden spam trap
-  const [items, setItems] = useState<Draft[]>(() => [emptyProduct("model")]);
+  const [items, setItems] = useState<Draft[]>(() => [emptyProduct("model", 0)]);
   const [errors, setErrors] = useState<Errors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -326,10 +328,6 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
               <input type="number" inputMode="numeric" min={1} max={QTY_MAX} step={1} value={p.quantity} onChange={(e) => setItem(i, "quantity", e.target.value)} placeholder="e.g. 25" className={`${field.input} ${err(`items.${i}.quantity`) ? "border-red-400" : ""}`} aria-invalid={!!err(`items.${i}.quantity`)} />
               <Err msg={err(`items.${i}.quantity`)} />
             </label>
-            {m && pulleyPerOrder(m.size) && (
-              // BT models don't save a pulley: chosen here, like Color and Brand
-              <Choice key={`pulley-${p.key}-${m.id}`} id={`p${p.key}-pulley`} label="Pulley" options={optionsFor("pulley", m.size)} value={p.pulley} onChange={(v) => setItem(i, "pulley", v)} error={err(`items.${i}.pulley`)} />
-            )}
             <Choice id={`p${p.key}-color`} label="Color" options={fieldOf("color").options} value={p.color} onChange={(v) => setItem(i, "color", v)} error={err(`items.${i}.color`)} />
             <Choice key={`brand-${p.key}`} id={`p${p.key}-brand`} label="Brand" options={fieldOf("brand").options} allowOther value={p.brand} onChange={(v) => setItem(i, "brand", v)} error={err(`items.${i}.brand`)} />
           </>
@@ -406,7 +404,21 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
                     <div className="rounded-xl border border-line bg-surface-2/40 p-4">
                       <div className="mb-3 text-xs font-semibold uppercase tracking-wider text-ink-faint">Specifications from {m.code}</div>
                       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                        {MODEL_SPEC_KEYS.filter((k) => !(k === "pulley" && pulleyPerOrder(m.size)) && !(m.specs[k].length === 1 && m.specs[k][0] === NA)).map((k) =>
+                        {isBT(m.size) ? (
+                          // BT (chakki): every applicable specification can be chosen; the model's values are pre-filled.
+                          MODEL_SPEC_KEYS.filter((k) => !(m.specs[k].length === 1 && m.specs[k][0] === NA)).map((k) => (
+                            <Choice
+                              key={`${p.key}-${m.id}-${k}`}
+                              id={`p${p.key}-${k}`}
+                              label={fieldOf(k).label}
+                              options={optionsFor(k, m.size).filter((o) => o !== NA)}
+                              value={p[k]}
+                              onChange={(v) => setItem(i, k, v)}
+                              error={err(`items.${i}.${k}`)}
+                              hint={m.specs[k].length ? `Model: ${m.specs[k].join(" / ")}` : undefined}
+                            />
+                          ))
+                        ) : MODEL_SPEC_KEYS.filter((k) => !(m.specs[k].length === 1 && m.specs[k][0] === NA)).map((k) =>
                           EDITABLE_MODEL_SPECS.includes(k) ? (
                             // Belt: the model's belt is filled in, but any belt can be chosen
                             <Choice key={`${p.key}-${m.id}-${k}`} id={`p${p.key}-${k}`} label={fieldOf(k).label} options={optionsFor(k, m.size)} value={p[k]} onChange={(v) => setItem(i, k, v)} error={err(`items.${i}.${k}`)} hint={`Model: ${m.specs[k].join(" / ")} · can be changed`} />

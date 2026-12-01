@@ -80,9 +80,9 @@ export const BT_PATTA_PULLEYS = ['10" PATTA PULLEY', '12" PATTA PULLEY', '14" PA
 export const BT_VBELT_PULLEYS = ['10" 2 B', '10" 2 C', '12" 2 B', '12" 3 C'];
 export const btPulleys = (size?: string | null) => (["16BT", "18BT"].includes((size ?? "").trim().toUpperCase()) ? [...BT_PATTA_PULLEYS, ...BT_VBELT_PULLEYS] : BT_PATTA_PULLEYS);
 
-/** A field's options for a size: N/A only for BT; BT sizes get their own pulley list. */
+/** A field's options for a size: N/A only for BT. Pulley: the full list for every size (same as a fresh product). */
 export const optionsFor = (k: ChoiceKey, size?: string | null) =>
-  k === "pulley" && isBT(size) ? btPulleys(size) : NA_FIELDS.includes(k) && !isBT(size) ? fieldOf(k).options.filter((o) => o !== NA) : fieldOf(k).options;
+  NA_FIELDS.includes(k) && !isBT(size) ? fieldOf(k).options.filter((o) => o !== NA) : fieldOf(k).options;
 /** BT models don't save a pulley: it is picked in each order from the size's pulleys. */
 export const pulleyPerOrder = (size?: string | null) => isBT(size);
 

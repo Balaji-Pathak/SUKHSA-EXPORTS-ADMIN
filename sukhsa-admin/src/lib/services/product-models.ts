@@ -4,7 +4,7 @@ import { z } from "zod";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, INDEXES, type ProductModel } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
-import { EDITABLE_MODEL_SPECS, GLASS_OPTIONS, MODEL_SPEC_KEYS, NA, NA_FIELDS, SINGLE_VALUE_SPECS, btPulleys, isBT, pulleyPerOrder, VARIANT_CODES, fieldOf, modelCode, type ModelSpecKey } from "@/lib/orders/fields";
+import { EDITABLE_MODEL_SPECS, GLASS_OPTIONS, MODEL_SPEC_KEYS, NA, NA_FIELDS, SINGLE_VALUE_SPECS, isBT, pulleyPerOrder, VARIANT_CODES, fieldOf, modelCode, type ModelSpecKey } from "@/lib/orders/fields";
 import { SHEET_MODELS } from "@/lib/orders/sheet-models";
 import { logChange } from "./audit";
 
@@ -141,8 +141,12 @@ export async function checkAgainstModel(i: number, item: Record<string, unknown>
   if (item.plate !== m.plate) wrong.push({ field: `items.${i}.plate`, message: `Model ${m.code} has plate ${m.plate}` });
   if ((item.glass || "") !== (m.glass || "")) wrong.push({ field: `items.${i}.glass`, message: `Model ${m.code} has glass ${m.glass || "none"}` });
   if ((item.variant ?? "") !== m.variant) wrong.push({ field: `items.${i}.variant`, message: `Model ${m.code} is variant ${m.variant || "none"}` });
-  // BT models: the pulley is chosen in the order, from that size's pulleys.
-  if (pulleyPerOrder(m.size) && !btPulleys(m.size).includes(String(item.pulley))) wrong.push({ field: `items.${i}.pulley`, message: `For ${m.size}: ${btPulleys(m.size).join(", ")}` });
+  // BT (chakki) models: Size, Plate and Glass come from the model; every other specification is chosen in the
+  // order from the full option lists (checked by the order's own rules).
+  if (isBT(m.size)) {
+    if (wrong.length) throw new ApiError(400, `Product ${i + 1} doesn't match model ${m.code}`, wrong);
+    return m.code;
+  }
   // Belt comes from the model but the customer may change it (any listed belt is accepted).
   for (const k of MODEL_SPEC_KEYS)
     if (!EDITABLE_MODEL_SPECS.includes(k) && !(k === "pulley" && pulleyPerOrder(m.size)) && !m.specs[k].includes(String(item[k]))) wrong.push({ field: `items.${i}.${k}`, message: `For ${m.code}: ${m.specs[k].join(" or ")}` });

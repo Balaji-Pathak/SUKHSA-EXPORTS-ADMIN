@@ -6,7 +6,7 @@ import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, INDEXES, type Order, type OrderItem } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { DATE_RE, todayIST } from "@/lib/dates";
-import { CHOICE_FIELDS, GLASS_OPTIONS, MAX_PRODUCTS, NA, NA_FIELDS, QTY_MAX, VARIANT_CODES, btPulleys, isBT, type ChoiceKey } from "@/lib/orders/fields";
+import { CHOICE_FIELDS, GLASS_OPTIONS, MAX_PRODUCTS, NA, NA_FIELDS, QTY_MAX, VARIANT_CODES, isBT, type ChoiceKey } from "@/lib/orders/fields";
 import { logChange } from "./audit";
 import { checkAgainstModel } from "./product-models";
 import { notifyRoles } from "./notifications";
@@ -46,7 +46,6 @@ export const productInput = z.object({
   // BT products need Glass (40MM / 60MM); others have none. "N/A" (Angle, Khuta, Belt) is only for BT.
   if (isBT(p.size) && !GLASS_OPTIONS.includes(p.glass ?? "")) ctx.addIssue({ code: "custom", path: ["glass"], message: `Choose glass (${GLASS_OPTIONS.join(" or ")})` });
   if (!isBT(p.size) && p.glass) ctx.addIssue({ code: "custom", path: ["glass"], message: "Glass is only for BT sizes" });
-  if (isBT(p.size) && p.pulley && !btPulleys(p.size).includes(p.pulley)) ctx.addIssue({ code: "custom", path: ["pulley"], message: `For ${p.size}: ${btPulleys(p.size).join(", ")}` });
   for (const k of NA_FIELDS) if (!isBT(p.size) && p[k] === NA) ctx.addIssue({ code: "custom", path: [k], message: "N/A is only for BT sizes" });
 });
 

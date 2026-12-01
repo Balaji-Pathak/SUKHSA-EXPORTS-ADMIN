@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
-import { Boxes } from "lucide-react";
+import Link from "next/link";
+import { Boxes, Search, X } from "lucide-react";
 import { auth } from "@/auth";
 import { listModels } from "@/lib/services/product-models";
 import { MODEL_SPEC_KEYS, fieldOf, variantLabel } from "@/lib/orders/fields";
 import type { ProductModel } from "@/lib/schema";
-import { Badge, Card, EmptyState, PageHeader } from "@/components/ui/ui";
+import { Badge, Card, EmptyState, PageHeader, field } from "@/components/ui/ui";
 import { OrdersTabs } from "@/components/orders/OrderUi";
 import { DeleteModelButton, ImportSheetModelsButton, ModelEditorButton } from "@/components/orders/ModelEditor";
 
@@ -14,8 +15,13 @@ export const dynamic = "force-dynamic";
 const SOURCE = { sheet: "Product sheet", order: "Saved from an order", manual: "Added here" } as const;
 
 /** Saved product models (templates), grouped by size. Admin / CEO add, edit and delete them. */
-export default async function ProductModelsPage() {
-  const [models, session] = await Promise.all([listModels(), auth()]);
+export default async function ProductModelsPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
+  const q = ((await searchParams).q ?? "").trim();
+  const [all, session] = await Promise.all([listModels(), auth()]);
+  // Search by model name: spaces and case don't matter ("16bt 8mm", "14JT6MM", "glass 60"); every word must match.
+  const squash = (t: string) => t.toUpperCase().replace(/\s+/g, "");
+  const words = q.split(/\s+/).filter(Boolean).map(squash);
+  const models = words.length ? all.filter((m) => words.every((w) => squash(`${m.code} ${m.size} ${m.plate} ${m.glass ?? ""}`).includes(w))) : all;
   const canManage = session?.user?.role === "admin" || session?.user?.role === "super_admin";
   const bySize = new Map<string, ProductModel[]>();
   for (const m of models) bySize.set(m.size, [...(bySize.get(m.size) ?? []), m]);
@@ -29,7 +35,24 @@ export default async function ProductModelsPage() {
       />
       <OrdersTabs active="models" />
 
-      {models.length === 0 ? (
+      <div className="flex flex-wrap items-center gap-3">
+        <form className="relative w-full max-w-sm" action="/orders/models">
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-faint" />
+          <input name="q" defaultValue={q} placeholder="Search model, e.g. 16BT 8MM or 14JT 6MM H" className={`${field.input} pl-9`} autoComplete="off" />
+        </form>
+        <span className="text-xs text-ink-faint">{q ? `${models.length} of ${all.length} models` : `${all.length} models`}</span>
+        {q && (
+          <Link href="/orders/models" className="inline-flex items-center gap-1 text-xs font-semibold text-brand hover:underline">
+            <X className="size-3.5" /> Clear search
+          </Link>
+        )}
+      </div>
+
+      {q && models.length === 0 ? (
+        <Card>
+          <EmptyState icon={Search} title={`No model matches "${q}"`}>Try fewer words, e.g. just the size (16BT) or size and plate (16BT 8MM).</EmptyState>
+        </Card>
+      ) : models.length === 0 ? (
         <Card>
           <EmptyState icon={Boxes} title="No product models yet">
             {canManage ? "Add the models from the product sheet with one click, create one here, or use Save as Model in the order form." : "Admin or the CEO can add models. Staff can also use Save as Model in the order form."}
