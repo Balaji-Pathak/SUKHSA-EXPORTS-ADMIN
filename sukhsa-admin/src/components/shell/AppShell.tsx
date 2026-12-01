@@ -8,17 +8,23 @@ import { AppFrame } from "./AppFrame";
 /** Server wrapper: adds live menu badges (e.g. payroll waiting for the CEO) to the shared layout. */
 export async function AppShell({ user, children }: { user: { name?: string | null; email?: string | null; role: AppRole }; children: ReactNode }) {
   const badges: Record<string, number> = {};
-  if (user.role === "super_admin" || user.role === "admin") {
+  if (user.role !== "guard") {
+    // The menu badges, counted in parallel (one round trip instead of two in a row).
     const db = await getDb();
     const runs = db.collection<PayrollRun>(COLLECTIONS.payrollRuns);
-    if (user.role === "super_admin") badges.approvals = await runs.countDocuments({ status: "submitted" });
-    // Admin: months the CEO sent back, or approved and waiting to be paid.
-    else badges.payroll = await runs.countDocuments({ status: { $in: ["rejected", "approved"] } });
-  }
-  if (user.role === "super_admin" || user.role === "admin" || user.role === "supervisor") {
-    // Orders with a product past its expected delivery date (its earliest pending date is before today).
-    const db = await getDb();
-    badges.orders = await db.collection<Order>(COLLECTIONS.orders).countDocuments({ nextDelivery: { $lt: todayIST() } });
+    const [payroll, orders] = await Promise.all([
+      user.role === "super_admin"
+        ? runs.countDocuments({ status: "submitted" })
+        : user.role === "admin"
+          ? // Admin: months the CEO sent back, or approved and waiting to be paid.
+            runs.countDocuments({ status: { $in: ["rejected", "approved"] } })
+          : Promise.resolve(0),
+      // Orders with a product past its expected delivery date (its earliest pending date is before today).
+      db.collection<Order>(COLLECTIONS.orders).countDocuments({ nextDelivery: { $lt: todayIST() } }),
+    ]);
+    if (user.role === "super_admin") badges.approvals = payroll;
+    if (user.role === "admin") badges.payroll = payroll;
+    badges.orders = orders;
   }
   return (
     <AppFrame user={{ name: user.name, email: user.email, role: user.role }} badges={badges}>

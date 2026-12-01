@@ -147,7 +147,7 @@ input::-webkit-calendar-picker-indicator:hover { opacity: 1; }
   50% { translate: 0 -10px; }
 }
 @keyframes rise {
-  from { opacity: 0; transform: translateY(14px); }
+  from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: none; }
 }
 .animate-float { animation: float 6s ease-in-out infinite; }
@@ -158,7 +158,7 @@ input::-webkit-calendar-picker-indicator:hover { opacity: 1; }
 
 @keyframes slide-in { from { transform: translateX(-100%); } to { transform: none; } }
 .animate-slide-in { animation: slide-in 0.22s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
-.animate-rise { animation: rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.animate-rise { animation: rise 0.25s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 
 @media (prefers-reduced-motion: reduce) {
   .cube, .animate-float, .animate-rise { animation: none !important; }

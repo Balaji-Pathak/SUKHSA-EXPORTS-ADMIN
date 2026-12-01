@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   BadgeCheck,
@@ -94,6 +94,19 @@ export interface FrameUser {
  */
 export function AppFrame({ user, badges = {}, children }: { user: FrameUser; badges?: Record<string, number>; children: ReactNode }) {
   const path = usePathname();
+  const router = useRouter();
+  /**
+   * Menu click: change the address bar at once (Next.js keeps native history.pushState in sync with its router),
+   * then load the page. replace() keeps one history entry, so Back still works normally.
+   * Ctrl / Cmd / middle clicks still open a new tab as usual.
+   */
+  const go = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (href === window.location.pathname) return;
+    e.preventDefault();
+    window.history.pushState(null, "", href);
+    router.replace(href);
+  };
   const [open, setOpen] = useState(false);
   const sections = navFor(user.role);
 
@@ -150,6 +163,7 @@ export function AppFrame({ user, badges = {}, children }: { user: FrameUser; bad
                 <li key={i.href}>
                   <Link
                     href={i.href}
+                    onClick={(e) => go(e, i.href)}
                     aria-current={on ? "page" : undefined}
                     className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${
                       on ? "bg-brand text-on-brand shadow-sm" : "text-ink-soft hover:bg-surface-2 hover:text-ink"
@@ -217,6 +231,7 @@ export function AppFrame({ user, badges = {}, children }: { user: FrameUser; bad
                     <Link
                       key={i.href}
                       href={i.href}
+                      onClick={(e) => go(e, i.href)}
                       title={i.label}
                       aria-current={on ? "page" : undefined}
                       className={`relative mb-1 flex flex-col items-center gap-1 rounded-xl px-1 py-2.5 text-center transition ${

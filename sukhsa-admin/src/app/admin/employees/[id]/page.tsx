@@ -14,6 +14,7 @@ import { EditAttendance } from "@/components/admin/AttendanceDialog";
 import { FillAttendance } from "@/components/admin/FillAttendance";
 import { AuditList } from "@/components/admin/AuditList";
 import { openSheetHref } from "@/lib/sheet-link";
+import { BuildEmployeeSheet } from "@/components/admin/BuildEmployeeSheet";
 
 export const metadata: Metadata = { title: "Employee · Sukhsa Exports Admin" };
 
@@ -44,6 +45,10 @@ export default async function EmployeePage({ params, searchParams }: { params: P
   const notes = ((await getRun(month))?.remarks ?? []).filter((r) => r.employeeId === id && r.status === "open");
   const totalRecords = sheet.months.reduce((s, x) => s + x.entries, 0);
   const changes = [...history, ...thekaHistory].sort((a, b) => +new Date(b.at) - +new Date(a.at)).slice(0, 20);
+
+  // The employee's Google Sheet (one spreadsheet: Summary + a tab per month) and which months it has.
+  const gs = (e as { sheets?: { googleUrl?: string; googleTabs?: Record<string, number> } }).sheets;
+  const gSheet = { url: gs?.googleUrl ?? null, tabs: gs?.googleTabs ?? {} };
 
   return (
     <div className="animate-rise space-y-6">
@@ -91,6 +96,7 @@ export default async function EmployeePage({ params, searchParams }: { params: P
                   <th className={table.thNum}>Theka</th>
                   <th className={table.thNum}>Net normal (H)</th>
                   <th className={table.thNum}>Net payable</th>
+                  <th className={table.th}>Google Sheet</th>
                   <th className={table.th} />
                 </tr>
               </thead>
@@ -107,6 +113,17 @@ export default async function EmployeePage({ params, searchParams }: { params: P
                     <td className={table.num}>{s.thekaHours ? `−${s.thekaHours.toFixed(2)}h` : "—"}</td>
                     <td className={table.num}>{h2(s.normalHours)}</td>
                     <td className={table.num}><b>{fmtRupees(s.payableAmount)}</b></td>
+                    <td className={table.td}>
+                      {gSheet.url && gSheet.tabs[s.month] !== undefined ? (
+                        <a href={openSheetHref(`${gSheet.url}#gid=${gSheet.tabs[s.month]}`)} target="_blank" rel="noreferrer" className={`${btn.ghost} text-brand`}>
+                          <ExternalLink className="size-3.5" /> Open sheet
+                        </a>
+                      ) : s.entries > 0 ? (
+                        <BuildEmployeeSheet employeeId={id} />
+                      ) : (
+                        <span className="text-xs text-ink-faint">—</span>
+                      )}
+                    </td>
                     <td className={`${table.td} text-right`}>
                       <Link href={`/admin/employees/${id}?month=${s.month}`} className={btn.ghost}>View days</Link>
                     </td>
@@ -148,10 +165,12 @@ export default async function EmployeePage({ params, searchParams }: { params: P
           <a href={`/api/v1/exports?kind=employee&employeeId=${id}&format=xlsx`} className={btn.secondary} title="Excel workbook: summary + a tab per month">
             <FileSpreadsheet className="size-4" /> Excel
           </a>
-          {(e as { sheets?: { googleUrl?: string } }).sheets?.googleUrl && (
-            <a href={openSheetHref((e as { sheets?: { googleUrl?: string } }).sheets!.googleUrl!)} target="_blank" rel="noreferrer" className={btn.secondary}>
+          {gSheet.url ? (
+            <a href={openSheetHref(gSheet.url)} target="_blank" rel="noreferrer" className={btn.secondary} title="The employee's Google Sheet: Summary of all months + a tab per month">
               <ExternalLink className="size-4" /> Google Sheet
             </a>
+          ) : (
+            sheet.months.length > 0 && <BuildEmployeeSheet employeeId={id} label="Build Google Sheet" compact={false} />
           )}
           {e.active && !lock && (
             <FillAttendance

@@ -63,7 +63,7 @@ async function getMeta(id: string): Promise<SpreadsheetMeta | null> {
 }
 
 /** Write a whole workbook into a spreadsheet (creating it if needed). Returns its id and link. */
-async function writeWorkbook(wb: Workbook, existingId: string | null | undefined, shareWith: string[]): Promise<{ id: string; url: string; created: boolean }> {
+async function writeWorkbook(wb: Workbook, existingId: string | null | undefined, shareWith: string[]): Promise<{ id: string; url: string; created: boolean; tabIds: Record<string, number> }> {
   let meta = existingId ? await getMeta(existingId) : null;
   const created = !meta;
   if (!meta) {
@@ -161,7 +161,7 @@ async function writeWorkbook(wb: Workbook, existingId: string | null | undefined
   if (extra !== undefined && !wb.tabs.some((t) => t.name === "Sheet1")) fmt.push({ deleteSheet: { sheetId: extra } });
   await gfetch(`${SHEETS}/${id}:batchUpdate`, { body: { requests: fmt } });
 
-  return { id, url: meta.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${id}/edit`, created };
+  return { id, url: meta.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${id}/edit`, created, tabIds: Object.fromEntries(have) };
 }
 
 const DRIVE = "https://www.googleapis.com/drive/v3/files";
@@ -203,7 +203,8 @@ export async function grantOpenAccess(url: string, actor: Actor): Promise<string
   if (!ours) throw new ApiError(404, "That sheet isn't one of the panel's sheets");
   const owner = (await connectedEmail())?.toLowerCase();
   if (actor.email && actor.email.toLowerCase() !== owner) await ensureAccess(id, [actor.email]);
-  return `https://docs.google.com/spreadsheets/d/${id}/edit`;
+  const gid = /[#&?]gid=(\d+)/.exec(url)?.[1];
+  return `https://docs.google.com/spreadsheets/d/${id}/edit${gid ? `#gid=${gid}` : ""}`;
 }
 
 /**
@@ -413,7 +414,15 @@ export async function syncEmployee(employeeId: string, actor: Actor, opts: { for
   const res = await writeWorkbook(wb, prev, await adminEmails(await connectedEmail()));
   await db.collection<Employee>(COLLECTIONS.employees).updateOne(
     { _id: employeeId },
-    { $set: { "sheets.googleId": res.id, "sheets.googleUrl": res.url, "sheets.googleSyncedAt": new Date() } as never },
+    {
+      $set: {
+        "sheets.googleId": res.id,
+        "sheets.googleUrl": res.url,
+        "sheets.googleSyncedAt": new Date(),
+        // month ("2026-10") -> tab id, so each month can be opened directly and "built" months are known
+        "sheets.googleTabs": Object.fromEntries(Object.entries(res.tabIds).filter(([name]) => /^\d{4}-\d{2}$/.test(name))),
+      } as never,
+    },
   );
   if (res.created) await logChange(actor, { action: "sheets.sync", entity: "employee", entityId: employeeId, changes: { sheet: { from: null, to: wb.title } } });
   return { skipped: false as const, ...res, title: wb.title, tabs: wb.tabs.length };
