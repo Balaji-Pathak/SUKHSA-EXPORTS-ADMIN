@@ -4,7 +4,7 @@ The same code runs as two sites. Every push to `main` builds and deploys **both*
 
 | | Sukhsa Exports | Sarvottam |
 |---|---|---|
-| Site | admin.sukhsa.in | sarvottam-admin.sukhsa.in |
+| Site | admin.sukhsa.in | ses-admin.sukhsa.in |
 | Vercel project | existing project | new project, same GitHub repo, same `main` branch |
 | `NEXT_PUBLIC_COMPANY_ID` | `sukhsa` (or not set) | `sarvottam` |
 | `MONGODB_DB` | `sukhsa_central` | `sarvottam_central` |
@@ -49,18 +49,18 @@ Environment variables (Production):
 | `MONGODB_DB` | `sarvottam_central` |
 | `AUTH_SECRET` | a **new** random value (`npx auth secret`). Never reuse Sukhsa's. |
 | `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET` | same as Sukhsa's |
-| `AUTH_URL` | `https://sarvottam-admin.sukhsa.in` (if Sukhsa's project sets `AUTH_URL`, set this too) |
+| `AUTH_URL` | `https://ses-admin.sukhsa.in` (if Sukhsa's project sets `AUTH_URL`, set this too) |
 
 Copy any other variable the Sukhsa project has, except the database name, `AUTH_SECRET` and the Firebase or migration ones.
 
-The region comes from `vercel.json` (Mumbai, `bom1`). Then Settings → Domains → add `sarvottam-admin.sukhsa.in` and create the DNS record Vercel shows.
+The region comes from `vercel.json` (Mumbai, `bom1`). Then Settings → Domains → add `ses-admin.sukhsa.in` and create the DNS record Vercel shows.
 
 ### 4. Google Cloud: allow the new address
 Google Cloud Console → APIs & Services → Credentials → the OAuth client Sukhsa uses:
-- Authorized JavaScript origins: add `https://sarvottam-admin.sukhsa.in`
+- Authorized JavaScript origins: add `https://ses-admin.sukhsa.in`
 - Authorized redirect URIs: add
-  - `https://sarvottam-admin.sukhsa.in/api/auth/callback/google` (sign-in)
-  - `https://sarvottam-admin.sukhsa.in/api/google/callback` (Google Sheets connection)
+  - `https://ses-admin.sukhsa.in/api/auth/callback/google` (sign-in)
+  - `https://ses-admin.sukhsa.in/api/google/callback` (Google Sheets connection)
 
 Also check OAuth consent screen → Publishing status is **In production**. In "Testing", Sheets connections expire every 7 days.
 

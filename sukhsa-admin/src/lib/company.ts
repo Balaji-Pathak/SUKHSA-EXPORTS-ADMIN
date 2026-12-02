@@ -42,7 +42,7 @@ export const COMPANIES: Record<CompanyId, Company> = {
     name: "Sarvottam",
     shortName: "Sarvottam",
     category: { permanent: "Sarvottam Permanent", temporary: "Sarvottam Temporary" },
-    domain: "sarvottam-admin.sukhsa.in",
+    domain: "ses-admin.sukhsa.in",
   },
 };
 
