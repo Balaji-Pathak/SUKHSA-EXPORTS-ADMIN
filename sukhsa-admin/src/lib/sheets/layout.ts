@@ -6,6 +6,7 @@ import { calculateStatutory, countPayDays, dayPayable } from "@/lib/payroll";
 import { employeeSheet } from "@/lib/services/employee-sheet";
 import { STATUS_LABEL } from "@/lib/services/locks";
 import { currentMonthIST, monthLabel } from "@/lib/dates";
+import { COMPANY } from "@/lib/company";
 
 /**
  * One definition of every sheet the system produces. Excel, CSV and Google Sheets are all
@@ -40,10 +41,10 @@ export interface Workbook {
   tabs: SheetTab[];
 }
 
-const CATEGORY = { permanent: "Sukhsa Export Permanent", temporary: "Sukhsa Export Temporary" } as const;
+const CATEGORY = COMPANY.category;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const generated = () =>
-  `Generated ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} (IST) · Sukhsa Exports Admin`;
+  `Generated ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} (IST) · ${COMPANY.name} Admin`;
 
 /** Months that have attendance or Theka, newest first (always includes the current month). */
 export async function monthsWithData(employeeId?: string): Promise<string[]> {
@@ -110,7 +111,7 @@ export async function megaMonthTab(month: string, category?: "permanent" | "temp
   return {
     name: month,
     title: [
-      `Sukhsa Exports · ${category ? CATEGORY[category] : "All employees"} · ${p.label}`,
+      `${COMPANY.name} · ${category ? CATEGORY[category] : "All employees"} · ${p.label}`,
       `Payroll status: ${STATUS_LABEL[p.run.status]} · Payable = (Working − Theka) × Rate${withPf ? ` · PF/ESI Amount = Basic × Days Worked (Mon–Sat, full or short) ÷ ${p.rows[0]?.daysInMonth ?? ""} · In-hand = Net Payable − PF − ESI` : ""}`,
       generated(),
     ],
@@ -146,7 +147,7 @@ export async function employeesTab(category?: "permanent" | "temporary"): Promis
   const emps = await db.collection<Employee>(COLLECTIONS.employees).find(filter).sort({ empCode: 1 }).toArray();
   return {
     name: "Employees",
-    title: [`Sukhsa Exports · Employee directory · ${category ? CATEGORY[category] : "All employees"}`, generated()],
+    title: [`${COMPANY.name} · Employee directory · ${category ? CATEGORY[category] : "All employees"}`, generated()],
     columns: [
       { header: "Employee ID", kind: "text", width: 12 },
       { header: "Employee Name", kind: "text", width: 26 },
@@ -197,7 +198,7 @@ export async function pfEsiTab(month: string, category?: "permanent" | "temporar
   return {
     name: `Payroll ${month}`,
     title: [
-      `Sukhsa Exports · Payroll of ${p.label} · ${category ? CATEGORY[category] : "All employees"}`,
+      `${COMPANY.name} · Payroll of ${p.label} · ${category ? CATEGORY[category] : "All employees"}`,
       `Total Days = days worked Mon–Sat (full or short) · Amount = Minimum Wages × Total Days ÷ ${dim} (month without Sundays) · ESI 0.75% · PF 12% · In-hand = Net Payable − PF − ESI · Payroll ${STATUS_LABEL[p.run.status]}`,
       generated(),
     ],
@@ -220,7 +221,7 @@ export async function pfEsiWorkbook(months?: string[], category?: "permanent" | 
   const list = months?.length ? months : await monthsWithData();
   const tabs: SheetTab[] = [];
   for (const m of list) tabs.push(await pfEsiTab(m, category));
-  return { title: `Sukhsa Exports · Payroll · ${category ? CATEGORY[category] : "All employees"}`, tabs };
+  return { title: `${COMPANY.name} · Payroll · ${category ? CATEGORY[category] : "All employees"}`, tabs };
 }
 
 /** The mega workbook: a tab per month (newest first; PF / ESI are columns of it) + Employees. */
@@ -229,7 +230,7 @@ export async function megaWorkbook(opts: { months?: string[]; category?: "perman
   const tabs: SheetTab[] = [];
   for (const m of months) tabs.push(await megaMonthTab(m, opts.category));
   tabs.push(await employeesTab(opts.category));
-  return { title: `Sukhsa Exports · ${opts.category ? CATEGORY[opts.category] : "All employees"} · Master Attendance`, tabs };
+  return { title: `${COMPANY.name} · ${opts.category ? CATEGORY[opts.category] : "All employees"} · Master Attendance`, tabs };
 }
 
 // ---------- Individual ----------
@@ -395,7 +396,7 @@ export async function monthDaysTab(month: string, category: "permanent" | "tempo
   return {
     name: `Days ${month}`,
     title: [
-      `Sukhsa Exports · ${CATEGORY[category]} · Attendance · ${monthLabel(month)}`,
+      `${COMPANY.name} · ${CATEGORY[category]} · Attendance · ${monthLabel(month)}`,
       "Edit In Time / Out Time / Away (mins) or add a row for a missing day (Employee ID + Date + In + Out), then use “Pull edits” in the panel. Leave a day out for absent.",
       generated(),
     ],
@@ -411,7 +412,7 @@ export async function monthDaysTab(month: string, category: "permanent" | "tempo
 export async function monthAttendanceWorkbook(month: string, category: "permanent" | "temporary"): Promise<Workbook> {
   const totals = await megaMonthTab(month, category);
   totals.name = `Totals ${month}`;
-  return { title: `Sukhsa Exports – ${CAT_LABEL[category]} – Attendance – ${monthLabel(month)}`, tabs: [await monthDaysTab(month, category), totals] };
+  return { title: `${COMPANY.name} – ${CAT_LABEL[category]} – Attendance – ${monthLabel(month)}`, tabs: [await monthDaysTab(month, category), totals] };
 }
 
 /** Payroll of a month as its own workbook: all staff, then each company list. */
@@ -422,7 +423,7 @@ export async function payrollMonthWorkbook(month: string): Promise<Workbook> {
   all.name = "All employees";
   perm.name = "Permanent";
   temp.name = "Temporary";
-  return { title: `Sukhsa Exports – Payroll of ${monthLabel(month)}`, tabs: [all, perm, temp] };
+  return { title: `${COMPANY.name} – Payroll of ${monthLabel(month)}`, tabs: [all, perm, temp] };
 }
 
 // ---------- CSV ----------

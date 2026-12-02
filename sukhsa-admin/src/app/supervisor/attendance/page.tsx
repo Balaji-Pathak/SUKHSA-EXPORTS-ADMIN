@@ -4,8 +4,9 @@ import { listAttendance } from "@/lib/services/attendance";
 import { listEmployees } from "@/lib/services/employees";
 import { currentMonthIST, dayLabel, fmtMinutes, isValidMonth, monthLabel } from "@/lib/dates";
 import { Badge, Card, EmptyState, MonthPicker, PageHeader, table } from "@/components/ui/ui";
+import { pageTitle } from "@/lib/company";
 
-export const metadata: Metadata = { title: "Attendance · Sukhsa Exports" };
+export const metadata: Metadata = { title: pageTitle("Attendance") };
 
 /** Read-only attendance of all workers for supervisors (no pay information). */
 export default async function TeamAttendance({ searchParams }: { searchParams: Promise<{ month?: string }> }) {

@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { PageHeader } from "@/components/ui/ui";
 import { OrderForm } from "@/components/orders/OrderForm";
+import { pageTitle } from "@/lib/company";
 
-export const metadata: Metadata = { title: "New order · Sukhsa Exports" };
+export const metadata: Metadata = { title: pageTitle("New order") };
 
 /** Staff enter an order (e.g. one received by phone). Vendors use the public link /order-form. */
 export default function NewOrderPage() {

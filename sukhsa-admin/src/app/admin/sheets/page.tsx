@@ -4,8 +4,9 @@ import { sheetsState } from "@/lib/sheets/google-sync";
 import { monthsWithData } from "@/lib/sheets/layout";
 import { PageHeader } from "@/components/ui/ui";
 import { SheetsCenter } from "@/components/admin/SheetsCenter";
+import { pageTitle } from "@/lib/company";
 
-export const metadata: Metadata = { title: "Sheets & Export · Sukhsa Exports" };
+export const metadata: Metadata = { title: pageTitle("Sheets & Export") };
 export const dynamic = "force-dynamic";
 
 const WHY: Record<string, string> = {

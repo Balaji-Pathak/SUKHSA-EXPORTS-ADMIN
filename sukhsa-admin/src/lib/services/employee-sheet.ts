@@ -4,6 +4,7 @@ import { COLLECTIONS, type AttendanceRecord, type Employee, type MonthlyTheka, t
 import { calculateMonth, dayPayable, minutesToHours } from "@/lib/payroll";
 import { dayLabel, monthLabel } from "@/lib/dates";
 import { notFound } from "@/lib/api/errors";
+import { COMPANY } from "@/lib/company";
 
 /**
  * One employee's "Individual Sheet" (spec §5): a summary row for every month they worked,
@@ -90,7 +91,7 @@ export function employeeSheetCsv(s: Awaited<ReturnType<typeof employeeSheet>>): 
   };
   const e = s.employee;
   const lines = [
-    [`${e.empCode} - ${e.name}`, e.category === "permanent" ? "Sukhsa Export Permanent" : "Sukhsa Export Temporary", s.summary?.label ?? "", `Rate ₹${e.hourlyRate}/hr`].map(esc).join(","),
+    [`${e.empCode} - ${e.name}`, COMPANY.category[e.category], s.summary?.label ?? "", `Rate ₹${e.hourlyRate}/hr`].map(esc).join(","),
     "",
     ["Date", "Day", "In Time", "Out Time", "Away (mins)", "Working Hours", "Present (P)", "Overtime (hrs)", "Normal Hours (H)", "Payable Amount"].join(","),
     ...s.days.map((d) => [d.date, d.day, d.inTime, d.outTime ?? "", d.awayMinutes, d.workingHours ?? "", d.present ?? "", d.overtimeHours ?? "", d.normalHours ?? "", d.payable ?? ""].map(esc).join(",")),

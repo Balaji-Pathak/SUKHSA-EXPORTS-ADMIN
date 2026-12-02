@@ -2,12 +2,11 @@
  * Recalculate payroll fields on every closed attendance record with the current rules
  * (src/lib/payroll.ts). Skips months locked for payroll.  npm run central:recalc
  */
-import { openMirror, requireEnv } from "./lib/common";
+import { openCentral } from "./lib/common";
 import { calculateDay } from "../src/lib/payroll";
 
 async function main() {
-  const { client } = await openMirror();
-  const db = client.db(requireEnv("MONGODB_DB"));
+  const { client, db } = await openCentral();
   const locked = new Set((await db.collection("payroll_runs").find({ status: { $in: ["submitted", "approved", "paid"] } }).toArray()).map((l) => String(l._id)));
   const breaks = new Map((await db.collection("employees").find({}, { projection: { breakMinutes: 1 } }).toArray()).map((e) => [String(e._id), Number(e.breakMinutes ?? 30)]));
   let updated = 0, skipped = 0, changedStatus = 0;

@@ -4,6 +4,7 @@ import { COLLECTIONS, type AttendanceRecord, type Employee, type MonthlyTheka, t
 import { calculateMonth, calculateStatutory, countPayDays, minutesToHours } from "@/lib/payroll";
 import { monthLabel } from "@/lib/dates";
 import { getRun, STATUS_LABEL } from "./locks";
+import { COMPANY } from "@/lib/company";
 
 export interface PayrollRow {
   employeeId: string;
@@ -170,5 +171,5 @@ export function payrollCsv(p: Awaited<ReturnType<typeof monthlyPayroll>>): strin
   );
   const t = p.totals;
   lines.push(["TOTAL", `${t.employees} Staff`, "", "", "", t.workingHours, t.presentDays, t.thekaHours, t.normalHours, "", t.payableAmount, t.esi, t.pf, t.inHand].map(esc).join(","));
-  return "﻿" + [`Sukhsa Exports payroll,${esc(p.label)},${esc(p.run.statusLabel)}`, "", head.join(","), ...lines].join("\r\n");
+  return "﻿" + [`${COMPANY.name} payroll,${esc(p.label)},${esc(p.run.statusLabel)}`, "", head.join(","), ...lines].join("\r\n");
 }

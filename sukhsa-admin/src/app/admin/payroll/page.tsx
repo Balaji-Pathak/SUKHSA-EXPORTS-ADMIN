@@ -12,8 +12,9 @@ import { AddRemark, RemarksPanel, type RemarkView } from "@/components/admin/Pay
 import { PayrollSheetButtons } from "@/components/admin/MonthSheets";
 import { googleStatus } from "@/lib/services/google";
 import { monthSheets } from "@/lib/sheets/google-sync";
+import { pageTitle } from "@/lib/company";
 
-export const metadata: Metadata = { title: "Payroll · Sukhsa Exports Admin" };
+export const metadata: Metadata = { title: pageTitle("Payroll", " Admin") };
 
 type SP = { month?: string; category?: string; worked?: string };
 

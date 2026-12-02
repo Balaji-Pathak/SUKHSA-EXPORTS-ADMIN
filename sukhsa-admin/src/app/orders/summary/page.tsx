@@ -8,8 +8,9 @@ import { DUE_SOON_DAYS, dueState } from "@/lib/orders/fields";
 import type { Order } from "@/lib/schema";
 import { Card, EmptyState, PageHeader, StatCard } from "@/components/ui/ui";
 import { OrderCard, OrdersTabs } from "@/components/orders/OrderUi";
+import { pageTitle } from "@/lib/company";
 
-export const metadata: Metadata = { title: "Order summary · Sukhsa Exports" };
+export const metadata: Metadata = { title: pageTitle("Order summary") };
 export const dynamic = "force-dynamic";
 
 type Group = "overdue" | "soon" | "upcoming" | "delivered";

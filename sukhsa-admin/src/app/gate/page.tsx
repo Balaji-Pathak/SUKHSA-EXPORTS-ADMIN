@@ -4,8 +4,9 @@ import { gateBoard } from "@/lib/services/gate";
 import { dayLabel } from "@/lib/dates";
 import { PageHeader } from "@/components/ui/ui";
 import { GateBoard } from "@/components/gate/GateBoard";
+import { pageTitle } from "@/lib/company";
 
-export const metadata: Metadata = { title: "Gate Desk · Sukhsa Exports" };
+export const metadata: Metadata = { title: pageTitle("Gate Desk") };
 export const dynamic = "force-dynamic";
 
 /** Mark In / Pause / Resume / Out for every active employee. (Access is checked in the layout.) */

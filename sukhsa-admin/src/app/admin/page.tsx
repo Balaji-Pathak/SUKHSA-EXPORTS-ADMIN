@@ -5,8 +5,9 @@ import { auth } from "@/auth";
 import { getOverview } from "@/lib/services/overview";
 import { currentMonthIST, dayLabel, fmtRupees, isValidMonth, monthLabel, fmtMinutes } from "@/lib/dates";
 import { Badge, Card, CardHeader, EmptyState, MonthPicker, PageHeader, StatCard, table } from "@/components/ui/ui";
+import { COMPANY, pageTitle } from "@/lib/company";
 
-export const metadata: Metadata = { title: "Overview · Sukhsa Exports Admin" };
+export const metadata: Metadata = { title: pageTitle("Overview", " Admin") };
 
 function greeting() {
   const h = Number(new Intl.DateTimeFormat("en-IN", { hour: "numeric", hour12: false, timeZone: "Asia/Kolkata" }).format(new Date()));
@@ -24,7 +25,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
     <div className="animate-rise">
       <PageHeader
         title={`${greeting()}, ${first}`}
-        subtitle={<>Here&apos;s Sukhsa Exports for {monthLabel(month)}.</>}
+        subtitle={<>Here&apos;s {COMPANY.name} for {monthLabel(month)}.</>}
         actions={<MonthPicker month={month} basePath="/admin" />}
       />
 

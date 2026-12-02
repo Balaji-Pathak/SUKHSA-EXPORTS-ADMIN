@@ -18,6 +18,7 @@ import {
   mirrorIdFor,
   mirrorBodyFor,
   writeReport,
+  sukhsaOnly,
 } from "./lib/common";
 
 const PAGE_SIZE = 300;
@@ -67,6 +68,7 @@ async function copyCollection(col: CollectionReference, mirror: Db | null): Prom
 }
 
 async function main() {
+  sukhsaOnly("migrate-firestore");
   const started = Date.now();
   const fs = openFirestore();
   const excluded = excludedCollections();

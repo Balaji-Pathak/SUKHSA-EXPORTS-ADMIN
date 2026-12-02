@@ -4,8 +4,9 @@ import { auth } from "@/auth";
 import { AUDIT_RETENTION_DAYS, pageAudit } from "@/lib/services/audit";
 import { Card, PageHeader, Pagination } from "@/components/ui/ui";
 import { ActivityTable, PersonFilter, type ActivityRow } from "@/components/admin/ActivityTable";
+import { pageTitle } from "@/lib/company";
 
-export const metadata: Metadata = { title: "Activity log · Sukhsa Exports Admin" };
+export const metadata: Metadata = { title: pageTitle("Activity log", " Admin") };
 export const dynamic = "force-dynamic";
 
 const AREAS = [

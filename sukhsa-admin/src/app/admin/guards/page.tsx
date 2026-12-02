@@ -4,8 +4,9 @@ import { ExternalLink, ShieldCheck } from "lucide-react";
 import { listGuards } from "@/lib/services/guards";
 import { Badge, Card, EmptyState, PageHeader, btn, table } from "@/components/ui/ui";
 import { AddGuard, GuardRowActions } from "@/components/admin/GuardActions";
+import { COMPANY, pageTitle } from "@/lib/company";
 
-export const metadata: Metadata = { title: "Guards · Sukhsa Exports Admin" };
+export const metadata: Metadata = { title: pageTitle("Guards", " Admin") };
 
 export default async function GuardsPage() {
   const guards = await listGuards();
@@ -59,7 +60,7 @@ export default async function GuardsPage() {
           </div>
         )}
       </Card>
-      <p className="mt-4 text-xs text-ink-faint">Existing guards keep the same password they used on attendance.sukhsa.in.</p>
+      {COMPANY.legacyAttendanceApp && <p className="mt-4 text-xs text-ink-faint">Existing guards keep the same password they used on {COMPANY.legacyAttendanceApp}.</p>}
     </div>
   );
 }

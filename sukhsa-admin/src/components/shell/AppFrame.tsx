@@ -8,6 +8,7 @@ import {
   CalendarCheck,
   ClipboardCheck,
   ClipboardList,
+  Building2,
   DoorOpen,
   FileSpreadsheet,
   History,
@@ -27,6 +28,7 @@ import { signOutAction } from "@/app/actions";
 import { NotificationBell } from "./NotificationBell";
 import { FocusOnHash } from "./FocusOnHash";
 import type { AppRole } from "@/lib/access";
+import { COMPANY, OTHER_COMPANIES } from "@/lib/company";
 
 type Item = { href: string; label: string; short?: string; icon: LucideIcon; exact?: boolean; badge?: string };
 type Section = { title?: string; items: Item[] };
@@ -162,6 +164,29 @@ export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUs
     </form>
   );
 
+  /**
+   * CEO only: jump to the other company's panel (a separate site with its own data and sign-in;
+   * the same Google account signs in there with one click).
+   */
+  const switchCompany = (look: "rail" | "row") =>
+    user.role === "super_admin" &&
+    OTHER_COMPANIES.map((c) => (
+      <a
+        key={c.id}
+        href={`https://${c.domain}/ceo`}
+        title={`Open the ${c.name} panel`}
+        className={`mb-1 flex w-full items-center rounded-xl font-semibold text-ink-soft transition hover:bg-surface-2 hover:text-ink ${
+          look === "row" ? "gap-3 px-3 py-2.5 text-sm" : "flex-col gap-1 px-1 py-2 text-center text-[11px] xl:flex-row xl:gap-3 xl:px-3 xl:py-2.5 xl:text-left xl:text-sm"
+        }`}
+      >
+        <Building2 className={look === "row" ? "size-[18px] shrink-0" : "size-5 shrink-0 xl:size-[18px]"} />
+        <span className="leading-tight">
+          <span className={look === "row" ? "" : "hidden xl:inline"}>Switch to </span>
+          {c.shortName}
+        </span>
+      </a>
+    ));
+
   /** Full-width rows (desktop sidebar and phone drawer). */
   const fullNav = () => (
     <nav aria-label="Main" className="space-y-5">
@@ -209,6 +234,10 @@ export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUs
               <Menu className="size-5" />
             </button>
             <Logo priority />
+            {/* The CEO works in both companies' panels: always show which one this is. */}
+            {user.role === "super_admin" && (
+              <span className="hidden rounded-full border border-brand/30 bg-brand-soft px-2.5 py-0.5 text-xs font-bold text-brand sm:inline">{COMPANY.name}</span>
+            )}
           </div>
           <div className="flex items-center gap-2.5">
             <NotificationBell />
@@ -265,6 +294,7 @@ export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUs
             <div className="mb-2 flex justify-center xl:hidden" title={`${user.name ?? user.email ?? ""} · ${ROLE_NAME[user.role]}`}>
               {avatar("size-9")}
             </div>
+            {switchCompany("rail")}
             {signOut("rail")}
           </div>
           </div>
@@ -294,7 +324,10 @@ export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUs
               </button>
             </div>
             <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto p-4">{fullNav()}</div>
-            <div className="shrink-0 border-t border-line p-3">{signOut("row")}</div>
+            <div className="shrink-0 border-t border-line p-3">
+              {switchCompany("row")}
+              {signOut("row")}
+            </div>
           </div>
         </div>
       )}

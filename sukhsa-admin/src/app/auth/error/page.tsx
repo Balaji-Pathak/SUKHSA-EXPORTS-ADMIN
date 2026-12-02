@@ -2,13 +2,14 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { ArrowLeft, ShieldX, TriangleAlert } from "lucide-react";
 import { BrandLogo } from "@/components/Logo";
+import { COMPANY, pageTitle } from "@/lib/company";
 
-export const metadata: Metadata = { title: "Sign-in problem · Sukhsa Exports" };
+export const metadata: Metadata = { title: pageTitle("Sign-in problem") };
 
 const MESSAGES: Record<string, { title: string; body: string }> = {
   AccessDenied: {
     title: "This account isn't approved",
-    body: "Your Google account signed in correctly, but it isn't on the Sukhsa Exports approved user list, or it has been deactivated. Ask your Super Admin to add your email.",
+    body: `Your Google account signed in correctly, but it isn't on the ${COMPANY.name} approved user list, or it has been deactivated. Ask your Super Admin to add your email.`,
   },
   Configuration: {
     title: "Sign-in is not set up correctly",

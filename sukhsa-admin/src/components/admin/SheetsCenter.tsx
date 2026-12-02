@@ -20,6 +20,7 @@ import { btn, field } from "@/components/ui/ui";
 import { monthLabel } from "@/lib/dates";
 import { confirmDialog } from "@/components/ui/dialogs";
 import { openSheetHref } from "@/lib/sheet-link";
+import { COMPANY } from "@/lib/company";
 
 interface Emp {
   id: string;
@@ -286,8 +287,8 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
                 <span className={field.label}>Company list</span>
                 <select value={megaCat} onChange={(e) => setMegaCat(e.target.value)} className={field.input}>
                   <option value="">All employees</option>
-                  <option value="permanent">Sukhsa Export Permanent</option>
-                  <option value="temporary">Sukhsa Export Temporary</option>
+                  <option value="permanent">{COMPANY.category.permanent}</option>
+                  <option value="temporary">{COMPANY.category.temporary}</option>
                 </select>
               </label>
               <label>
@@ -390,7 +391,7 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
         {!google.connected ? (
           <div className="space-y-3">
             <p className="text-sm text-ink-soft">
-              Connect the <b className="text-ink">company</b> Google account (for example sukhsaworking@gmail.com). The app can only see and edit the spreadsheets it creates, not the rest of your Drive.
+              Connect the <b className="text-ink">company</b> Google account{COMPANY.googleAccountHint ? ` (for example ${COMPANY.googleAccountHint})` : ""}. The app can only see and edit the spreadsheets it creates, not the rest of your Drive.
             </p>
             <a href="/api/google/connect" className={btn.primary}><Link2 className="size-4" /> Connect Google account</a>
           </div>
@@ -480,7 +481,7 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
                   return (
                     <div key={c} className="flex items-center justify-between gap-3 rounded-xl border border-line px-4 py-3">
                       <div className="min-w-0">
-                        <div className="font-semibold text-ink">Sukhsa Export {c === "permanent" ? "Permanent" : "Temporary"}</div>
+                        <div className="font-semibold text-ink">{COMPANY.category[c]}</div>
                         <div className="text-xs text-ink-faint">{m ? `Updated ${when(m.syncedAt)}` : "Not created yet"}</div>
                       </div>
                       <div className="flex shrink-0 gap-2">

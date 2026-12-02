@@ -8,8 +8,9 @@ import type { ProductModel } from "@/lib/schema";
 import { Badge, Card, EmptyState, PageHeader, field } from "@/components/ui/ui";
 import { OrdersTabs } from "@/components/orders/OrderUi";
 import { DeleteModelButton, ImportSheetModelsButton, ModelEditorButton } from "@/components/orders/ModelEditor";
+import { pageTitle } from "@/lib/company";
 
-export const metadata: Metadata = { title: "Product models · Sukhsa Exports" };
+export const metadata: Metadata = { title: pageTitle("Product models") };
 export const dynamic = "force-dynamic";
 
 const SOURCE = { sheet: "Product sheet", order: "Saved from an order", manual: "Added here" } as const;

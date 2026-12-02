@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { DialogHost } from "@/components/ui/dialogs";
+import { COMPANY } from "@/lib/company";
 
 const jakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
@@ -12,8 +13,8 @@ const jakarta = Plus_Jakarta_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "Sukhsa Exports · Admin Panel",
-  description: "Central Admin & ERP for Sukhsa Exports",
+  title: `${COMPANY.name} · Admin Panel`,
+  description: `Central Admin & ERP for ${COMPANY.name}`,
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

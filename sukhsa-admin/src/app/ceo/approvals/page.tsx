@@ -6,8 +6,9 @@ import { monthLabel, fmtRupees } from "@/lib/dates";
 import { Card, CardHeader, EmptyState, PageHeader, btn, table } from "@/components/ui/ui";
 import { PayrollWorkflow } from "@/components/admin/PayrollWorkflow";
 import { RunStatus } from "@/components/admin/RunStatus";
+import { pageTitle } from "@/lib/company";
 
-export const metadata: Metadata = { title: "Approvals · Sukhsa Exports" };
+export const metadata: Metadata = { title: pageTitle("Approvals") };
 export const dynamic = "force-dynamic";
 
 const when = (d?: Date | string | null) => (d ? new Date(d).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }) : "—");

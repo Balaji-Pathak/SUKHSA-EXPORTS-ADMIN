@@ -4,11 +4,12 @@
  *
  *   npm run central:lock
  */
-import { openMirror, requireEnv } from "./lib/common";
+import { companyDbName, openMirror, sukhsaOnly } from "./lib/common";
 
 async function main() {
+  sukhsaOnly("central:lock");
   const { client } = await openMirror();
-  const db = client.db(requireEnv("MONGODB_DB"));
+  const db = client.db(companyDbName());
   const res = await db.collection<{ _id: string }>("settings").updateOne(
     { _id: "cutover" },
     {

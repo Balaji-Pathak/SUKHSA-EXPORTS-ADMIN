@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { Logo } from "@/components/Logo";
 import { OrderForm } from "@/components/orders/OrderForm";
+import { COMPANY, pageTitle } from "@/lib/company";
 
-export const metadata: Metadata = { title: "Order Form · Sukhsa Exports", description: "Place a product order with Sukhsa Exports" };
+export const metadata: Metadata = { title: pageTitle("Order Form"), description: `Place a product order with ${COMPANY.name}` };
 
 /**
  * The vendor order form (public, no sign-in), replacing the Google Form.

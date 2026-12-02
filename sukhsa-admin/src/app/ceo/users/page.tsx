@@ -5,8 +5,9 @@ import { listPanelUsers } from "@/lib/services/users";
 import { ROLE_LABEL, type PanelRole } from "@/lib/access";
 import { Badge, Card, EmptyState, PageHeader, table } from "@/components/ui/ui";
 import { AddUser, UserRowActions } from "@/components/admin/UserActions";
+import { pageTitle } from "@/lib/company";
 
-export const metadata: Metadata = { title: "Users & roles · Sukhsa Exports Admin" };
+export const metadata: Metadata = { title: pageTitle("Users & roles", " Admin") };
 
 export default async function UsersPage() {
   const session = await auth();

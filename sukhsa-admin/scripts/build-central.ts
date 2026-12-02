@@ -12,7 +12,7 @@
  *   so it can never overwrite data entered in the new system.
  */
 import type { Db, Document } from "mongodb";
-import { openMirror, requireEnv, writeReport } from "./lib/common";
+import { companyDbName, openMirror, sukhsaOnly, writeReport } from "./lib/common";
 import { calculateDay, PayrollInputError } from "../src/lib/payroll";
 import {
   COLLECTIONS,
@@ -49,7 +49,8 @@ async function upsertAll<T extends { _id: string }>(db: Db, name: string, docs: 
 }
 
 async function main() {
-  const centralName = requireEnv("MONGODB_DB");
+  sukhsaOnly("central:build");
+  const centralName = companyDbName();
   const { client, mirror } = await openMirror();
   const central = client.db(centralName);
 

@@ -15,6 +15,7 @@ import {
   type DocumentSnapshot,
 } from "firebase-admin/firestore";
 import { MongoClient, type Db, type Document } from "mongodb";
+import { assertCompanyDatabase, resolveCompany, type Company } from "../../src/lib/company";
 
 config({ path: ".env.local" });
 
@@ -25,6 +26,41 @@ export function requireEnv(name: string): string {
     process.exit(1);
   }
   return v;
+}
+
+// ---------- Which company (one codebase, one database per company) ----------
+
+/** The company these scripts work on: NEXT_PUBLIC_COMPANY_ID (default sukhsa). */
+export function scriptCompany(): Company {
+  return resolveCompany(process.env.NEXT_PUBLIC_COMPANY_ID);
+}
+
+/** MONGODB_DB, checked to belong to that company (sukhsa_… / sarvottam_…), so a script can't touch the other company. */
+export function companyDbName(): string {
+  const name = requireEnv("MONGODB_DB");
+  try {
+    assertCompanyDatabase(name, scriptCompany());
+  } catch (e) {
+    console.error((e as Error).message);
+    process.exit(1);
+  }
+  return name;
+}
+
+/** The Firestore migration scripts belong to Sukhsa's old attendance app only. */
+export function sukhsaOnly(script: string) {
+  const c = scriptCompany();
+  if (c.id !== "sukhsa") {
+    console.error(`${script} only applies to Sukhsa Exports (it copies the old attendance.sukhsa.in data). NEXT_PUBLIC_COMPANY_ID is "${c.id}".`);
+    process.exit(1);
+  }
+}
+
+/** Connect to this company's central database (no Firestore mirror needed). */
+export async function openCentral(): Promise<{ client: MongoClient; db: Db }> {
+  const name = companyDbName();
+  const client = await new MongoClient(requireEnv("MONGODB_URI"), { appName: `${scriptCompany().id}-scripts` }).connect();
+  return { client, db: client.db(name) };
 }
 
 // ---------- Firestore (source) ----------

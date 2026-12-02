@@ -7,6 +7,7 @@ import { getOrder } from "@/lib/services/orders";
 import { todayIST } from "@/lib/dates";
 import { orderDescription, variantLabel } from "@/lib/orders/fields";
 import type { OrderItem } from "@/lib/schema";
+import { pageTitle } from "@/lib/company";
 import { Badge, Card } from "@/components/ui/ui";
 import { DueBadge, OrderStatus, fmtDate, fmtDay } from "@/components/orders/OrderUi";
 import { CopyOrderText, DeleteOrderButton, DeliveredToggle, SaveItemAsModel } from "@/components/orders/OrderActions";
@@ -14,7 +15,7 @@ import { CopyOrderText, DeleteOrderButton, DeliveredToggle, SaveItemAsModel } fr
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata({ params }: { params: Promise<{ orderNo: string }> }): Promise<Metadata> {
-  return { title: `${(await params).orderNo} · Orders · Sukhsa Exports` };
+  return { title: pageTitle(`${(await params).orderNo} · Orders`) };
 }
 
 /** The specification of a product, in the order the team reads it. */

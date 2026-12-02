@@ -8,6 +8,7 @@ import { btn } from "@/components/ui/ui";
 import { PreviewDetails, pendingCount, type Preview } from "@/components/admin/SheetsCenter";
 import { confirmDialog } from "@/components/ui/dialogs";
 import { openSheetHref } from "@/lib/sheet-link";
+import { COMPANY } from "@/lib/company";
 
 type Kind = "attendance-permanent" | "attendance-temporary" | "payroll";
 type Link = { url: string; syncedAt: string } | null;
@@ -161,7 +162,7 @@ export function AttendanceSheets({ month, monthName, links, connected, frozen }:
             return (
               <div key={c} className="rounded-xl border border-line p-4">
                 <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-                  <div className="font-semibold text-ink">Sukhsa Export {c === "permanent" ? "Permanent" : "Temporary"} · {monthName}</div>
+                  <div className="font-semibold text-ink">{COMPANY.category[c]} · {monthName}</div>
                   <div className="text-xs text-ink-faint">{link ? `Google Sheet updated ${when(link.syncedAt)}` : connected ? "No Google Sheet yet" : "Google not connected"}</div>
                 </div>
                 <div className="flex flex-wrap gap-2">

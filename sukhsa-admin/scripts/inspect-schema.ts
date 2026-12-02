@@ -6,7 +6,7 @@
  *   npm run migrate:inspect
  */
 import { Binary, type Document } from "mongodb";
-import { openMirror, writeReport } from "./lib/common";
+import { openMirror, sukhsaOnly, writeReport } from "./lib/common";
 
 const SAMPLE = 2000;
 const MAX_DEPTH = 3;
@@ -33,6 +33,7 @@ function walk(doc: Record<string, unknown>, prefix: string, depth: number, into:
 }
 
 async function main() {
+  sukhsaOnly("inspect-schema");
   const { client, mirror } = await openMirror();
   const out: Record<string, { documents: number; sampled: number; fields: Record<string, string> }> = {};
 

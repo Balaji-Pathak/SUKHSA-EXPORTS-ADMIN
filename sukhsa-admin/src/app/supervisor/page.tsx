@@ -7,8 +7,9 @@ import { listWork, workView } from "@/lib/services/work";
 import { dayLabel, isValidDate, shiftDate, todayIST } from "@/lib/dates";
 import { Card, CardHeader, DayPicker, PageHeader } from "@/components/ui/ui";
 import { AllotWorkButton, WorkTable, type WorkItem } from "@/components/work/Work";
+import { pageTitle } from "@/lib/company";
 
-export const metadata: Metadata = { title: "Work allotment · Sukhsa Exports" };
+export const metadata: Metadata = { title: pageTitle("Work allotment") };
 export const dynamic = "force-dynamic";
 
 /**

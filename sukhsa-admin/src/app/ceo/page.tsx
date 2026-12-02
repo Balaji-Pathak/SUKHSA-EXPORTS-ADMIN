@@ -6,8 +6,9 @@ import { ceoOverview } from "@/lib/services/ceo";
 import { dayLabel, fmtRupees } from "@/lib/dates";
 import { Card, CardHeader, EmptyState, PageHeader, StatCard, btn } from "@/components/ui/ui";
 import { RunStatus } from "@/components/admin/RunStatus";
+import { pageTitle } from "@/lib/company";
 
-export const metadata: Metadata = { title: "CEO Overview · Sukhsa Exports" };
+export const metadata: Metadata = { title: pageTitle("CEO Overview") };
 export const dynamic = "force-dynamic";
 
 function greeting() {

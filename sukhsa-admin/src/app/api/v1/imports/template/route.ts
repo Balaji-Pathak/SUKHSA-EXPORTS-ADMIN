@@ -3,6 +3,7 @@ import { ADMIN_ROLES } from "@/lib/access";
 import { currentMonthIST } from "@/lib/dates";
 import { workbookToXlsx } from "@/lib/sheets/xlsx";
 import type { Column, Workbook } from "@/lib/sheets/layout";
+import { COMPANY } from "@/lib/company";
 
 export const dynamic = "force-dynamic";
 
@@ -18,12 +19,12 @@ const COLUMNS: Column[] = [
 export const GET = withAuth(ADMIN_ROLES, async () => {
   const m = currentMonthIST();
   const wb: Workbook = {
-    title: "Sukhsa attendance import template",
+    title: `${COMPANY.shortName} attendance import template`,
     tabs: [
       {
         name: "Attendance",
         title: [
-          "Sukhsa Exports · Attendance import",
+          `${COMPANY.name} · Attendance import`,
           "One row per employee per day. Dates as YYYY-MM-DD (or DD/MM/YYYY). Times as 09:00 or 9:00 AM. Away = minutes paused.",
           "Leave In Time empty for absent days. Existing days are updated; nothing is deleted. See the Example tab.",
         ],
@@ -47,7 +48,7 @@ export const GET = withAuth(ADMIN_ROLES, async () => {
   return new Response(new Uint8Array(await workbookToXlsx(wb)), {
     headers: {
       "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      "Content-Disposition": 'attachment; filename="Sukhsa attendance import template.xlsx"',
+      "Content-Disposition": `attachment; filename="${COMPANY.shortName} attendance import template.xlsx"`,
       "Cache-Control": "no-store",
     },
   });

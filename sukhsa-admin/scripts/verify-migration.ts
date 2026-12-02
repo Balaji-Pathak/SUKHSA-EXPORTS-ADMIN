@@ -15,6 +15,7 @@ import {
   excludedCollections,
   mirrorBodyFor,
   writeReport,
+  sukhsaOnly,
 } from "./lib/common";
 
 const SAMPLE_SIZE = 25;
@@ -42,6 +43,7 @@ function withoutMeta(doc: Document): Document {
 }
 
 async function main() {
+  sukhsaOnly("verify-migration");
   const fs = openFirestore();
   const { client, mirror } = await openMirror();
   const excluded = excludedCollections();

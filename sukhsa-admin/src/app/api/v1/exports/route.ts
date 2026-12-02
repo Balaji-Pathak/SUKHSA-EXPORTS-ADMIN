@@ -3,6 +3,7 @@ import { ADMIN_ROLES } from "@/lib/access";
 import { isValidMonth } from "@/lib/dates";
 import { employeesTab, individualWorkbook, megaMonthTab, megaWorkbook, monthAttendanceWorkbook, pfEsiTab, pfEsiWorkbook, tabToCsv } from "@/lib/sheets/layout";
 import { fileName, workbookToXlsx } from "@/lib/sheets/xlsx";
+import { COMPANY } from "@/lib/company";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -31,10 +32,10 @@ export const GET = withAuth(ADMIN_ROLES, async (req) => {
   if (p.kind === "mega") {
     if (format === "csv") {
       const tab = await megaMonthTab(month ?? (await import("@/lib/dates")).currentMonthIST(), category);
-      return download(tabToCsv(tab), "text/csv; charset=utf-8", `${fileName(`Sukhsa Master ${category ?? "all"} ${tab.name}`)}.csv`);
+      return download(tabToCsv(tab), "text/csv; charset=utf-8", `${fileName(`${COMPANY.shortName} Master ${category ?? "all"} ${tab.name}`)}.csv`);
     }
     const wb = await megaWorkbook({ months: month ? [month] : undefined, category });
-    return download(new Uint8Array(await workbookToXlsx(wb)), XLSX, `${fileName(`Sukhsa Master ${category ?? "all"}${month ? ` ${month}` : ""}`)}.xlsx`);
+    return download(new Uint8Array(await workbookToXlsx(wb)), XLSX, `${fileName(`${COMPANY.shortName} Master ${category ?? "all"}${month ? ` ${month}` : ""}`)}.xlsx`);
   }
 
   if (p.kind === "employee") {
@@ -49,7 +50,7 @@ export const GET = withAuth(ADMIN_ROLES, async (req) => {
   }
 
   if (p.kind === "payroll" || p.kind === "pfesi") {
-    const label = `Sukhsa Payroll${category ? ` ${category}` : ""}`;
+    const label = `${COMPANY.shortName} Payroll${category ? ` ${category}` : ""}`;
     if (format === "csv") {
       const tab = await pfEsiTab(month ?? (await import("@/lib/dates")).currentMonthIST(), category);
       return download(tabToCsv(tab), "text/csv; charset=utf-8", `${fileName(`${label} ${tab.name.replace("Payroll ", "")}`)}.csv`);
@@ -62,14 +63,14 @@ export const GET = withAuth(ADMIN_ROLES, async (req) => {
     if (!month) throw new ApiError(400, "month is required");
     if (!category) throw new ApiError(400, "category must be permanent or temporary");
     const wb = await monthAttendanceWorkbook(month, category);
-    const name = fileName(`Sukhsa ${category} attendance ${month}`);
+    const name = fileName(`${COMPANY.shortName} ${category} attendance ${month}`);
     if (format === "csv") return download(tabToCsv(wb.tabs[0]), "text/csv; charset=utf-8", `${name}.csv`);
     return download(new Uint8Array(await workbookToXlsx(wb)), XLSX, `${name}.xlsx`);
   }
 
   if (p.kind === "employees") {
     const tab = await employeesTab(category);
-    const name = fileName(`Sukhsa Employees ${category ?? "all"}`);
+    const name = fileName(`${COMPANY.shortName} Employees ${category ?? "all"}`);
     if (format === "csv") return download(tabToCsv(tab), "text/csv; charset=utf-8", `${name}.csv`);
     return download(new Uint8Array(await workbookToXlsx({ title: tab.title[0], tabs: [tab] })), XLSX, `${name}.xlsx`);
   }

@@ -5,7 +5,7 @@
  *
  * Read-only. Compare these numbers with the Google Sheet for the same month.
  */
-import { openMirror, requireEnv } from "./lib/common";
+import { openCentral } from "./lib/common";
 import { calculateMonth, minutesToHours } from "../src/lib/payroll";
 import { COLLECTIONS, type AttendanceRecord, type Employee, type MonthlyTheka } from "../src/lib/schema";
 
@@ -15,8 +15,7 @@ async function main() {
     console.error("Usage: npm run payroll:month -- YYYY-MM");
     process.exit(1);
   }
-  const { client } = await openMirror();
-  const db = client.db(requireEnv("MONGODB_DB"));
+  const { client, db } = await openCentral();
 
   const att = await db.collection<AttendanceRecord>(COLLECTIONS.attendance).find({ month, calc: { $ne: null } }).toArray();
   const byEmp = new Map<string, AttendanceRecord[]>();

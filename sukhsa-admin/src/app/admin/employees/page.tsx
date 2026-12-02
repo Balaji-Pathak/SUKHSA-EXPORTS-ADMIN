@@ -9,8 +9,9 @@ import { EmployeeListTools } from "@/components/admin/EmployeeListTools";
 import { BasicPayEditor, PullBasicsFromGoogle } from "@/components/admin/PfEsiEditor";
 import { googleStatus } from "@/lib/services/google";
 import { sheetsState } from "@/lib/sheets/google-sync";
+import { pageTitle } from "@/lib/company";
 
-export const metadata: Metadata = { title: "Employees · Sukhsa Exports Admin" };
+export const metadata: Metadata = { title: pageTitle("Employees", " Admin") };
 
 type SP = { q?: string; category?: string; status?: string; department?: string };
 

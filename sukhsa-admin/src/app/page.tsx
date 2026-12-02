@@ -6,6 +6,7 @@ import { Logo } from "@/components/Logo";
 import { Scene3D } from "@/components/welcome/Scene3D";
 import { DbStatus } from "@/components/welcome/DbStatus";
 import { ROLES, type RoleInfo } from "@/lib/roles";
+import { COMPANY } from "@/lib/company";
 
 export const dynamic = "force-dynamic";
 
@@ -56,7 +57,7 @@ export default async function Welcome() {
           <section className="max-w-xl">
             <p className="animate-rise mb-5 inline-flex items-center gap-2 rounded-full bg-brand-soft px-3 py-1 text-xs font-semibold text-brand">
               <span className="size-1.5 rounded-full bg-brand" />
-              admin.sukhsa.in
+              {COMPANY.domain}
             </p>
             <h1
               className="animate-rise text-4xl font-extrabold leading-[1.08] tracking-tight text-ink sm:text-5xl lg:text-[56px]"
@@ -64,7 +65,7 @@ export default async function Welcome() {
             >
               Welcome to the
               <br />
-              <span className="text-brand">Sukhsa Exports</span> Admin Panel
+              <span className="text-brand">{COMPANY.name}</span> Admin Panel
             </h1>
             <p className="animate-rise mt-5 max-w-lg text-base leading-relaxed text-ink-soft sm:text-lg" style={{ animationDelay: "100ms" }}>
               One company-owned place for employees, attendance, payroll and production. Choose how you want to sign in.
@@ -78,7 +79,7 @@ export default async function Welcome() {
 
             <p className="mt-6 flex items-center gap-2 text-xs text-ink-faint">
               <Lock className="size-3.5" />
-              Access is limited to approved Sukhsa Exports staff. Every sign-in is checked against the central user list.
+              Access is limited to approved {COMPANY.name} staff. Every sign-in is checked against the central user list.
             </p>
           </section>
 
@@ -88,7 +89,7 @@ export default async function Welcome() {
         </main>
 
         <footer className="flex flex-col gap-2 border-t border-line py-6 text-xs text-ink-faint sm:flex-row sm:items-center sm:justify-between">
-          <span>© {new Date().getFullYear()} Sukhsa Exports. Company-owned system.</span>
+          <span>© {new Date().getFullYear()} {COMPANY.name}. Company-owned system.</span>
           <span className="flex gap-4"><span>Need access? Contact your Super Admin.</span><a href="/privacy" className="hover:text-ink">Privacy</a><a href="/terms" className="hover:text-ink">Terms</a></span>
         </footer>
       </div>

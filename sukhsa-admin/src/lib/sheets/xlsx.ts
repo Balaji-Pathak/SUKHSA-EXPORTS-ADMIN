@@ -1,6 +1,7 @@
 import "server-only";
 import ExcelJS from "exceljs";
 import type { ColKind, Workbook } from "./layout";
+import { COMPANY } from "@/lib/company";
 
 const BRAND = "FF0F6B5C";
 const BRAND_SOFT = "FFDCEFE9";
@@ -18,7 +19,7 @@ const NUM_FMT: Record<ColKind, string | undefined> = {
 /** Render a workbook definition as a real .xlsx file (styled header, frozen rows, number formats, totals). */
 export async function workbookToXlsx(wb: Workbook): Promise<Buffer> {
   const book = new ExcelJS.Workbook();
-  book.creator = "Sukhsa Exports Admin";
+  book.creator = `${COMPANY.name} Admin`;
   book.created = new Date();
   book.title = wb.title;
 

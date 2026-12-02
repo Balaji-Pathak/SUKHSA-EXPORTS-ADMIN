@@ -9,6 +9,7 @@ import { monthLabel } from "@/lib/dates";
 import { applyParsed, parseGrids, previewParsed, type Grid } from "./import";
 import { saveBasics, type BasicsItem } from "@/lib/services/employees";
 import { openSheetHref } from "@/lib/sheet-link";
+import { COMPANY } from "@/lib/company";
 
 /**
  * Writes the same workbooks as the Excel export into Google Sheets owned by the company account.
@@ -335,7 +336,7 @@ export async function syncMaster(category: Cat, actor: Actor, opts: { force?: bo
     }
   }
   const wb = await megaWorkbook({ category });
-  wb.title = `Sukhsa Exports – ${category === "permanent" ? "Permanent" : "Temporary"} – Master Attendance`;
+  wb.title = `${COMPANY.name} – ${category === "permanent" ? "Permanent" : "Temporary"} – Master Attendance`;
   const res = await writeWorkbook(wb, doc?.masters?.[category]?.id, await adminEmails(await connectedEmail()));
   await db.collection<SheetsDoc>(COLLECTIONS.settings).updateOne({ _id: "sheets" }, { $set: { [`masters.${category}`]: { id: res.id, url: res.url, syncedAt: new Date() } } }, { upsert: true });
   await logChange(actor, { action: "sheets.sync", entity: "payroll", entityId: `master-${category}`, changes: { sheet: { from: null, to: wb.title }, tabs: { from: null, to: wb.tabs.length } } });

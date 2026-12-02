@@ -6,8 +6,9 @@ import { todayIST } from "@/lib/dates";
 import { Card, EmptyState, PageHeader, btn, field } from "@/components/ui/ui";
 import { OrderCard, OrdersTabs } from "@/components/orders/OrderUi";
 import { CopyFormLink } from "@/components/orders/OrderActions";
+import { pageTitle } from "@/lib/company";
 
-export const metadata: Metadata = { title: "Orders · Sukhsa Exports" };
+export const metadata: Metadata = { title: pageTitle("Orders") };
 export const dynamic = "force-dynamic";
 
 /** All orders, newest first, one card each. Clicking an order opens its details. */

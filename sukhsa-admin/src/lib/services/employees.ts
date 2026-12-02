@@ -7,6 +7,7 @@ import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { MONTH_RE } from "@/lib/dates";
 import { diff, logChange } from "./audit";
 import { assertMonthOpen } from "./locks";
+import { COMPANY } from "@/lib/company";
 
 // ---------- validation ----------
 
@@ -58,7 +59,7 @@ export const thekaInput = z.object({
   hours: z.coerce.number().min(0).max(744),
 });
 
-const CATEGORY_LABEL = { permanent: "Sukhsa Export Permanent", temporary: "Sukhsa Export Temporary" } as const;
+const CATEGORY_LABEL = COMPANY.category;
 
 // ---------- reads ----------
 

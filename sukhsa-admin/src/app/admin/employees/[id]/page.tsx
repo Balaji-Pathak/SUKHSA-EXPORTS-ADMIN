@@ -15,8 +15,9 @@ import { FillAttendance } from "@/components/admin/FillAttendance";
 import { AuditList } from "@/components/admin/AuditList";
 import { openSheetHref } from "@/lib/sheet-link";
 import { BuildEmployeeSheet } from "@/components/admin/BuildEmployeeSheet";
+import { COMPANY, pageTitle } from "@/lib/company";
 
-export const metadata: Metadata = { title: "Employee · Sukhsa Exports Admin" };
+export const metadata: Metadata = { title: pageTitle("Employee", " Admin") };
 
 /** Everything the page needs, in one database round trip (the queries run side by side). */
 async function load(id: string, month: string | undefined) {
@@ -63,7 +64,7 @@ export default async function EmployeePage({ params, searchParams }: { params: P
         <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
           <div>
             <div className="mb-2 flex flex-wrap gap-2">
-              <Badge tone={e.category === "permanent" ? "green" : "amber"}>{e.category === "permanent" ? "Sukhsa Export Permanent" : "Sukhsa Export Temporary"}</Badge>
+              <Badge tone={e.category === "permanent" ? "green" : "amber"}>{COMPANY.category[e.category]}</Badge>
               {e.active ? <Badge tone="green">Active</Badge> : <Badge>Inactive</Badge>}
             </div>
             <h1 className="text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">{e.name}</h1>

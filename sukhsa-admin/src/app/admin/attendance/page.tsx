@@ -11,8 +11,9 @@ import { FillAttendance } from "@/components/admin/FillAttendance";
 import { AttendanceSheets } from "@/components/admin/MonthSheets";
 import { googleStatus } from "@/lib/services/google";
 import { monthSheets } from "@/lib/sheets/google-sync";
+import { pageTitle } from "@/lib/company";
 
-export const metadata: Metadata = { title: "Attendance · Sukhsa Exports Admin" };
+export const metadata: Metadata = { title: pageTitle("Attendance", " Admin") };
 
 type SP = { month?: string; employeeId?: string; status?: string };
 const STATUSES = { open: "Inside / no Out", completed: "Present", short_shift: "Short shift" } as const;

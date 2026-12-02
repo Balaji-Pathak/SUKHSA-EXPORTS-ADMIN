@@ -12,6 +12,7 @@
     "central:build": "tsx scripts/build-central.ts",
     "central:lock": "tsx scripts/lock-central.ts",
     "central:schema": "tsx scripts/ensure-schema.ts",
+    "company:setup": "tsx scripts/setup-company.ts",
     "central:recalc": "tsx scripts/recalc-attendance.ts",
     "payroll:month": "tsx scripts/payroll-month.ts",
     "mongo:ping": "tsx scripts/ping-mongo.ts",

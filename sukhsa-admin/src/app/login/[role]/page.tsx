@@ -6,6 +6,7 @@ import { GuardLoginForm } from "@/components/GuardLoginForm";
 import { BrandLogo } from "@/components/Logo";
 import { ROLES, roleBySlug } from "@/lib/roles";
 import { signIn } from "@/auth";
+import { pageTitle } from "@/lib/company";
 
 export function generateStaticParams() {
   return ROLES.map((r) => ({ role: r.slug }));
@@ -13,7 +14,7 @@ export function generateStaticParams() {
 
 export async function generateMetadata({ params }: { params: Promise<{ role: string }> }): Promise<Metadata> {
   const role = roleBySlug((await params).role);
-  return { title: role ? `${role.title} sign in · Sukhsa Exports` : "Sign in · Sukhsa Exports" };
+  return { title: pageTitle(role ? `${role.title} sign in` : "Sign in") };
 }
 
 function GoogleIcon() {

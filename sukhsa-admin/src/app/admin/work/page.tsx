@@ -4,8 +4,9 @@ import { listWork, workView } from "@/lib/services/work";
 import { isValidDate, shiftDate, todayIST } from "@/lib/dates";
 import { PageHeader } from "@/components/ui/ui";
 import { WorkDashboard, type Range, type Stage, type WorkFilters } from "@/components/work/WorkDashboard";
+import { pageTitle } from "@/lib/company";
 
-export const metadata: Metadata = { title: "Work allotment · Sukhsa Exports" };
+export const metadata: Metadata = { title: pageTitle("Work allotment") };
 export const dynamic = "force-dynamic";
 
 const RANGES = new Set<Range>(["all", "today", "tomorrow", "week", "upcoming", "past", "custom"]);
