@@ -237,37 +237,124 @@ function WorkHistory({ employeeId, skip }: { employeeId: string; skip: string })
   );
 }
 
-const REMARKS = ["Done well", "Done fully", "Partly done", "Needs rework"];
+const REMARKS = ["Done well", "Done fully", "Needs rework", "Material short", "Machine problem"];
 
+/**
+ * Update a piece of work: Done (all pieces) or Partially done (pieces done so far, out of the allotted total),
+ * with a remark. Supervisors, Admin and the CEO all use it; only Admin / CEO can reopen work (in Edit).
+ */
 function MarkDoneButton({ w }: { w: WorkItem }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const [progress, setProgress] = useState<"done" | "partial">("done");
+  const [done, setDone] = useState("");
+  const [totalIn, setTotalIn] = useState("");
   const [remark, setRemark] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, run] = useTransition();
+  const partlyNow = progressOfItem(w) === "partial";
+
+  const show = () => {
+    setProgress(partlyNow ? "partial" : "done");
+    setDone(partlyNow ? String(w.completedPieces ?? "") : "");
+    setTotalIn(w.totalPieces ? String(w.totalPieces) : "");
+    setRemark("");
+    setError(null);
+    setOpen(true);
+  };
+
+  const totalBad = totalIn !== "" && !(Number.isInteger(Number(totalIn)) && Number(totalIn) >= 1 && Number(totalIn) <= MAX_PIECES);
+  const total = totalIn === "" || totalBad ? null : Number(totalIn);
+  const result = resolveProgress(progress, progress === "partial" ? (done.trim() === "" ? null : Number(done)) : null, total);
+  const ready = result.ok && !totalBad && remark.trim().length > 0;
+  const willBeDone = result.ok && result.progress === "done";
+
   const submit = () =>
     run(async () => {
       setError(null);
       try {
-        await api(`/api/v1/work/${w.id}/done`, { method: "POST", body: { remark } });
+        if (progress === "done") {
+          await api(`/api/v1/work/${w.id}/done`, { method: "POST", body: { remark } });
+        } else {
+          // Partially done (Admin / CEO): pieces done, the total if it was missing, and the remark
+          await api(`/api/v1/work/${w.id}`, {
+            method: "PATCH",
+            body: { progress, ...(result.ok ? { completedPieces: result.completedPieces } : {}), ...((total ?? null) !== (w.totalPieces ?? null) ? { totalPieces: total } : {}), remark },
+          });
+        }
         setOpen(false);
-        toast(`${w.employeeName}: marked done`);
+        toast(willBeDone ? `${w.employeeName}: marked done` : `${w.employeeName}: ${result.ok ? result.completedPieces : 0} of ${total} pieces done, ${pendingPieces(result.ok ? result.completedPieces : 0, total)} pending`);
         router.refresh();
       } catch (e) {
         setError((e as Error).message);
       }
     });
+
+  const choice = (p: "done" | "partial", label: string) => (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={progress === p}
+      onClick={() => setProgress(p)}
+      className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition ${progress === p ? (p === "done" ? "border-brand bg-brand text-on-brand" : "border-accent bg-accent-soft text-accent") : "border-line text-ink-soft hover:border-brand/40"}`}
+    >
+      {label}
+    </button>
+  );
+
   return (
     <>
-      <button type="button" onClick={() => { setRemark(""); setError(null); setOpen(true); }} className={`${btn.secondary} px-3 py-1.5 text-xs`}>
-        <ClipboardCheck className="size-3.5" /> Mark done
+      <button type="button" onClick={show} className={`${btn.secondary} px-3 py-1.5 text-xs`}>
+        <ClipboardCheck className="size-3.5" /> {partlyNow ? "Update" : "Mark done"}
       </button>
-      <Modal open={open} onClose={() => setOpen(false)} title="Mark work done" subtitle={`${w.employeeName} · ${w.empCode} · ${dayLabel(w.date)}`}>
-        <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="space-y-4">
+      <Modal open={open} onClose={() => setOpen(false)} title={partlyNow ? "Update work" : "Mark work done"} subtitle={`${w.employeeName} · ${w.empCode} · ${dayLabel(w.date)}`}>
+        <form onSubmit={(e) => { e.preventDefault(); if (ready) submit(); }} className="space-y-4">
           <div className="rounded-xl border border-line p-3">
             <div className="whitespace-pre-line font-semibold text-ink">{w.description}</div>
-            <div className="mt-0.5 text-xs text-ink-faint">Given by {w.supervisorName}{w.totalPieces ? ` · ${w.totalPieces} pieces allotted: all will count as done` : ""}</div>
+            <div className="mt-0.5 text-xs text-ink-faint">
+              Given by {w.supervisorName}
+              {w.totalPieces ? ` · ${w.totalPieces} pieces allotted` : ""}
+              {partlyNow && w.totalPieces ? ` · ${w.completedPieces} done so far, ${w.pendingPieces} pending` : ""}
+            </div>
           </div>
+
+          <div>
+            <span className={field.label}>Work status <span className="text-red-600">*</span></span>
+            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Work status">
+              {choice("done", "Done")}
+              {choice("partial", "Partially done")}
+            </div>
+          </div>
+
+          {progress === "partial" && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block">
+                <span className={field.label}>Total pieces allotted <span className="text-red-600">*</span></span>
+                <input type="number" inputMode="numeric" min={1} step={1} value={totalIn} onChange={(e) => setTotalIn(e.target.value)} disabled={!!w.totalPieces} placeholder="e.g. 40" className={`${field.input} ${totalBad ? "border-red-500" : ""}`} />
+              </label>
+              {(
+                <label className="block">
+                  <span className={field.label}>Pieces done <span className="text-red-600">*</span></span>
+                  <input type="number" inputMode="numeric" min={1} max={total ?? undefined} step={1} value={done} onChange={(e) => setDone(e.target.value)} placeholder="e.g. 25" className={`${field.input} ${done !== "" && !result.ok ? "border-red-500" : ""}`} data-autofocus="" />
+                </label>
+              )}
+            </div>
+          )}
+
+          {progress === "partial" && (done !== "" || total === null) && !result.ok && (
+            <div className="flex items-start gap-2 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-600"><AlertTriangle className="mt-0.5 size-4 shrink-0" /> {result.error}</div>
+          )}
+          {result.ok && total && progress === "partial" ? (
+            <div className="grid grid-cols-3 gap-2 text-center text-sm">
+              <div className="rounded-lg bg-brand-soft px-2 py-1.5"><div className="text-xs text-ink-soft">Done</div><b className="tabular-nums text-brand">{result.completedPieces}</b></div>
+              <div className={`rounded-lg px-2 py-1.5 ${pendingPieces(result.completedPieces, total) ? "bg-accent-soft" : "bg-surface-2"}`}><div className="text-xs text-ink-soft">Pending</div><b className={`tabular-nums ${pendingPieces(result.completedPieces, total) ? "text-accent" : "text-ink"}`}>{pendingPieces(result.completedPieces, total)}</b></div>
+              <div className="rounded-lg bg-surface-2 px-2 py-1.5"><div className="text-xs text-ink-soft">Allotted</div><b className="tabular-nums text-ink">{total}</b></div>
+            </div>
+          ) : null}
+          {result.ok && result.autoDone && progress === "partial" && (
+            <div className="flex items-start gap-2 rounded-lg bg-brand-soft px-3 py-2 text-sm text-brand"><CheckCircle2 className="mt-0.5 size-4 shrink-0" /> All {total} pieces are done, so this will be saved as Done.</div>
+          )}
+
           <label className="block">
             <span className={field.label}>Remark <span className="text-red-600">*</span></span>
             <div className="mb-2 flex flex-wrap gap-1.5">
@@ -275,13 +362,14 @@ function MarkDoneButton({ w }: { w: WorkItem }) {
                 <button key={r} type="button" onClick={() => setRemark((v) => (v ? `${v}. ${r}` : r))} className="rounded-lg border border-line px-2 py-0.5 text-xs text-ink-soft hover:border-brand/40">{r}</button>
               ))}
             </div>
-            <textarea value={remark} onChange={(e) => setRemark(e.target.value)} rows={3} maxLength={500} required placeholder="How did the work go?" className={field.input} data-autofocus="" />
+            <textarea value={remark} onChange={(e) => setRemark(e.target.value)} rows={3} maxLength={500} required placeholder={progress === "partial" ? "Why is part of the work pending?" : "How did the work go?"} className={field.input} {...(progress === "done" ? { "data-autofocus": "" } : {})} />
           </label>
           <FormError message={error} />
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setOpen(false)} className={btn.secondary}>Cancel</button>
-            <button type="submit" disabled={pending || !remark.trim()} className={btn.primary}>{pending ? "Saving…" : "Mark done"}</button>
+            <button type="submit" disabled={pending || !ready} className={btn.primary}>{pending ? "Saving…" : willBeDone ? "Mark done" : "Save progress"}</button>
           </div>
+          {w.history && w.history.length > 0 && <div className="border-t border-line pt-4"><ProgressHistory items={w.history} /></div>}
           <div className="border-t border-line pt-4"><WorkHistory employeeId={w.employeeId} skip={w.id} /></div>
         </form>
       </Modal>
@@ -340,53 +428,6 @@ function EmployeeField({ value, onChange, date, current, employees }: { value: s
   );
 }
 
-const PROGRESS_OPTIONS: WorkProgress[] = ["not_started", "partial", "done"];
-
-/** Admin / CEO: Not started / Partially done (pieces done) / Done, with pending pieces and clear warnings. */
-function CompletionField({ progress, onProgress, done, onDone, total, result }: { progress: WorkProgress; onProgress: (p: WorkProgress) => void; done: string; onDone: (v: string) => void; total: number | null; result: ReturnType<typeof resolveProgress> }) {
-  const n = Number(done);
-  const pending = total && result.ok ? pendingPieces(result.completedPieces, total) : null;
-  return (
-    <div className="space-y-3 rounded-xl border border-line p-3">
-      <span className={field.label}>Work completion</span>
-      <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Work completion">
-        {PROGRESS_OPTIONS.map((p) => (
-          <button
-            key={p}
-            type="button"
-            role="radio"
-            aria-checked={progress === p}
-            onClick={() => onProgress(p)}
-            className={`rounded-lg border px-2 py-2 text-xs font-semibold transition ${progress === p ? (p === "done" ? "border-brand bg-brand text-on-brand" : p === "partial" ? "border-accent bg-accent-soft text-accent" : "border-ink bg-surface-2 text-ink") : "border-line text-ink-soft hover:border-brand/40"}`}
-          >
-            {PROGRESS_LABEL[p]}
-          </button>
-        ))}
-      </div>
-      {progress === "partial" && (
-        <label className="block">
-          <span className={field.label}>Pieces done{total ? ` (of ${total})` : ""}</span>
-          <input type="number" inputMode="numeric" min={1} max={total ?? undefined} step={1} value={done} onChange={(e) => onDone(e.target.value)} className={`${field.input} w-40 ${!result.ok ? "border-red-500" : ""}`} data-autofocus="" />
-        </label>
-      )}
-      {!result.ok ? (
-        <div className="flex items-start gap-2 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-600"><AlertTriangle className="mt-0.5 size-4 shrink-0" /> {result.error}</div>
-      ) : total ? (
-        <div className="grid grid-cols-3 gap-2 text-center text-sm">
-          <div className="rounded-lg bg-brand-soft px-2 py-1.5"><div className="text-xs text-ink-soft">Done</div><b className="tabular-nums text-brand">{result.completedPieces}</b></div>
-          <div className={`rounded-lg px-2 py-1.5 ${pending ? "bg-accent-soft" : "bg-surface-2"}`}><div className="text-xs text-ink-soft">Pending</div><b className={`tabular-nums ${pending ? "text-accent" : "text-ink"}`}>{pending}</b></div>
-          <div className="rounded-lg bg-surface-2 px-2 py-1.5"><div className="text-xs text-ink-soft">Allotted</div><b className="tabular-nums text-ink">{total}</b></div>
-        </div>
-      ) : (
-        <span className={field.hint}>No total pieces given, so pieces aren&apos;t counted. Add the total above to track partly done work.</span>
-      )}
-      {result.ok && result.autoDone && progress === "partial" && Number.isFinite(n) && (
-        <div className="flex items-start gap-2 rounded-lg bg-brand-soft px-3 py-2 text-sm text-brand"><CheckCircle2 className="mt-0.5 size-4 shrink-0" /> All {total} pieces are done, so this will be saved as Done.</div>
-      )}
-    </div>
-  );
-}
-
 function ProgressHistory({ items }: { items: NonNullable<WorkItem["history"]> }) {
   if (!items.length) return null;
   return (
@@ -407,35 +448,26 @@ function ProgressHistory({ items }: { items: NonNullable<WorkItem["history"]> })
   );
 }
 
+/** Edit fixes the allotment itself (employee, work, pieces, date). Progress is reported in Mark done / Update. */
 function EditWorkButton({ w, admin, employees = [] }: { w: WorkItem; admin: boolean; employees?: EmployeeOption[] }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [f, setF] = useState({ employeeId: "", description: "", date: "", remark: "", totalPieces: "", progress: "not_started" as WorkProgress, done: "" });
+  const [f, setF] = useState({ employeeId: "", description: "", date: "", remark: "", totalPieces: "", reopen: false });
   const [error, setError] = useState<string | null>(null);
   const [pending, run] = useTransition();
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
   const show = () => {
-    const p = progressOfItem(w);
-    setF({
-      employeeId: w.employeeId,
-      description: w.description,
-      date: w.date,
-      remark: w.remark ?? "",
-      totalPieces: w.totalPieces ? String(w.totalPieces) : "",
-      progress: p,
-      done: p === "partial" ? String(w.completedPieces ?? "") : "",
-    });
+    setF({ employeeId: w.employeeId, description: w.description, date: w.date, remark: w.remark ?? "", totalPieces: w.totalPieces ? String(w.totalPieces) : "", reopen: false });
     setError(null);
     setOpen(true);
   };
 
+  const wasDone = w.status === "done";
   const totalBad = f.totalPieces !== "" && !(Number.isInteger(Number(f.totalPieces)) && Number(f.totalPieces) >= 1 && Number(f.totalPieces) <= MAX_PIECES);
   const total = f.totalPieces === "" || totalBad ? null : Number(f.totalPieces);
-  // Supervisors don't change completion, but a new total still has to fit the pieces already done.
-  const progress = admin ? f.progress : progressOfItem(w);
-  const doneNum = progress === "partial" ? (admin ? (f.done.trim() === "" ? null : Number(f.done)) : (w.completedPieces ?? 0)) : null;
-  const result = resolveProgress(progress, doneNum, total);
-  const isDone = result.ok ? result.progress === "done" : progress === "done";
+  // A new total still has to fit the pieces already done
+  const progress = f.reopen ? "not_started" : progressOfItem(w);
+  const result = resolveProgress(progress, progress === "partial" ? (w.completedPieces ?? 0) : null, total);
 
   const submit = () =>
     run(async () => {
@@ -445,14 +477,11 @@ function EditWorkButton({ w, admin, employees = [] }: { w: WorkItem; admin: bool
         const moved = f.employeeId && f.employeeId !== w.employeeId;
         if (moved) body.employeeId = f.employeeId;
         if ((total ?? null) !== (w.totalPieces ?? null)) body.totalPieces = total;
-        if (w.status === "done" || admin) Object.assign(body, { remark: f.remark || null });
-        if (admin) {
-          body.progress = f.progress;
-          if (f.progress === "partial" && doneNum !== null) body.completedPieces = doneNum;
-        }
+        if (wasDone && !f.reopen) body.remark = f.remark || null;
+        if (f.reopen) body.progress = "not_started";
         await api(`/api/v1/work/${w.id}`, { method: "PATCH", body });
         setOpen(false);
-        toast(moved ? `Work moved to ${employees.find((e) => e.id === f.employeeId)?.name ?? "the new employee"}` : result.ok && result.autoDone ? "All pieces done: work marked Done" : "Work updated");
+        toast(moved ? `Work moved to ${employees.find((e) => e.id === f.employeeId)?.name ?? "the new employee"}` : f.reopen ? "Work reopened: Not started" : "Work updated");
         router.refresh();
       } catch (e) {
         setError((e as Error).message);
@@ -464,27 +493,26 @@ function EditWorkButton({ w, admin, employees = [] }: { w: WorkItem; admin: bool
       <Modal open={open} onClose={() => setOpen(false)} title="Edit work" subtitle={`${w.employeeName} · ${w.empCode} · given by ${w.supervisorName}`}>
         <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="space-y-4">
           {/* Only work not done yet can go to another employee */}
-          {employees.length > 0 && w.status !== "done" && !isDone && (
+          {employees.length > 0 && (!wasDone || f.reopen) && (
             <EmployeeField value={f.employeeId} onChange={(id) => set("employeeId", id)} date={f.date} current={w} employees={employees} />
           )}
           <DescriptionField value={f.description} onChange={(v) => set("description", v)} autoFocus />
           <TotalPiecesField value={f.totalPieces} onChange={(v) => set("totalPieces", v)} bad={totalBad} />
           <DateField value={f.date} onChange={(d) => set("date", d)} allowPast={admin || f.date < todayIST()} />
-          {admin && (
-            <CompletionField
-              progress={f.progress}
-              onProgress={(p) => setF((x) => ({ ...x, progress: p, done: p === "partial" ? x.done || (w.completedPieces && progressOfItem(w) === "partial" ? String(w.completedPieces) : "") : x.done }))}
-              done={f.done}
-              onDone={(v) => set("done", v)}
-              total={total}
-              result={result}
-            />
-          )}
-          {!admin && !result.ok && <div className="flex items-start gap-2 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-600"><AlertTriangle className="mt-0.5 size-4 shrink-0" /> {result.error}</div>}
-          {(w.status === "done" || admin) && (
+          {!result.ok && <div className="flex items-start gap-2 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-600"><AlertTriangle className="mt-0.5 size-4 shrink-0" /> {result.error}</div>}
+          {wasDone && !f.reopen && (
             <label className="block">
               <span className={field.label}>Remark</span>
               <textarea value={f.remark} onChange={(e) => set("remark", e.target.value)} rows={2} maxLength={500} className={field.input} />
+            </label>
+          )}
+          {admin && w.status === "planned" && progressOfItem(w) === "partial" && (
+            <span className={field.hint}>{w.completedPieces} of {w.totalPieces} pieces done. Use <b>Update</b> in the list to change the pieces done.</span>
+          )}
+          {admin && (wasDone || progressOfItem(w) === "partial") && (
+            <label className="flex items-start gap-2 rounded-xl border border-line p-3 text-sm">
+              <input type="checkbox" checked={f.reopen} onChange={(e) => set("reopen", e.target.checked)} className="mt-0.5 size-4 accent-[var(--brand)]" />
+              <span><b className="text-ink">Reopen as Not started</b><span className="block text-xs text-ink-faint">Only to undo a mistake: pieces done go back to 0 (kept in the history below).</span></span>
             </label>
           )}
           <FormError message={error} />

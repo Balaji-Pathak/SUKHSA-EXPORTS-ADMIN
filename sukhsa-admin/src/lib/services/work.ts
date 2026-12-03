@@ -15,8 +15,9 @@ import { diff, logChange } from "./audit";
  *   No times. An employee can have several pieces of work on the same day.
  *   Any supervisor, Admin or the CEO can mark it done (with a remark), edit or delete it.
  *   Older records (work type + quantity) show as "type – quantity" and move to the description when edited.
- * Completion: Not started / Partially done (pieces done out of the allotted total) / Done. Admin and the CEO update it
- * as work progresses; marking done fills all pieces. Every change is kept on the record (progressHistory).
+ * Completion: Not started / Partially done (pieces done out of the allotted total) / Done. Supervisors, Admin and the CEO
+ * report it in Mark done / Update; marking done fills all pieces. Only Admin or the CEO reopen work (back to Not started).
+ * Every change is kept on the record (progressHistory).
  * Separate from attendance and payroll: nothing here changes hours or pay.
  */
 
@@ -152,8 +153,9 @@ export async function updateWork(id: string, patch: z.infer<typeof workPatch>, a
   if (patch.remark !== undefined) set.remark = patch.remark || null;
 
   // Completion: progress, pieces done and the allotted total are checked together (see lib/work-progress).
-  if ((patch.progress !== undefined || patch.completedPieces !== undefined) && !ADMINS.has(actor.role)) {
-    throw new ApiError(403, "Only Admin or the CEO can update how much of the work is done");
+  // Supervisors report progress (partly done / done); taking work back (to Not started, or out of Done) is Admin / CEO only.
+  if (!ADMINS.has(actor.role) && (patch.progress === "not_started" || (t.status === "done" && (patch.progress !== undefined || patch.completedPieces !== undefined)))) {
+    throw new ApiError(403, "Only Admin or the CEO can reopen work");
   }
   const was = progressOf(t);
   const wasDone = t.completedPieces ?? (was === "done" ? (t.totalPieces ?? 0) : 0);
