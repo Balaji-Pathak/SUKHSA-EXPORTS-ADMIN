@@ -1,14 +1,14 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { ArrowLeft, CalendarDays, Hash, Mail, MapPin, Package, StickyNote, UserRound, Wrench } from "lucide-react";
+import { ArrowLeft, CalendarDays, Hash, Mail, MapPin, Package, Pencil, StickyNote, UserRound, Wrench } from "lucide-react";
 import { auth } from "@/auth";
 import { getOrder } from "@/lib/services/orders";
 import { todayIST } from "@/lib/dates";
 import { orderDescription, variantLabel } from "@/lib/orders/fields";
 import type { OrderItem } from "@/lib/schema";
 import { pageTitle } from "@/lib/company";
-import { Badge, Card } from "@/components/ui/ui";
+import { Badge, Card, btn } from "@/components/ui/ui";
 import { DueBadge, OrderStatus, fmtDate, fmtDay } from "@/components/orders/OrderUi";
 import { CopyOrderText, DeleteOrderButton, DeliveredToggle, SaveItemAsModel } from "@/components/orders/OrderActions";
 
@@ -72,6 +72,10 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1">
+          {/* Everyone who can open orders (CEO, Admin, Supervisor) can edit them; guards never reach /orders */}
+          <Link href={`/orders/${o.orderNo}/edit`} className={`${btn.secondary} whitespace-nowrap`}>
+            <Pencil className="size-4" /> Edit order
+          </Link>
           <CopyOrderText text={orderDescription(o)} />
           {canDelete && <DeleteOrderButton orderId={String(o._id)} orderNo={o.orderNo} redirectTo="/orders" />}
         </div>

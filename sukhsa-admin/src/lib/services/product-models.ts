@@ -4,7 +4,7 @@ import { z } from "zod";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, INDEXES, type ProductModel } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
-import { EDITABLE_MODEL_SPECS, GLASS_OPTIONS, MODEL_SPEC_KEYS, NA, NA_FIELDS, SINGLE_VALUE_SPECS, isBT, pulleyPerOrder, VARIANT_CODES, fieldOf, modelCode, type ModelSpecKey } from "@/lib/orders/fields";
+import { GLASS_OPTIONS, MODEL_SPEC_KEYS, NA, NA_FIELDS, SINGLE_VALUE_SPECS, codeOfModel, editableInOrder, isBT, pulleyPerOrder, VARIANT_CODES, fieldOf, type ModelSpecKey } from "@/lib/orders/fields";
 import { SHEET_MODELS } from "@/lib/orders/sheet-models";
 import { logChange } from "./audit";
 
@@ -43,6 +43,8 @@ export const modelInput = z.object({
     if (perOrder && m.specs[k].length) ctx.addIssue({ code: "custom", path: ["specs", k], message: "BT models don't save a pulley: it is chosen in each order" });
     if (!perOrder && !m.specs[k].length) ctx.addIssue({ code: "custom", path: ["specs", k], message: `Choose at least one ${fieldOf(k).label.toLowerCase()}` });
   }
+  // JT models have one fixed shaft: it is part of the model's name ("14JT 3MM E - 30MM")
+  if (!isBT(m.size) && m.specs.shaft.length > 1) ctx.addIssue({ code: "custom", path: ["specs", "shaft"], message: "A JT model has one shaft (it is part of the model's name)" });
   for (const k of NA_FIELDS as ModelSpecKey[]) if (!isBT(m.size) && m.specs[k].includes(NA)) ctx.addIssue({ code: "custom", path: ["specs", k], message: "N/A is only for BT sizes" });
 });
 export type ModelInput = z.infer<typeof modelInput>;
@@ -50,7 +52,9 @@ export type ModelInput = z.infer<typeof modelInput>;
 let ready: Promise<unknown> | null = null;
 async function col() {
   const c = (await getDb()).collection<ProductModel>(COLLECTIONS.productModels);
-  ready ??= Promise.all((INDEXES[COLLECTIONS.productModels] ?? []).map(([spec, opts]) => c.createIndex(spec, opts))).catch((e) => {
+  ready ??= Promise.all((INDEXES[COLLECTIONS.productModels] ?? []).map(([spec, opts]) => c.createIndex(spec, opts)))
+    .then(() => addShaftToJtNames(c))
+    .catch((e) => {
     ready = null;
     console.error("[models] index setup failed:", e);
   });
@@ -59,6 +63,31 @@ async function col() {
 }
 
 const ADMINS = new Set(["admin", "super_admin"]);
+
+/**
+ * JT model names now end with their shaft ("14JT 3MM E" -> "14JT 3MM E - 30MM"). Saved models with the older name are
+ * renamed once, when the server starts (safe to run again: models already named right are left alone).
+ * Past orders keep the name they were ordered with. A name already taken is skipped and reported in the log.
+ */
+async function addShaftToJtNames(c: import("mongodb").Collection<ProductModel>) {
+  const jt = await c.find({ size: { $not: /BT$/i } }).toArray();
+  const taken = new Set(jt.map((m) => m.code));
+  const actor = { id: "system", email: "system", name: "Model names (shaft added)", role: "super_admin" } as unknown as Actor;
+  for (const m of jt) {
+    if (m.specs.shaft.length !== 1) continue;
+    const code = codeOfModel(m);
+    if (code === m.code) continue;
+    if (taken.has(code)) {
+      console.warn(`[models] can't rename ${m.code} to ${code}: that name is already used`);
+      continue;
+    }
+    const r = await c.updateOne({ _id: m._id, code: m.code }, { $set: { code, updatedAt: new Date() } });
+    if (!r.modifiedCount) continue;
+    taken.delete(m.code);
+    taken.add(code);
+    await logChange(actor, { action: "model.update", entity: "model", entityId: code, changes: { model: { from: m.code, to: code } } });
+  }
+}
 const clean = (specs: ModelInput["specs"]) => Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, [...new Set(specs[k])]])) as ProductModel["specs"];
 
 /** All models, by size, then plate (numerically), then variant. */
@@ -77,7 +106,7 @@ export async function getModel(id: string) {
 
 /** Save a model. From the order form (source "order") or the Models page ("manual"). */
 export async function createModel(input: ModelInput, actor: Actor, source: "order" | "manual" = "manual") {
-  const code = modelCode(input.size, input.plate, input.variant, isBT(input.size) ? input.glass : null);
+  const code = codeOfModel(input);
   const now = new Date();
   const doc: ProductModel = { code, size: input.size, plate: input.plate, variant: input.variant, glass: isBT(input.size) ? input.glass || null : null, specs: clean(input.specs), note: input.note ?? null, source, createdBy: actor.email, createdAt: now, updatedAt: now };
   try {
@@ -94,7 +123,7 @@ export async function createModel(input: ModelInput, actor: Actor, source: "orde
 export async function updateModel(id: string, input: ModelInput, actor: Actor) {
   if (!ADMINS.has(actor.role)) throw new ApiError(403, "Only Admin or the CEO can change product models");
   const before = await getModel(id);
-  const code = modelCode(input.size, input.plate, input.variant, isBT(input.size) ? input.glass : null);
+  const code = codeOfModel(input);
   const set = { code, size: input.size, plate: input.plate, variant: input.variant, glass: isBT(input.size) ? input.glass || null : null, specs: clean(input.specs), note: input.note ?? null, updatedAt: new Date() };
   try {
     await (await col()).updateOne({ _id: before._id }, { $set: set });
@@ -121,8 +150,8 @@ export async function importSheetModels(actor: Actor) {
   const c = await col();
   const have = new Set((await c.find({}, { projection: { code: 1 } }).toArray()).map((m) => m.code));
   const now = new Date();
-  const add = SHEET_MODELS.filter((s) => !have.has(modelCode(s.size, s.plate, s.variant, s.glass))).map(
-    (s): ProductModel => ({ code: modelCode(s.size, s.plate, s.variant, s.glass), size: s.size, plate: s.plate, variant: s.variant, glass: s.glass ?? null, specs: s.specs, note: s.note ?? null, source: "sheet", createdBy: actor.email, createdAt: now, updatedAt: now }),
+  const add = SHEET_MODELS.filter((s) => !have.has(codeOfModel(s))).map(
+    (s): ProductModel => ({ code: codeOfModel(s), size: s.size, plate: s.plate, variant: s.variant, glass: s.glass ?? null, specs: s.specs, note: s.note ?? null, source: "sheet", createdBy: actor.email, createdAt: now, updatedAt: now }),
   );
   if (add.length) await c.insertMany(add);
   if (add.length) await logChange(actor, { action: "model.import", entity: "model", entityId: "product sheet", changes: { "models added": { from: null, to: add.length } } });
@@ -147,9 +176,9 @@ export async function checkAgainstModel(i: number, item: Record<string, unknown>
     if (wrong.length) throw new ApiError(400, `Product ${i + 1} doesn't match model ${m.code}`, wrong);
     return m.code;
   }
-  // Belt comes from the model but the customer may change it (any listed belt is accepted).
+  // Belt (and the 16JT pulley) come from the model but the customer may change them (any listed value is accepted).
   for (const k of MODEL_SPEC_KEYS)
-    if (!EDITABLE_MODEL_SPECS.includes(k) && !(k === "pulley" && pulleyPerOrder(m.size)) && !m.specs[k].includes(String(item[k]))) wrong.push({ field: `items.${i}.${k}`, message: `For ${m.code}: ${m.specs[k].join(" or ")}` });
+    if (!editableInOrder(k, m.size) && !(k === "pulley" && pulleyPerOrder(m.size)) && !m.specs[k].includes(String(item[k]))) wrong.push({ field: `items.${i}.${k}`, message: `For ${m.code}: ${m.specs[k].join(" or ")}` });
   if (wrong.length) throw new ApiError(400, `Product ${i + 1} doesn't match model ${m.code}`, wrong);
   return m.code;
 }

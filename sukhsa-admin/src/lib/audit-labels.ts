@@ -53,6 +53,7 @@ export const ACTION_LABEL: Record<string, string> = {
   "user.update": "Changed user",
   "audit.delete": "Deleted activity log entries",
   "order.create": "New order",
+  "order.update": "Edited an order",
   "order.delivered": "Marked a product delivered",
   "order.undelivered": "Marked a product not delivered",
   "order.delete": "Deleted an order",

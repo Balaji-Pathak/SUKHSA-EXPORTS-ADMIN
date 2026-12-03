@@ -172,6 +172,76 @@ export async function setDelivered(orderId: string, itemId: string, delivered: b
   return { ...o, items };
 }
 
+/** Product ids sent back by the edit form (null for a product added while editing). Read next to orderInput. */
+export const orderItemIds = z.object({ items: z.array(z.object({ id: z.string().max(20).nullable().optional() }).loose()) });
+
+/** What the activity log shows for a product's fields. */
+const ITEM_FIELDS = ["size", "variant", "glass", "plate", "angle", "color", "khuta", "pulley", "belt", "handi", "hoper", "shaft", "stone", "brand", "quantity", "expectedDelivery", "note", "specialRequirements", "modelCode"] as const;
+
+/**
+ * Edit an order (CEO, Admin, Supervisor): address, email and every product; products can be added or removed.
+ * Products keep their id and delivery status. A product's delivery date may stay in the past only if it wasn't changed.
+ * Products from a saved model must still match it. Every change is kept in the activity log.
+ */
+export async function updateOrder(orderId: string, input: OrderInput, itemIds: (string | null | undefined)[], actor: Actor) {
+  if (actor.role === "guard") throw new ApiError(403, "Guards can't change orders");
+  const c = await col();
+  const o = await c.findOne({ _id: oid(orderId) });
+  if (!o) throw notFound("Order");
+  const today = todayIST();
+  const seen = new Set<string>();
+  const before = input.items.map((_, i) => {
+    const id = itemIds[i];
+    if (!id || seen.has(id)) return null;
+    seen.add(id);
+    return o.items.find((x) => x.id === id) ?? null;
+  });
+  input.items.forEach((p, i) => {
+    const old = before[i];
+    if (p.expectedDelivery < today && p.expectedDelivery !== old?.expectedDelivery)
+      throw new ApiError(400, `Product ${i + 1}: the expected delivery date can't be in the past`, [{ field: `items.${i}.expectedDelivery`, message: "Can't be in the past" }]);
+  });
+  const codes = await Promise.all(input.items.map((p, i) => (p.modelId ? checkAgainstModel(i, p, p.modelId) : Promise.resolve(null))));
+  const items: OrderItem[] = input.items.map(({ modelId: _m, specialRequirements, ...p }, i) => {
+    const old = before[i];
+    return {
+      ...p,
+      id: old?.id ?? randomBytes(4).toString("hex"),
+      modelCode: codes[i],
+      specialRequirements: codes[i] ? specialRequirements || null : null,
+      glass: isBT(p.size) ? p.glass || null : null,
+      note: p.note ?? "",
+      // delivery status stays as it was
+      delivered: old?.delivered ?? false,
+      deliveredAt: old?.deliveredAt ?? null,
+      ...(old?.deliveredBy ? { deliveredBy: old.deliveredBy } : {}),
+    };
+  });
+
+  // What changed, for the activity log
+  const changes: Record<string, { from: unknown; to: unknown }> = {};
+  if (o.address !== input.address) changes.address = { from: o.address, to: input.address };
+  if ((o.email ?? "") !== input.email) changes.email = { from: o.email || null, to: input.email || null };
+  const label = (it: OrderItem) => `${it.modelCode ?? it.size}, ${it.quantity} pcs`;
+  items.forEach((it, i) => {
+    const old = before[i];
+    if (!old) return void (changes[`product ${i + 1} added`] = { from: null, to: label(it) });
+    for (const k of ITEM_FIELDS) {
+      const a = old[k] ?? null;
+      const b = it[k] ?? null;
+      if ((a === "" ? null : a) !== (b === "" ? null : b)) changes[`product ${i + 1} ${k}`] = { from: a, to: b };
+    }
+    if (o.items.indexOf(old) !== i) changes[`product ${o.items.indexOf(old) + 1} moved`] = { from: o.items.indexOf(old) + 1, to: i + 1 };
+  });
+  o.items.filter((x) => !items.some((it) => it.id === x.id)).forEach((x) => (changes[`product ${o.items.indexOf(x) + 1} removed`] = { from: label(x), to: null }));
+  if (!Object.keys(changes).length) return o;
+
+  const set = { address: input.address, email: input.email, items, nextDelivery: nextDelivery(items), updatedAt: new Date() };
+  await c.updateOne({ _id: o._id }, { $set: set });
+  await logChange(actor, { action: "order.update", entity: "order", entityId: o.orderNo, changes });
+  return { ...o, ...set };
+}
+
 /** Admin / CEO: remove an order (a mistaken or duplicate submission). Kept in the activity log. */
 export async function deleteOrder(orderId: string, actor: Actor) {
   if (actor.role !== "admin" && actor.role !== "super_admin") throw new ApiError(403, "Only Admin or the CEO can delete orders");

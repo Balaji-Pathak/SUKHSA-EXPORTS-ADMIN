@@ -7,7 +7,7 @@ import { Modal, FormError } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
-import { GLASS_OPTIONS, MODEL_SPEC_KEYS, SINGLE_VALUE_SPECS, VARIANTS, isBT, optionsFor, pulleyPerOrder, fieldOf, modelCode, type ModelSpecKey } from "@/lib/orders/fields";
+import { GLASS_OPTIONS, MODEL_SPEC_KEYS, VARIANTS, codeOfModel, isBT, optionsFor, pulleyAnyInOrder, pulleyPerOrder, singleValueSpec, fieldOf, type ModelSpecKey } from "@/lib/orders/fields";
 
 export interface ModelData {
   id?: string;
@@ -38,8 +38,8 @@ export function ModelEditorButton({ model }: { model?: ModelData }) {
       ...x,
       specs: {
         ...x.specs,
-        // Belt: exactly one per model (picking another replaces it)
-        [k]: SINGLE_VALUE_SPECS.includes(k) ? [v] : x.specs[k].includes(v) ? x.specs[k].filter((y) => y !== v) : [...x.specs[k], v],
+        // Belt (and a JT model's shaft): exactly one per model (picking another replaces it)
+        [k]: singleValueSpec(k, x.size) ? [v] : x.specs[k].includes(v) ? x.specs[k].filter((y) => y !== v) : [...x.specs[k], v],
       },
     }));
   const save = () =>
@@ -52,13 +52,13 @@ export function ModelEditorButton({ model }: { model?: ModelData }) {
         if (model?.id) await api(`/api/v1/product-models/${model.id}`, { method: "PATCH", body });
         else await api("/api/v1/product-models", { method: "POST", body: { ...body, from: "manual" } });
         setOpen(false);
-        toast(`Model ${modelCode(f.size, f.plate, f.variant, isBT(f.size) ? f.glass : null)} saved`);
+        toast(`Model ${codeOfModel(f)} saved`);
         router.refresh();
       } catch (e) {
         setError((e as Error).message);
       }
     });
-  const ready = f.size && f.plate && (!isBT(f.size) || f.glass) && MODEL_SPEC_KEYS.every((k) => (k === "pulley" && pulleyPerOrder(f.size)) || f.specs[k].length > 0);
+  const ready = f.size && f.plate && (!isBT(f.size) || f.glass) && MODEL_SPEC_KEYS.every((k) => (k === "pulley" && pulleyPerOrder(f.size)) || f.specs[k].length > 0) && (isBT(f.size) || f.specs.shaft.length === 1);
 
   return (
     <>
@@ -67,7 +67,7 @@ export function ModelEditorButton({ model }: { model?: ModelData }) {
       ) : (
         <button type="button" onClick={show} className={btn.primary}><Plus className="size-4" /> New model</button>
       )}
-      <Modal open={open} onClose={() => setOpen(false)} title={model ? `Edit model ${modelCode(model.size, model.plate, model.variant, model.glass)}` : "New product model"} subtitle="Quantity, Color and Brand are chosen in each order, not saved here." size="xl">
+      <Modal open={open} onClose={() => setOpen(false)} title={model ? `Edit model ${codeOfModel(model)}` : "New product model"} subtitle="Quantity, Color and Brand are chosen in each order, not saved here." size="xl">
         <form onSubmit={(e) => { e.preventDefault(); save(); }} className="max-h-[75dvh] space-y-5 overflow-y-auto px-6 py-5">
           <div className="grid gap-4 sm:grid-cols-5">
             <label className="block">
@@ -102,10 +102,10 @@ export function ModelEditorButton({ model }: { model?: ModelData }) {
             )}
             <div>
               <span className={field.label}>Model no.</span>
-              <div className="rounded-xl border border-dashed border-line bg-surface-2/60 px-3 py-2.5 text-sm font-bold text-ink">{f.size && f.plate ? modelCode(f.size, f.plate, f.variant, isBT(f.size) ? f.glass : null) : "—"}</div>
+              <div className="rounded-xl border border-dashed border-line bg-surface-2/60 px-3 py-2.5 text-sm font-bold text-ink">{f.size && f.plate ? codeOfModel(f) : "—"}</div>
             </div>
           </div>
-          <p className="text-xs text-ink-faint">For each specification, tick the allowed value. Tick more than one when the customer picks (e.g. Pulley 8&quot; 2-1 H or L). Belt is always one value: other belts go in the order&apos;s Special requirements.</p>
+          <p className="text-xs text-ink-faint">For each specification, tick the allowed value. Tick more than one when the customer picks (e.g. Pulley 8&quot; 2-1 H or L). Belt is always one value: other belts go in the order&apos;s Special requirements. JT models have one shaft, which is part of the model no. (e.g. 14JT 3MM E - 30MM).{pulleyAnyInOrder(f.size) ? " 16JT: the pulley ticked here is filled in, but any pulley can be chosen in the order." : ""}</p>
           <div className="grid gap-4 md:grid-cols-2">
             {MODEL_SPEC_KEYS.map((k) => k === "pulley" && pulleyPerOrder(f.size) ? (
               <div key={k} className="rounded-xl border border-dashed border-line p-3 text-sm text-ink-faint">

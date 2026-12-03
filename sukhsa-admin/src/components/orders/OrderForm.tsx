@@ -2,10 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { BookmarkPlus, Boxes, CheckCircle2, Copy, Lock, PackagePlus, PencilRuler, Plus, Send, Trash2 } from "lucide-react";
+import { BookmarkPlus, Boxes, CheckCircle2, Copy, Lock, PackagePlus, PencilRuler, Plus, Save, Send, Trash2 } from "lucide-react";
 import { btn, field } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
-import { CHOICE_FIELDS, EDITABLE_MODEL_SPECS, GLASS_OPTIONS, NA, NA_FIELDS, isBT, optionsFor, pulleyPerOrder, MAX_PRODUCTS, MODEL_SPEC_KEYS, QTY_MAX, VARIANTS, ddmmyyyy, fieldOf, modelCode, variantLabel, type ChoiceKey } from "@/lib/orders/fields";
+import { CHOICE_FIELDS, GLASS_OPTIONS, NA, NA_FIELDS, codeOfModel, editableInOrder, isBT, optionsFor, pulleyPerOrder, MAX_PRODUCTS, MODEL_SPEC_KEYS, QTY_MAX, VARIANTS, ddmmyyyy, fieldOf, variantLabel, type ChoiceKey } from "@/lib/orders/fields";
 import { todayIST } from "@/lib/dates";
 
 /** A saved product model (same shape as modelView() on the server). */
@@ -20,7 +20,64 @@ export interface ModelOption {
 }
 
 /** A product while being typed. "model" = picked from a saved model, "new" = filled in from scratch. */
-type Draft = Record<ChoiceKey, string> & { key: number; mode: "model" | "new"; modelId: string; variant: string; glass: string; specialRequirements: string; quantity: string; expectedDelivery: string; note: string };
+type Draft = Record<ChoiceKey, string> & {
+  key: number;
+  mode: "model" | "new";
+  modelId: string;
+  variant: string;
+  glass: string;
+  specialRequirements: string;
+  quantity: string;
+  expectedDelivery: string;
+  note: string;
+  /** Editing an order: the saved product's id, its saved delivery date, the model it was made from, delivered or not */
+  itemId?: string;
+  savedDate?: string;
+  savedModelCode?: string | null;
+  delivered?: boolean;
+};
+
+/** A saved order, as the edit form receives it. */
+export interface OrderToEdit {
+  id: string;
+  orderNo: string;
+  address: string;
+  email: string;
+  items: (Record<ChoiceKey, string> & { id: string; variant?: string | null; glass?: string | null; modelCode?: string | null; specialRequirements?: string | null; quantity: number; expectedDelivery: string; note: string; delivered: boolean })[];
+}
+
+/** A saved product back into the form (as "Create new product" until the models are loaded). */
+const draftOf = (it: OrderToEdit["items"][number], key: number): Draft => ({
+  ...blankSpecs(),
+  ...Object.fromEntries(CHOICE_FIELDS.map((f) => [f.key, it[f.key] ?? ""])),
+  key,
+  mode: "new",
+  modelId: "",
+  variant: it.variant ?? "",
+  glass: it.glass ?? "",
+  specialRequirements: it.specialRequirements ?? "",
+  quantity: String(it.quantity),
+  expectedDelivery: it.expectedDelivery,
+  note: it.note ?? "",
+  itemId: it.id,
+  savedDate: it.expectedDelivery,
+  savedModelCode: it.modelCode ?? null,
+  delivered: it.delivered,
+});
+
+/**
+ * Editing: a product that was made from a saved model goes back to "Select existing model" when that model still
+ * exists (also under its new name, e.g. with the shaft added) and the product still matches it; otherwise it stays
+ * "Create new product" with every value as saved.
+ */
+function withModel(p: Draft, models: ModelOption[]): Draft {
+  if (!p.savedModelCode) return p;
+  const m = models.find((x) => x.code === p.savedModelCode) ?? models.find((x) => x.code === codeOfModel({ ...p, shaft: p.shaft }));
+  if (!m) return p;
+  if (m.size !== p.size || m.plate !== p.plate || (m.variant || "") !== (p.variant || "") || (m.glass || "") !== (isBT(p.size) ? p.glass || "" : "")) return p;
+  if (!isBT(m.size) && !MODEL_SPEC_KEYS.every((k) => editableInOrder(k, m.size) || m.specs[k].includes(p[k]))) return p;
+  return { ...p, mode: "model", modelId: m.id };
+}
 type Errors = Record<string, string>;
 
 // Keys for products added in the browser. The first product always uses key 0, so the server-rendered HTML
@@ -82,6 +139,7 @@ function Fixed({ label, value, error }: { label: string; value: string; error?: 
 
 /** Check one product the same way the server will (so mistakes show next to the field straight away). */
 function checkProduct(p: Draft, i: number, today: string): Errors {
+  // (editing: a saved product may keep a delivery date that is now in the past)
   const e: Errors = {};
   if (p.mode === "model" && !p.modelId) e[`items.${i}.modelId`] = "Choose a model";
   if (isBT(p.size) && !p.glass) e[`items.${i}.glass`] = "Choose glass";
@@ -91,7 +149,7 @@ function checkProduct(p: Draft, i: number, today: string): Errors {
   else if (!Number.isInteger(q) || q < 1) e[`items.${i}.quantity`] = "A whole number, 1 or more";
   else if (q > QTY_MAX) e[`items.${i}.quantity`] = `At most ${QTY_MAX}`;
   if (!p.expectedDelivery) e[`items.${i}.expectedDelivery`] = "Choose the expected delivery date";
-  else if (p.expectedDelivery < today) e[`items.${i}.expectedDelivery`] = "Can't be in the past";
+  else if (p.expectedDelivery < today && p.expectedDelivery !== p.savedDate) e[`items.${i}.expectedDelivery`] = "Can't be in the past";
   return e;
 }
 
@@ -100,15 +158,17 @@ function checkProduct(p: Draft, i: number, today: string): Errors {
  * Each product either comes from a saved model (Size, Plate, Variant and specs filled in) or is filled in from scratch.
  * Quantity, Color and Brand are always chosen per product.
  * `mode`: "public" = the vendor link (no sign-in), "panel" = staff entering an order (can also save models).
+ * `edit`: staff editing a saved order: everything is filled in, and saving updates that order.
  */
-export function OrderForm({ mode }: { mode: "public" | "panel" }) {
+export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: OrderToEdit }) {
   const router = useRouter();
   const today = todayIST();
   const [models, setModels] = useState<ModelOption[]>([]);
-  const [address, setAddress] = useState("");
-  const [email, setEmail] = useState("");
+  const [address, setAddress] = useState(edit?.address ?? "");
+  const [email, setEmail] = useState(edit?.email ?? "");
   const [website, setWebsite] = useState(""); // hidden spam trap
-  const [items, setItems] = useState<Draft[]>(() => [emptyProduct("model", 0)]);
+  // (keys: 0 for the first product, so the server-rendered HTML and the browser match; negative for the rest)
+  const [items, setItems] = useState<Draft[]>(() => (edit ? edit.items.map((it, i) => draftOf(it, i === 0 ? 0 : -i)) : [emptyProduct("model", 0)]));
   const [errors, setErrors] = useState<Errors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -122,10 +182,13 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
       .then((r) => (r.ok ? r.json() : { models: [] }))
       .then((d: { models: ModelOption[] }) => {
         setModels(d.models ?? []);
+        // Editing: products made from a model show that model again
+        if (edit) return setItems((list) => list.map((p) => withModel(p, d.models ?? [])));
         // No models yet: start every product as "Create new product".
         if (!d.models?.length) setItems((list) => list.map((p) => (p.mode === "model" && !p.modelId ? { ...p, mode: "new" } : p)));
       })
       .catch(() => setItems((list) => list.map((p) => ({ ...p, mode: "new" }))));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
   const bySize = useMemo(() => {
     const g = new Map<string, ModelOption[]>();
@@ -183,7 +246,7 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
   };
   const add = (copyOf?: number) => {
     if (items.length >= MAX_PRODUCTS) return toast(`At most ${MAX_PRODUCTS} products in one order`, "error");
-    setItems((list) => [...list, copyOf === undefined ? emptyProduct(models.length ? "model" : "new") : { ...list[copyOf], key: nextKey++ }]);
+    setItems((list) => [...list, copyOf === undefined ? emptyProduct(models.length ? "model" : "new") : { ...list[copyOf], key: nextKey++, itemId: undefined, savedDate: undefined, delivered: false }]);
     setTimeout(() => listEnd.current?.scrollIntoView({ behavior: "smooth", block: "end" }), 50);
   };
   const remove = async (i: number) => {
@@ -203,7 +266,7 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
       setErrors((e) => ({ ...e, ...Object.fromEntries(missing.map((k) => [`items.${i}.${k}`, `Choose ${fieldOf(k).label.toLowerCase()} first`])) }));
       return toast("Fill in Size, Plate and the specifications first", "error");
     }
-    const code = modelCode(p.size, p.plate, p.variant, isBT(p.size) ? p.glass : null);
+    const code = codeOfModel(p);
     if (!(await confirmDialog({ title: `Save model ${code}?`, message: "Its Size, Plate, Variant and specifications can then be picked in future orders. Quantity, Color and Brand are not saved: they're chosen every time.", confirmLabel: "Save model" }))) return;
     setSaving(i);
     try {
@@ -240,8 +303,9 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
         address: address.trim(),
         email: email.trim(),
         website,
-        items: items.map(({ key: _k, mode: m, modelId, specialRequirements, quantity, note, ...p }) => ({
+        items: items.map(({ key: _k, mode: m, modelId, specialRequirements, quantity, note, itemId, savedDate: _d, savedModelCode: _c, delivered: _v, ...p }) => ({
           ...p,
+          ...(edit ? { id: itemId ?? null } : {}),
           modelId: m === "model" ? modelId : null,
           specialRequirements: m === "model" ? specialRequirements.trim() || null : null,
           glass: isBT(p.size) ? p.glass : null,
@@ -249,14 +313,18 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
           note: note.trim(),
         })),
       };
-      const res = await fetch(mode === "public" ? "/api/public/orders" : "/api/v1/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const res = await fetch(edit ? `/api/v1/orders/${edit.id}` : mode === "public" ? "/api/public/orders" : "/api/v1/orders", { method: edit ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const data = (await res.json().catch(() => ({}))) as { error?: string; details?: { field: string; message: string }[]; orderNo?: string };
       if (!res.ok) {
         if (Array.isArray(data.details)) setErrors(Object.fromEntries(data.details.map((d) => [d.field, d.message])));
         setFormError(data.error ?? "Could not send the order. Please try again.");
         return;
       }
-      if (mode === "panel") {
+      if (edit) {
+        toast(`Order ${edit.orderNo} updated`);
+        router.push(`/orders/${edit.orderNo}`);
+        router.refresh();
+      } else if (mode === "panel") {
         toast(`Order ${data.orderNo} saved`);
         router.push(`/orders/${data.orderNo}`);
         router.refresh();
@@ -341,7 +409,7 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
             <div>
               <label className="block">
                 <span className={field.label}>Expected delivery date {req}</span>
-                <input type="date" min={today} value={p.expectedDelivery} onChange={(e) => setItem(i, "expectedDelivery", e.target.value)} className={`${field.input} ${err(`items.${i}.expectedDelivery`) ? "border-red-400" : ""}`} aria-invalid={!!err(`items.${i}.expectedDelivery`)} />
+                <input type="date" min={p.savedDate && p.savedDate < today ? p.savedDate : today} value={p.expectedDelivery} onChange={(e) => setItem(i, "expectedDelivery", e.target.value)} className={`${field.input} ${err(`items.${i}.expectedDelivery`) ? "border-red-400" : ""}`} aria-invalid={!!err(`items.${i}.expectedDelivery`)} />
                 {p.expectedDelivery && !err(`items.${i}.expectedDelivery`) && <span className={field.hint}>{ddmmyyyy(p.expectedDelivery)}</span>}
                 <Err msg={err(`items.${i}.expectedDelivery`)} />
               </label>
@@ -358,6 +426,7 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3">
               <div className="flex flex-wrap items-center gap-3">
                 <h2 className="text-sm font-bold text-ink">Product {i + 1}</h2>
+                {p.delivered && <span className="rounded-full bg-brand-soft px-2 py-0.5 text-xs font-semibold text-brand">Delivered</span>}
                 <div className="inline-flex gap-1 rounded-xl border border-line bg-surface p-1" role="tablist" aria-label={`Product ${i + 1}: how to add it`}>
                   <button type="button" role="tab" aria-selected={p.mode === "model"} disabled={!models.length} onClick={() => setMode(i, "model")} className={seg(p.mode === "model")} title={models.length ? undefined : "No saved models yet"}>
                     <Boxes className="size-3.5" /> Select existing model
@@ -419,9 +488,9 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
                             />
                           ))
                         ) : MODEL_SPEC_KEYS.filter((k) => !(m.specs[k].length === 1 && m.specs[k][0] === NA)).map((k) =>
-                          EDITABLE_MODEL_SPECS.includes(k) ? (
-                            // Belt: the model's belt is filled in, but any belt can be chosen
-                            <Choice key={`${p.key}-${m.id}-${k}`} id={`p${p.key}-${k}`} label={fieldOf(k).label} options={optionsFor(k, m.size)} value={p[k]} onChange={(v) => setItem(i, k, v)} error={err(`items.${i}.${k}`)} hint={`Model: ${m.specs[k].join(" / ")} · can be changed`} />
+                          editableInOrder(k, m.size) ? (
+                            // Belt (and the 16JT pulley): the model's value is filled in, but any listed value can be chosen
+                            <Choice key={`${p.key}-${m.id}-${k}`} id={`p${p.key}-${k}`} label={fieldOf(k).label} options={optionsFor(k, m.size)} value={p[k]} onChange={(v) => setItem(i, k, v)} error={err(`items.${i}.${k}`)} hint={`Model: ${m.specs[k].join(" / ")} · ${k === "pulley" ? "any pulley can be chosen" : "can be changed"}`} />
                           ) : m.specs[k].length === 1 ? (
                             <Fixed key={k} label={fieldOf(k).label} value={m.specs[k][0]} error={err(`items.${i}.${k}`)} />
                           ) : (
@@ -488,9 +557,12 @@ export function OrderForm({ mode }: { mode: "public" | "panel" }) {
           <b className="text-ink">{items.length}</b> product{items.length === 1 ? "" : "s"} · <b className="text-ink">{totalQty}</b> pcs
           {formError && <span className="ml-2 font-medium text-red-600">{formError}</span>}
         </div>
-        <button type="submit" disabled={busy} className={btn.primary}>
-          {mode === "public" ? <Send className="size-4" /> : <Plus className="size-4" />} {busy ? "Sending…" : mode === "public" ? "Submit order" : "Save order"}
-        </button>
+        <div className="flex items-center gap-2">
+          {edit && <button type="button" onClick={() => router.push(`/orders/${edit.orderNo}`)} className={btn.secondary}>Cancel</button>}
+          <button type="submit" disabled={busy} className={btn.primary}>
+            {edit ? <Save className="size-4" /> : mode === "public" ? <Send className="size-4" /> : <Plus className="size-4" />} {busy ? (edit ? "Saving…" : "Sending…") : edit ? "Save changes" : mode === "public" ? "Submit order" : "Save order"}
+          </button>
+        </div>
       </div>
     </form>
   );

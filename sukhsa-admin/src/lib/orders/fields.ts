@@ -42,8 +42,9 @@ export const CHOICE_FIELDS: ChoiceField[] = [
 ];
 
 /**
- * Product models (see the product sheet): a model is identified by Size + Plate + Variant, e.g. "14JT 3MM E";
- * BT models also by Glass, e.g. "16BT 8MM GLASS 45MM".
+ * Product models (see the product sheet): a model is identified by Size + Plate + Variant, and
+ *   JT models also by their shaft (one fixed shaft per model), e.g. "14JT 3MM E - 30MM";
+ *   BT models also by Glass, e.g. "16BT 8MM GLASS 45MM".
  * Variant codes from the sheet: E = Economic, L = Light, H = Heavy, R = Regular.
  */
 export const VARIANTS: { code: string; label: string }[] = [
@@ -63,10 +64,25 @@ export const fieldOf = (k: ChoiceKey) => CHOICE_FIELDS.find((f) => f.key === k)!
 export const SINGLE_VALUE_SPECS: ModelSpecKey[] = ["belt"];
 /** Specs prefilled from the model but still changeable in each order (any listed value). */
 export const EDITABLE_MODEL_SPECS: ModelSpecKey[] = ["belt"];
+/** 16JT: the model's pulley is filled in, but any pulley can be chosen in the order (14JT / 18JT keep the model's). */
+export const pulleyAnyInOrder = (size?: string | null) => (size ?? "").trim().toUpperCase() === "16JT";
+/** One value per model: Belt always; Shaft for JT models (it is part of the model's name). */
+export const singleValueSpec = (k: ModelSpecKey, size?: string | null) => SINGLE_VALUE_SPECS.includes(k) || (k === "shaft" && !!size && !isBT(size));
+/** Prefilled from the model but changeable in each order to any listed value. */
+export const editableInOrder = (k: ModelSpecKey, size?: string | null) => EDITABLE_MODEL_SPECS.includes(k) || (k === "pulley" && pulleyAnyInOrder(size));
 
-/** "14JT" + "3 MM" + "E" -> "14JT 3MM E" (the sheet's MODEL NO.) */
-export const modelCode = (size: string, plate: string, variant?: string | null, glass?: string | null) =>
-  [size.trim(), plate.replace(/\s+/g, ""), variant?.trim(), glass ? `GLASS ${glass.replace(/\s+/g, "")}` : ""].filter(Boolean).join(" ").toUpperCase();
+/**
+ * The model's name (the sheet's MODEL NO., plus the shaft for JT models):
+ *   "14JT" + "3 MM" + "E" + shaft "30MM"  -> "14JT 3MM E - 30MM"
+ *   "16BT" + "8 MM" + glass "45MM"        -> "16BT 8MM GLASS 45MM"  (BT: no shaft in the name)
+ */
+export const modelCode = (size: string, plate: string, variant?: string | null, glass?: string | null, shaft?: string | null) => {
+  const name = [size.trim(), plate.replace(/\s+/g, ""), variant?.trim(), glass ? `GLASS ${glass.replace(/\s+/g, "")}` : ""].filter(Boolean).join(" ");
+  return (shaft && !isBT(size) ? `${name} - ${shaft.replace(/\s+/g, "")}` : name).toUpperCase();
+};
+/** A model's name from its parts (JT: its one shaft). */
+export const codeOfModel = (m: { size: string; plate: string; variant?: string | null; glass?: string | null; specs?: { shaft?: string[] } | null; shaft?: string | null }) =>
+  modelCode(m.size, m.plate, m.variant, isBT(m.size) ? m.glass : null, isBT(m.size) ? null : (m.shaft ?? (m.specs?.shaft?.length === 1 ? m.specs.shaft[0] : null)));
 
 /** "Not applicable": Angle, Khuta and Belt on BT (chakki) products. Offered only for BT sizes. */
 export const NA = "N/A";

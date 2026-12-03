@@ -6,6 +6,7 @@ import { BookmarkPlus, Check, ClipboardCopy, Link2, Trash2, Undo2 } from "lucide
 import { btn } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
+import { codeOfModel } from "@/lib/orders/fields";
 
 async function copy(text: string, done: string) {
   try {
@@ -94,7 +95,7 @@ export function SaveItemAsModel({ item, orderNo, n }: { item: { size: string; pl
   const router = useRouter();
   const [pending, run] = useTransition();
   const bt = /BT$/i.test(item.size.trim());
-  const code = [item.size, item.plate.replace(/\s+/g, ""), item.variant, bt && item.glass ? `GLASS ${item.glass}` : ""].filter(Boolean).join(" ").toUpperCase();
+  const code = codeOfModel({ ...item, shaft: item.shaft });
   const save = async () => {
     const ok = await confirmDialog({
       title: `Save model ${code}?`,
