@@ -65,7 +65,28 @@
   --shadow: 0 1px 2px rgba(15, 27, 45, 0.04), 0 12px 32px -12px rgba(15, 27, 45, 0.18);
 }
 
-/* ---------- Dark ---------- */
+/* ---------- Dark ----------
+   Theme choice (the toggle beside the bell, saved in this browser):
+     System (default) -> no data-theme on <html>: follows the device's light / dark setting
+     Light / Dark     -> <html data-theme="light|dark"> wins over the device setting
+   The dark values are listed twice (forced dark, and device dark), since CSS can't share one block between them. */
+:root[data-theme="dark"] {
+  --bg: #0b1220;
+  --surface: #111a2b;
+  --surface-2: #16213a;
+  --ink: #eef2f7;
+  --ink-soft: #b4bfcf;
+  --ink-faint: #7b879a;
+  --line: #223049;
+  --brand: #3cc4a6;
+  --brand-soft: #123a35;
+  --on-brand: #05241f; /* dark text on the light teal used in dark mode */
+  --accent: #f5b544;
+  --accent-soft: #3a2c10;
+  --glass: rgba(17, 26, 43, 0.72);
+  --glass-line: rgba(255, 255, 255, 0.08);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 16px 40px -12px rgba(0, 0, 0, 0.6);
+}
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #0b1220;
@@ -83,6 +104,18 @@
     --glass: rgba(17, 26, 43, 0.72);
     --glass-line: rgba(255, 255, 255, 0.08);
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 16px 40px -12px rgba(0, 0, 0, 0.6);
+  }
+}
+
+/* Tailwind's dark: classes follow the same choice (not only the device setting) */
+@custom-variant dark {
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme="light"]), :root:not([data-theme="light"]) *) {
+      @slot;
+    }
   }
 }
 
@@ -116,6 +149,18 @@ body {
 :root { color-scheme: light; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) { color-scheme: dark; }
+}
+:root[data-theme="dark"] { color-scheme: dark; }
+
+/* Switching themes: colours fade for a moment instead of jumping (only while switching, so nothing else slows down) */
+.theme-switching,
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition: background-color 0.22s ease, border-color 0.22s ease, color 0.22s ease, fill 0.22s ease, stroke 0.22s ease, box-shadow 0.22s ease !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .theme-switching, .theme-switching * { transition: none !important; }
 }
 
 /* Form fields: labels stack their content, and grid cells may shrink
@@ -296,4 +341,75 @@ input::-webkit-calendar-picker-indicator:hover { opacity: 1; }
   [aria-disabled="true"] {
     cursor: not-allowed;
   }
+}
+
+/* ---------- 404 page ---------- */
+/* Big digits in a teal-to-amber gradient (follows light / dark through the tokens) */
+.nf-digit {
+  font-size: clamp(5.5rem, 22vw, 9.5rem);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  background: linear-gradient(160deg, var(--brand) 15%, color-mix(in srgb, var(--brand) 55%, var(--accent)) 55%, var(--accent) 95%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 10px 22px color-mix(in srgb, var(--brand) 22%, transparent));
+}
+/* The spinning cube stands in for the 0 */
+.nf-cube { --s: 64px; }
+@media (min-width: 640px) { .nf-cube { --s: 84px; } }
+/* A dashed ring orbiting the cube */
+.nf-orbit {
+  position: absolute;
+  inset: -6%;
+  border-radius: 999px;
+  border: 2px dashed color-mix(in srgb, var(--brand) 45%, transparent);
+  animation: nf-turn 14s linear infinite;
+}
+@keyframes nf-turn { to { transform: rotate(360deg); } }
+/* Tracking route: teal while delivered, fading to amber at the missing stop */
+.nf-route {
+  background: linear-gradient(to bottom, var(--brand) 0%, var(--brand) 62%, var(--accent) 100%);
+  border-radius: 999px;
+  transform-origin: top;
+  animation: nf-draw 0.9s 0.3s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+@keyframes nf-draw { from { transform: scaleY(0); } to { transform: none; } }
+.nf-step { animation: rise 0.35s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+/* The missing stop pulses softly */
+.nf-ping { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); animation: nf-ping 1.8s 1s ease-out infinite; }
+@keyframes nf-ping { to { box-shadow: 0 0 0 12px transparent; } }
+@media (prefers-reduced-motion: reduce) {
+  .nf-orbit, .nf-route, .nf-step, .nf-ping { animation: none !important; }
+}
+
+/* ---------- Menu groups (sidebar sub-items) ----------
+   The height eases open (grid rows 0fr -> 1fr, so no fixed height is needed), then each item fades and settles in,
+   one after another (--i = its position). Closing is a little quicker and folds everything away together. */
+.menu-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 0.36s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.24s ease;
+}
+.menu-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition: grid-template-rows 0.42s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.3s ease 0.05s;
+}
+.menu-collapse > .menu-sub { min-height: 0; overflow: hidden; }
+.menu-collapse .menu-sub-item {
+  opacity: 0;
+  transform: translateY(-6px);
+  transition: opacity 0.2s ease, transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.menu-collapse[data-open="true"] .menu-sub-item {
+  opacity: 1;
+  transform: none;
+  transition: opacity 0.32s ease, transform 0.42s cubic-bezier(0.4, 0, 0.2, 1), background-color 0.15s, color 0.15s;
+  transition-delay: calc(0.08s + var(--i, 0) * 0.05s), calc(0.08s + var(--i, 0) * 0.05s), 0s, 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .menu-collapse, .menu-collapse .menu-sub-item { transition: none !important; }
 }

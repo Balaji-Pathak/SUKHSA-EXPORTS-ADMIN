@@ -6,47 +6,85 @@ import { Suspense, use, useEffect, useState, type ReactNode } from "react";
 import {
   BadgeCheck,
   CalendarCheck,
+  ChevronDown,
   ClipboardCheck,
   ClipboardList,
   Building2,
   DoorOpen,
+  Factory,
   FileSpreadsheet,
   Hammer,
   History,
+  IdCard,
   IndianRupee,
   LayoutDashboard,
   LogOut,
   Menu,
   Package,
+  Settings,
   ShieldCheck,
   UserCog,
   Users,
+  Wallet,
   X,
   type LucideIcon,
 } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { signOutAction } from "@/app/actions";
 import { NotificationBell } from "./NotificationBell";
+import { ThemeToggle } from "./ThemeToggle";
 import { FocusOnHash } from "./FocusOnHash";
 import type { AppRole } from "@/lib/access";
 import { COMPANY, OTHER_COMPANIES } from "@/lib/company";
 
 type Item = { href: string; label: string; short?: string; icon: LucideIcon; exact?: boolean; badge?: string };
-type Section = { title?: string; items: Item[] };
+/** A menu group with sub-items (opens and closes with the chevron). */
+type Group = { id: string; label: string; short?: string; icon: LucideIcon; items: Item[] };
+type Entry = Item | Group;
+type Section = { title?: string; items: Entry[] };
+const isGroup = (e: Entry): e is Group => "items" in e;
 
-/** Each role gets its own menu. */
+/**
+ * Each role gets its own menu. Admin and CEO: pages grouped by the kind of work (HR Management, Production,
+ * Accounts, System), whoever does it; each role sees only its pages. Every link is the same address as before.
+ * Supervisors have few pages, so their menu stays flat.
+ */
 function navFor(role: AppRole): Section[] {
-  const ops: Item[] = [
-    { href: "/gate", label: "Gate Desk", short: "Gate", icon: DoorOpen },
-    { href: "/admin/employees", label: "Employees", icon: Users },
-    { href: "/admin/attendance", label: "Attendance", short: "Attend.", icon: CalendarCheck },
-    { href: "/admin/payroll", label: "Payroll", icon: IndianRupee, badge: "payroll" },
-    { href: "/admin/sheets", label: "Sheets & Export", short: "Sheets", icon: FileSpreadsheet },
-    { href: "/admin/work", label: "Work allotment", short: "Work", icon: ClipboardCheck },
-    { href: "/admin/theka", label: "Theka work", short: "Theka", icon: Hammer },
-    { href: "/orders", label: "Orders", icon: Package, badge: "orders" },
-    { href: "/admin/guards", label: "Guards", icon: ShieldCheck },
-  ];
+  const hr: Group = {
+    id: "hr",
+    label: "HR Management",
+    short: "HR",
+    icon: IdCard,
+    items: [
+      { href: "/gate", label: "Gate Desk", short: "Gate", icon: DoorOpen },
+      { href: "/admin/employees", label: "Employees", icon: Users },
+      { href: "/admin/attendance", label: "Attendance", short: "Attend.", icon: CalendarCheck },
+    ],
+  };
+  const production: Group = {
+    id: "production",
+    label: "Production",
+    short: "Prod.",
+    icon: Factory,
+    items: [
+      { href: "/admin/work", label: "Work allotment", short: "Work", icon: ClipboardCheck },
+      { href: "/admin/theka", label: "Theka work", short: "Theka", icon: Hammer },
+    ],
+  };
+  const orders: Item = { href: "/orders", label: "Orders", icon: Package, badge: "orders" };
+  const accounts: Group = {
+    id: "accounts",
+    label: "Accounts",
+    icon: Wallet,
+    items: [
+      { href: "/admin/payroll", label: "Payroll", icon: IndianRupee, badge: "payroll" },
+      { href: "/admin/sheets", label: "Sheets & Export", short: "Sheets", icon: FileSpreadsheet },
+    ],
+  };
+  const system = (items: Item[]): Group => ({ id: "system", label: "System", icon: Settings, items });
+  const guards: Item = { href: "/admin/guards", label: "Guards", icon: ShieldCheck };
+  const activity: Item = { href: "/admin/activity", label: "Activity log", short: "Activity", icon: History };
+
   if (role === "super_admin")
     return [
       {
@@ -55,20 +93,14 @@ function navFor(role: AppRole): Section[] {
           { href: "/ceo/approvals", label: "Approvals", icon: BadgeCheck, badge: "approvals" },
         ],
       },
-      { title: "Operations", items: ops },
-      {
-        title: "System",
-        items: [
-          { href: "/ceo/users", label: "Users & roles", short: "Users", icon: UserCog },
-          { href: "/admin/activity", label: "Activity log", short: "Activity", icon: History },
-        ],
-      },
+      { title: "Operations", items: [hr, production, orders, accounts] },
+      { items: [system([{ href: "/ceo/users", label: "Users & roles", short: "Users", icon: UserCog }, guards, activity])] },
     ];
   if (role === "admin")
     return [
       { items: [{ href: "/admin", label: "Overview", icon: LayoutDashboard, exact: true }] },
-      { title: "Operations", items: ops },
-      { title: "System", items: [{ href: "/admin/activity", label: "Activity log", short: "Activity", icon: History }] },
+      { title: "Operations", items: [hr, production, orders, accounts] },
+      { items: [system([guards, activity])] },
     ];
   return [
     {
@@ -102,7 +134,28 @@ function BadgeCount({ badges, k, className = "" }: { badges: Promise<Record<stri
   return n ? <span className={`grid min-w-5 place-items-center rounded-full bg-red-600 px-1.5 text-[11px] font-bold leading-5 text-white ${className}`}>{n}</span> : null;
 }
 
+/** A closed group shows the total of its pages' badges, so nothing waiting is hidden. */
+function GroupBadge({ badges, keys, className = "" }: { badges: Promise<Record<string, number>>; keys: string[]; className?: string }) {
+  const all = use(badges);
+  const n = keys.reduce((s, k) => s + (all[k] ?? 0), 0);
+  return n ? <span className={`grid min-w-5 place-items-center rounded-full bg-red-600 px-1.5 text-[11px] font-bold leading-5 text-white ${className}`}>{n}</span> : null;
+}
+
 const NO_BADGES: Promise<Record<string, number>> = Promise.resolve({});
+
+/**
+ * A group's sub-items, sliding open and closed (styles: "Menu groups" in globals.css): the height eases open, then the
+ * items fade in one after another; closing folds them away. Closed items can't be tabbed to.
+ */
+function Collapse({ open, id, children }: { open: boolean; id?: string; children: ReactNode }) {
+  return (
+    <div id={id} inert={!open} data-open={open} className="menu-collapse">
+      <div className="menu-sub">{children}</div>
+    </div>
+  );
+}
+/** Which menu groups are open, remembered in this browser (per role). */
+const openKey = (role: AppRole) => `menu-open-groups:${role}`;
 
 export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUser; badges?: Promise<Record<string, number>>; children: ReactNode }) {
   const path = usePathname();
@@ -132,6 +185,37 @@ export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUs
   }, [open]);
 
   const isActive = (i: Item) => (i.exact ? path === i.href : path === i.href || path.startsWith(i.href + "/"));
+  const groupActive = (g: Group) => g.items.some(isActive);
+  const groups = sections.flatMap((s) => s.items.filter(isGroup));
+
+  /**
+   * Open groups: several can be open at once. The group holding the current page is always opened; the rest are
+   * remembered in this browser. (The first render uses only the current page, so server and browser HTML match.)
+   */
+  const [openGroups, setOpenGroups] = useState<Set<string>>(() => new Set(groups.filter(groupActive).map((g) => g.id)));
+  useEffect(() => {
+    let saved: string[] = [];
+    try {
+      saved = JSON.parse(localStorage.getItem(openKey(user.role)) ?? "[]");
+    } catch {}
+    setOpenGroups((cur) => new Set([...cur, ...saved.filter((id) => groups.some((g) => g.id === id))]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user.role]);
+  useEffect(() => {
+    const here = groups.find(groupActive);
+    if (here) setOpenGroups((cur) => (cur.has(here.id) ? cur : new Set([...cur, here.id])));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path]);
+  const toggleGroup = (id: string) =>
+    setOpenGroups((cur) => {
+      const next = new Set(cur);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      try {
+        localStorage.setItem(openKey(user.role), JSON.stringify([...next]));
+      } catch {}
+      return next;
+    });
   const initials = (user.name || user.email || "?")
     .split(/[\s@._-]+/)
     .filter(Boolean)
@@ -145,6 +229,14 @@ export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUs
         <BadgeCount badges={badges} k={key} className={className} />
       </Suspense>
     ) : null;
+  const groupCount = (g: Group, className = "") => {
+    const keys = g.items.map((i) => i.badge).filter((k): k is string => !!k);
+    return keys.length ? (
+      <Suspense fallback={null}>
+        <GroupBadge badges={badges} keys={keys} className={className} />
+      </Suspense>
+    ) : null;
+  };
 
   const avatar = (size: string) => (
     <span className={`grid shrink-0 place-items-center rounded-full bg-brand-soft text-sm font-bold text-brand ${size}`} aria-hidden="true">
@@ -190,37 +282,114 @@ export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUs
       </a>
     ));
 
+  /** One page link as a full-width row. `sub`: inside an open group (indented). */
+  const row = (i: Item, sub = false, n = 0) => {
+    const on = isActive(i);
+    return (
+      <li key={i.href} className={sub ? "menu-sub-item" : undefined} style={sub ? ({ "--i": n } as React.CSSProperties) : undefined}>
+        <Link
+          href={i.href}
+          onClick={(e) => go(e, i.href)}
+          aria-current={on ? "page" : undefined}
+          className={`flex items-center gap-3 rounded-xl text-sm font-semibold transition ${sub ? "px-3 py-2" : "px-3 py-2.5"} ${
+            on ? "bg-brand text-on-brand shadow-sm" : "text-ink-soft hover:bg-surface-2 hover:text-ink"
+          }`}
+        >
+          <i.icon className={`${sub ? "size-4" : "size-[18px]"} shrink-0`} />
+          <span className="flex-1">{i.label}</span>
+          {count(i.badge, on ? "bg-on-brand! text-brand!" : "")}
+        </Link>
+      </li>
+    );
+  };
+
+  /** A group: its header (icon, name, chevron) opens and closes the indented list of its pages. */
+  const groupRows = (g: Group) => {
+    const isOpen = openGroups.has(g.id);
+    const here = groupActive(g);
+    return (
+      <li key={g.id}>
+        <button
+          type="button"
+          onClick={() => toggleGroup(g.id)}
+          aria-expanded={isOpen}
+          aria-controls={`menu-${g.id}`}
+          className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition ${
+            here && !isOpen ? "bg-brand-soft text-brand" : here ? "text-ink" : "text-ink-soft hover:bg-surface-2 hover:text-ink"
+          }`}
+        >
+          <g.icon className={`size-[18px] shrink-0 ${here ? "text-brand" : ""}`} />
+          <span className="flex-1">{g.label}</span>
+          {!isOpen && groupCount(g)}
+          <ChevronDown className={`size-4 shrink-0 text-ink-faint transition-transform duration-[420ms] ease-[cubic-bezier(0.4,0,0.2,1)] ${isOpen ? "rotate-180" : ""}`} aria-hidden="true" />
+        </button>
+        <Collapse open={isOpen} id={`menu-${g.id}`}>
+          <ul className="mt-0.5 ml-[21px] space-y-0.5 border-l border-line pl-2.5">{g.items.map((i, n) => row(i, true, n))}</ul>
+        </Collapse>
+      </li>
+    );
+  };
+
   /** Full-width rows (desktop sidebar and phone drawer). */
   const fullNav = () => (
     <nav aria-label="Main" className="space-y-5">
       {sections.map((s, si) => (
         <div key={si}>
           {s.title && <div className="mb-1.5 px-3 text-[11px] font-bold uppercase tracking-wider text-ink-faint">{s.title}</div>}
-          <ul className="space-y-0.5">
-            {s.items.map((i) => {
-              const on = isActive(i);
-              return (
-                <li key={i.href}>
-                  <Link
-                    href={i.href}
-                    onClick={(e) => go(e, i.href)}
-                    aria-current={on ? "page" : undefined}
-                    className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${
-                      on ? "bg-brand text-on-brand shadow-sm" : "text-ink-soft hover:bg-surface-2 hover:text-ink"
-                    }`}
-                  >
-                    <i.icon className="size-[18px] shrink-0" />
-                    <span className="flex-1">{i.label}</span>
-                    {count(i.badge, on ? "bg-on-brand! text-brand!" : "")}
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
+          <ul className="space-y-0.5">{s.items.map((e) => (isGroup(e) ? groupRows(e) : row(e)))}</ul>
         </div>
       ))}
     </nav>
   );
+
+  /** Tablet rail: an icon over a short label. A group's icon opens its pages' icons right below it. */
+  const railLink = (i: Item, sub = false, n = 0) => {
+    const on = isActive(i);
+    return (
+      <Link
+        key={i.href}
+        style={sub ? ({ "--i": n } as React.CSSProperties) : undefined}
+        href={i.href}
+        onClick={(e) => go(e, i.href)}
+        title={i.label}
+        aria-current={on ? "page" : undefined}
+        className={`relative mb-1 flex flex-col items-center gap-1 rounded-xl px-1 text-center transition ${sub ? "menu-sub-item py-2" : "py-2.5"} ${
+          on ? "bg-brand text-on-brand shadow-sm" : "text-ink-soft hover:bg-surface-2 hover:text-ink"
+        }`}
+      >
+        <i.icon className={sub ? "size-[18px]" : "size-5"} />
+        <span className="text-[11px] font-semibold leading-tight">{i.short ?? i.label}</span>
+        {count(i.badge, "absolute right-1.5 top-1")}
+      </Link>
+    );
+  };
+  const railGroup = (g: Group) => {
+    const isOpen = openGroups.has(g.id);
+    const here = groupActive(g);
+    return (
+      <div key={g.id} className="mb-1">
+        <button
+          type="button"
+          onClick={() => toggleGroup(g.id)}
+          aria-expanded={isOpen}
+          title={g.label}
+          className={`relative flex w-full flex-col items-center gap-1 rounded-xl px-1 py-2.5 text-center transition ${
+            here && !isOpen ? "bg-brand-soft text-brand" : "text-ink-soft hover:bg-surface-2 hover:text-ink"
+          }`}
+        >
+          <g.icon className="size-5" />
+          <span className="flex items-center gap-0.5 text-[11px] font-semibold leading-tight">
+            {g.short ?? g.label}
+            <ChevronDown className={`size-3 transition-transform duration-[420ms] ease-[cubic-bezier(0.4,0,0.2,1)] ${isOpen ? "rotate-180" : ""}`} aria-hidden="true" />
+          </span>
+          {!isOpen && groupCount(g, "absolute right-1.5 top-1")}
+        </button>
+        <Collapse open={isOpen}>
+          <div className="mt-1 rounded-xl bg-surface-2/60 p-1">{g.items.map((i, n) => railLink(i, true, n))}</div>
+        </Collapse>
+      </div>
+    );
+  };
 
   return (
     <div className="bg-mesh min-h-dvh">
@@ -243,7 +412,10 @@ export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUs
             )}
           </div>
           <div className="flex items-center gap-2.5">
-            <NotificationBell />
+            <div className="flex items-center gap-0.5">
+              <ThemeToggle />
+              <NotificationBell />
+            </div>
             {/* Desktop: name + role in the top bar (tablet shows the avatar in the rail, phone in the ☰ menu) */}
             <div className="hidden text-right leading-tight xl:block">
               <div className="max-w-48 truncate text-sm font-semibold text-ink">{user.name ?? user.email}</div>
@@ -268,25 +440,7 @@ export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUs
           <nav aria-label="Main" className="flex flex-col items-stretch gap-1 px-2 py-3 xl:hidden">
             {sections.map((s, si) => (
               <div key={si} className={si > 0 ? "mt-1 border-t border-line pt-2" : ""}>
-                {s.items.map((i) => {
-                  const on = isActive(i);
-                  return (
-                    <Link
-                      key={i.href}
-                      href={i.href}
-                      onClick={(e) => go(e, i.href)}
-                      title={i.label}
-                      aria-current={on ? "page" : undefined}
-                      className={`relative mb-1 flex flex-col items-center gap-1 rounded-xl px-1 py-2.5 text-center transition ${
-                        on ? "bg-brand text-on-brand shadow-sm" : "text-ink-soft hover:bg-surface-2 hover:text-ink"
-                      }`}
-                    >
-                      <i.icon className="size-5" />
-                      <span className="text-[11px] font-semibold leading-tight">{i.short ?? i.label}</span>
-                      {count(i.badge, "absolute right-1.5 top-1")}
-                    </Link>
-                  );
-                })}
+                {s.items.map((e) => (isGroup(e) ? railGroup(e) : railLink(e)))}
               </div>
             ))}
           </nav>
