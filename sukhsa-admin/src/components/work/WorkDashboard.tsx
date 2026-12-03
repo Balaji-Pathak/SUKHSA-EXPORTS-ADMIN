@@ -267,13 +267,18 @@ export function WorkDashboard({
 function Group({ icon: Icon, title, items, pageSize, employees }: { icon: LucideIcon; title: string; items: WorkItem[]; pageSize?: number; employees: EmployeeOption[] }) {
   const [limit, setLimit] = useState(pageSize ?? Infinity);
   if (items.length === 0) return null;
-  const list = items.slice(0, limit);
+  // Never cut an employee's day in two: the page ends after the last work of that employee and day.
+  let end = Math.min(limit, items.length);
+  const dayOf = (w: WorkItem) => `${w.employeeId}|${w.date}`;
+  while (end > 0 && end < items.length && dayOf(items[end]) === dayOf(items[end - 1])) end++;
+  const list = items.slice(0, end);
+  const people = new Set(items.map(dayOf)).size;
   return (
     <Card>
       <div className="flex items-center gap-2 border-b border-line px-5 py-3">
         <Icon className="size-4 text-brand" />
         <h2 className="text-sm font-bold text-ink">{title}</h2>
-        <span className="text-xs text-ink-faint">· {items.length}</span>
+        <span className="text-xs text-ink-faint">· {items.length} {items.length === 1 ? "work" : "works"}{people !== items.length ? `, ${people} ${people === 1 ? "row" : "rows"}` : ""}</span>
       </div>
       <WorkTable items={list} admin showDate showAssigned employees={employees} />
       {items.length > list.length && (

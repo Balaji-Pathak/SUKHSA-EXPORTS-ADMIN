@@ -34,6 +34,31 @@ export const assignInput = z.object({
   totalPieces: totalPieces.optional(),
 });
 
+/** Several pieces of work for one employee and day, given together ("+ Add another work"). Each is its own record. */
+export const assignManyInput = z.object({
+  employeeId: z.string().min(1, "Choose an employee"),
+  date,
+  works: z.array(z.object({ description, totalPieces: totalPieces.optional() })).min(1, "Add at least one work").max(20, "At most 20 works at a time"),
+});
+
+/**
+ * Report several works at once (the Mark done form for an employee's day). Per work: pieces done so far, or done = true.
+ * Works already done are left out. The remark goes on every work that changes.
+ */
+export const reportInput = z.object({
+  remark: z.string().trim().min(1, "Write a remark").max(500),
+  works: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        done: z.boolean().optional(),
+        completedPieces: z.coerce.number({ message: "Pieces done must be a number" }).int("Pieces done must be a whole number").min(0, "Pieces done can't be negative").max(MAX_PIECES).optional(),
+      }),
+    )
+    .min(1, "Nothing to update")
+    .max(50),
+});
+
 export const workPatch = z.object({
   /** Give the work to another employee (e.g. the one assigned is absent). Not for work already done. */
   employeeId: z.string().min(1, "Choose an employee").optional(),
@@ -127,6 +152,91 @@ export async function assignWork(input: z.infer<typeof assignInput>, actor: Acto
   doc._id = res.insertedId;
   await logChange(actor, { action: "work.assign", entity: "work", entityId: String(doc._id), changes: diff(null, { employee: emp.empCode, work: doc.description, date: doc.date, ...(doc.totalPieces ? { "total pieces": doc.totalPieces } : {}) }) });
   return doc;
+}
+
+/** Give several works to one employee for one day. Everything is checked first; then all are saved. */
+export async function assignMany(input: z.infer<typeof assignManyInput>, actor: Actor) {
+  if (actor.role !== "supervisor" && !ADMINS.has(actor.role)) throw new ApiError(403, "Only supervisors, Admin or the CEO allot work");
+  checkDate(input.date, actor);
+  const db = await getDb();
+  const emp = await db.collection<Employee>(COLLECTIONS.employees).findOne({ _id: input.employeeId, active: true });
+  if (!emp) throw new ApiError(404, "This employee is not active");
+  const now = new Date();
+  const byName = await personName(actor);
+  const docs: WorkTask[] = input.works.map((w, i) => ({
+    employeeId: emp._id,
+    empCode: emp.empCode,
+    employeeName: emp.name,
+    supervisorId: actor.id,
+    supervisorName: byName,
+    description: w.description,
+    date: input.date,
+    status: "planned",
+    doneAt: null,
+    remark: null,
+    totalPieces: w.totalPieces ?? null,
+    completedPieces: 0,
+    progress: "not_started",
+    progressHistory: [],
+    createdBy: actor.email,
+    // a millisecond apart, so they keep the order they were typed in
+    createdAt: new Date(now.getTime() + i),
+    updatedAt: now,
+  }));
+  const res = await (await col()).insertMany(docs, { ordered: true });
+  docs.forEach((d, i) => (d._id = res.insertedIds[i]));
+  for (const d of docs) {
+    await logChange(actor, { action: "work.assign", entity: "work", entityId: String(d._id), changes: diff(null, { employee: emp.empCode, work: d.description, date: d.date, ...(d.totalPieces ? { "total pieces": d.totalPieces } : {}) }) });
+  }
+  return docs;
+}
+
+/**
+ * The Mark done form for an employee's day: pieces done per work (or done), one remark.
+ * Every work is checked before anything is saved, so a mistake in one saves none.
+ *   pieces = total (or done = true) -> Done;  0 < pieces < total -> Partially done;  0 on work not started -> no change.
+ */
+export async function reportWork(input: z.infer<typeof reportInput>, actor: Actor) {
+  const tasks = await col();
+  if (new Set(input.works.map((w) => w.id)).size !== input.works.length) throw new ApiError(400, "The same work is listed twice");
+  const found = await tasks.find({ _id: { $in: input.works.map((w) => oid(w.id)) } }).toArray();
+  const byId = new Map(found.map((t) => [String(t._id), t]));
+  const plan: { id: string; kind: "done" | "partial"; pieces: number }[] = [];
+  for (const w of input.works) {
+    const t = byId.get(w.id);
+    if (!t) throw notFound("Work");
+    canChange(t, actor);
+    const name = `“${descriptionOf(t)}”`;
+    if (t.status === "done") throw new ApiError(409, `${name} is already done`);
+    const total = t.totalPieces ?? null;
+    const was = progressOf(t);
+    if (w.done || (total && w.completedPieces === total)) {
+      plan.push({ id: w.id, kind: "done", pieces: total ?? 0 });
+      continue;
+    }
+    const c = w.completedPieces ?? 0;
+    if (!total) {
+      if (c > 0) throw new ApiError(400, `${name} has no total pieces: mark it done, or add the total in Edit`);
+      continue;
+    }
+    if (c > total) throw new ApiError(400, `${name}: pieces done (${c}) can't be more than the ${total} allotted`);
+    if (c === 0) {
+      if (was === "partial") throw new ApiError(400, `${name}: ${t.completedPieces} pieces were already done. To set it back to 0, Admin or the CEO can reopen it in Edit`);
+      continue; // still not started
+    }
+    if (c === (t.completedPieces ?? 0) && was === "partial") continue; // unchanged
+    plan.push({ id: w.id, kind: "partial", pieces: c });
+  }
+  if (plan.length === 0) throw new ApiError(400, "Nothing changed: enter the pieces done, or choose Done");
+  const saved: WorkTask[] = [];
+  for (const p of plan) {
+    saved.push(
+      p.kind === "done"
+        ? await markDone(p.id, { remark: input.remark }, actor)
+        : await updateWork(p.id, { progress: "partial", completedPieces: p.pieces, remark: input.remark }, actor),
+    );
+  }
+  return saved;
 }
 
 export async function updateWork(id: string, patch: z.infer<typeof workPatch>, actor: Actor) {

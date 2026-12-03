@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, CheckCircle2, ClipboardCheck, History, Pencil, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ClipboardCheck, History, ListChecks, Pencil, Plus, Trash2, X } from "lucide-react";
 import { Modal, FormError } from "@/components/ui/Modal";
 import { Badge, btn, field, table } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
@@ -137,65 +137,119 @@ function TotalPiecesField({ value, onChange, bad, min }: { value: string; onChan
   );
 }
 
-/** Supervisor: plan work for any employee on any day from today on. */
-export function AllotWorkButton({ employees, defaultDate }: { employees: EmployeeOption[]; defaultDate?: string }) {
+/** Supervisor / Admin / CEO: plan one or more works for an employee, today or ahead. */
+type WorkRow = { key: number; description: string; totalPieces: string; typed: boolean };
+let rowKey = 0;
+const emptyRow = (): WorkRow => ({ key: ++rowKey, description: "", totalPieces: "", typed: false });
+const piecesBad = (v: string) => v !== "" && !(Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= MAX_PIECES);
+
+export function AllotWorkButton({ employees, defaultDate, fixed }: { employees: EmployeeOption[]; defaultDate?: string; fixed?: { employee: EmployeeOption; date: string } }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [f, setF] = useState({ employeeId: "", description: "", date: "", totalPieces: "" });
-  /** The total is filled from the description ("20 pieces") until it is typed by hand */
-  const [totalTyped, setTotalTyped] = useState(false);
+  const [employeeId, setEmployeeId] = useState("");
+  const [date, setDate] = useState("");
+  const [rows, setRows] = useState<WorkRow[]>([emptyRow()]);
   const [error, setError] = useState<string | null>(null);
   const [pending, run] = useTransition();
-  const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
-  const setDescription = (v: string) =>
-    setF((x) => ({ ...x, description: v, totalPieces: totalTyped ? x.totalPieces : String(piecesFromDescription(v) ?? "") }));
+  const setRow = (key: number, patch: Partial<WorkRow>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  // The pieces are filled from the description ("20 pieces") until they are typed by hand
+  const setDescription = (r: WorkRow, v: string) => setRow(r.key, { description: v, ...(r.typed ? {} : { totalPieces: String(piecesFromDescription(v) ?? "") }) });
 
   const show = () => {
-    setTotalTyped(false);
-    setF({ employeeId: "", description: "", date: defaultDate ?? todayIST(), totalPieces: "" });
+    setEmployeeId(fixed?.employee.id ?? "");
+    setDate(fixed?.date ?? defaultDate ?? todayIST());
+    setRows([emptyRow()]);
     setError(null);
     setOpen(true);
   };
+  const filled = rows.filter((r) => r.description.trim() !== "" || r.totalPieces !== "");
+  const valid = !!employeeId && !!date && filled.length > 0 && filled.every((r) => r.description.trim().length >= 2 && !piecesBad(r.totalPieces));
+  const sumPieces = filled.reduce((s, r) => s + (piecesBad(r.totalPieces) ? 0 : Number(r.totalPieces || 0)), 0);
+
   const save = (again: boolean) =>
     run(async () => {
       setError(null);
       try {
-        await api("/api/v1/work", { method: "POST", body: { employeeId: f.employeeId, description: f.description, date: f.date, totalPieces: f.totalPieces ? Number(f.totalPieces) : null } });
-        const who = employees.find((e) => e.id === f.employeeId)?.name ?? "the employee";
-        toast(`Work given to ${who} for ${dayLabel(f.date)}`);
+        await api("/api/v1/work", { method: "POST", body: { employeeId, date, works: filled.map((r) => ({ description: r.description.trim(), totalPieces: r.totalPieces ? Number(r.totalPieces) : null })) } });
+        const who = fixed?.employee.name ?? employees.find((e) => e.id === employeeId)?.name ?? "the employee";
+        toast(`${filled.length === 1 ? "Work" : `${filled.length} works`} given to ${who} for ${dayLabel(date)}`);
         router.refresh();
-        // "Save & add another": keep the date and description, pick the next employee
-        if (again) setF((x) => ({ ...x, employeeId: "" }));
+        // "Save & add another": keep the date and the works, pick the next employee
+        if (again) setEmployeeId("");
         else setOpen(false);
       } catch (e) {
         setError((e as Error).message);
       }
     });
-  const totalBad = f.totalPieces !== "" && !(Number.isInteger(Number(f.totalPieces)) && Number(f.totalPieces) >= 1 && Number(f.totalPieces) <= MAX_PIECES);
-  const valid = f.employeeId && f.description.trim().length >= 2 && f.date && !totalBad;
 
   return (
     <>
-      <button type="button" onClick={show} className={`${btn.primary} shrink-0 whitespace-nowrap`}>
-        <Plus className="size-4" /> Allot work
-      </button>
-      <Modal open={open} onClose={() => setOpen(false)} title="Allot work" subtitle="Plan work for any employee, today or ahead">
-        <form onSubmit={(e) => { e.preventDefault(); save(false); }} className="space-y-4">
-          <label className="block">
-            <span className={field.label}>Employee</span>
-            <select value={f.employeeId} onChange={(e) => set("employeeId", e.target.value)} className={field.input} required>
-              <option value="">Choose an employee…</option>
-              {employees.map((e) => <option key={e.id} value={e.id}>{e.name} · {e.empCode}</option>)}
-            </select>
-          </label>
-          <DescriptionField value={f.description} onChange={setDescription} />
-          <TotalPiecesField value={f.totalPieces} onChange={(v) => { setTotalTyped(true); set("totalPieces", v); }} bad={totalBad} />
-          <DateField value={f.date} onChange={(d) => set("date", d)} />
+      {fixed ? (
+        <button type="button" onClick={show} className={`${btn.secondary} px-3 py-1.5 text-xs`}><Plus className="size-3.5" /> Add work</button>
+      ) : (
+        <button type="button" onClick={show} className={`${btn.primary} shrink-0 whitespace-nowrap`}><Plus className="size-4" /> Allot work</button>
+      )}
+      <Modal open={open} onClose={() => setOpen(false)} title={fixed ? `Add work · ${fixed.employee.name}` : "Allot work"} subtitle={fixed ? `${fixed.employee.empCode} · ${dayLabel(fixed.date)}` : "One or more works for an employee, today or ahead"}>
+        <form onSubmit={(e) => { e.preventDefault(); if (valid) save(false); }} className="space-y-4">
+          {!fixed && (
+            <label className="block">
+              <span className={field.label}>Employee</span>
+              <select value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} className={field.input} required>
+                <option value="">Choose an employee…</option>
+                {employees.map((e) => <option key={e.id} value={e.id}>{e.name} · {e.empCode}</option>)}
+              </select>
+            </label>
+          )}
+          <div>
+            <div className="mb-1.5 grid grid-cols-[1fr_6.5rem_2rem] gap-2">
+              <span className={field.label}>Work description</span>
+              <span className={field.label}>Total pieces</span>
+            </div>
+            <ul className="space-y-2">
+              {rows.map((r, i) => (
+                <li key={r.key} className="grid grid-cols-[1fr_6.5rem_2rem] items-start gap-2">
+                  <textarea
+                    value={r.description}
+                    onChange={(e) => setDescription(r, e.target.value)}
+                    rows={1}
+                    placeholder={i === 0 ? "e.g. Cutting Loha – 40 pieces" : "Another work"}
+                    aria-label={`Work ${i + 1} description`}
+                    className={`${field.input} min-h-10 resize-y`}
+                    maxLength={300}
+                    {...(i === rows.length - 1 && open ? { "data-autofocus": "" } : {})}
+                  />
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={MAX_PIECES}
+                    step={1}
+                    value={r.totalPieces}
+                    onChange={(e) => setRow(r.key, { totalPieces: e.target.value, typed: true })}
+                    placeholder="optional"
+                    aria-label={`Work ${i + 1} total pieces`}
+                    className={`${field.input} ${piecesBad(r.totalPieces) ? "border-red-500" : ""}`}
+                  />
+                  <button type="button" onClick={() => setRows((rs) => (rs.length > 1 ? rs.filter((x) => x.key !== r.key) : [emptyRow()]))} className="mt-1.5 grid size-8 place-items-center rounded-lg text-ink-faint hover:bg-red-500/10 hover:text-red-600" aria-label={`Remove work ${i + 1}`}>
+                    <X className="size-4" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+              <button type="button" onClick={() => setRows((rs) => [...rs, emptyRow()])} disabled={rows.length >= 20} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-sm font-semibold text-brand hover:bg-brand-soft">
+                <Plus className="size-4" /> Add another work
+              </button>
+              {filled.length > 1 && <span className="text-xs text-ink-faint">{filled.length} works{sumPieces ? ` · ${sumPieces} pieces in all` : ""}</span>}
+            </div>
+            <span className={field.hint}>Pieces are optional; they let you track partly done work. “40 pieces” in the description fills them in.</span>
+          </div>
+          {!fixed && <DateField value={date} onChange={setDate} />}
           <FormError message={error} />
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" onClick={() => setOpen(false)} className={btn.secondary}>Cancel</button>
-            <button type="button" disabled={pending || !valid} onClick={() => save(true)} className={btn.secondary}>Save &amp; add another</button>
-            <button type="submit" disabled={pending || !valid} className={btn.primary}>{pending ? "Saving…" : "Allot work"}</button>
+            {!fixed && <button type="button" disabled={pending || !valid} onClick={() => save(true)} className={btn.secondary}>Save &amp; next employee</button>}
+            <button type="submit" disabled={pending || !valid} className={btn.primary}>{pending ? "Saving…" : filled.length > 1 ? `Allot ${filled.length} works` : "Allot work"}</button>
           </div>
         </form>
       </Modal>
@@ -204,15 +258,16 @@ export function AllotWorkButton({ employees, defaultDate }: { employees: Employe
 }
 
 /** An employee's recent work, shown when marking done. */
-function WorkHistory({ employeeId, skip }: { employeeId: string; skip: string }) {
+function WorkHistory({ employeeId, skip }: { employeeId: string; skip: string[] }) {
   const [items, setItems] = useState<WorkItem[] | null>(null);
   useEffect(() => {
     let alive = true;
     api<{ items: WorkItem[] }>(`/api/v1/work?employeeId=${encodeURIComponent(employeeId)}&to=${todayIST()}&limit=200`)
-      .then((r) => alive && setItems(r.items.filter((i) => i.id !== skip).reverse().slice(0, 8)))
+      .then((r) => alive && setItems(r.items.filter((i) => !skip.includes(i.id)).reverse().slice(0, 8)))
       .catch(() => alive && setItems([]));
     return () => { alive = false; };
-  }, [employeeId, skip]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [employeeId, skip.join(",")]);
   return (
     <div>
       <div className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-ink"><History className="size-4 text-ink-faint" /> Recent work</div>
@@ -239,51 +294,134 @@ function WorkHistory({ employeeId, skip }: { employeeId: string; skip: string })
 
 const REMARKS = ["Done well", "Done fully", "Needs rework", "Material short", "Machine problem"];
 
+/** An employee's works for one day, shown as one row ("+2 more"). Each work stays its own record. */
+export interface WorkGroup {
+  key: string;
+  employeeId: string;
+  employeeName: string;
+  empCode: string;
+  date: string;
+  works: WorkItem[];
+}
+
+/** Group a list (kept in its order) by employee and day. */
+export function groupWork(items: WorkItem[]): WorkGroup[] {
+  const m = new Map<string, WorkGroup>();
+  for (const w of items) {
+    const key = `${w.employeeId}|${w.date}`;
+    const g = m.get(key);
+    if (g) g.works.push(w);
+    else m.set(key, { key, employeeId: w.employeeId, employeeName: w.employeeName, empCode: w.empCode, date: w.date, works: [w] });
+  }
+  return [...m.values()];
+}
+
+/** Pieces added up over the works that have a total. */
+function piecesOf(works: WorkItem[]) {
+  let allotted = 0;
+  let done = 0;
+  for (const w of works) {
+    if (!w.totalPieces) continue;
+    allotted += w.totalPieces;
+    done += Math.min(w.totalPieces, w.status === "done" ? w.totalPieces : (w.completedPieces ?? 0));
+  }
+  return { allotted, done, pending: allotted - done };
+}
+
+const groupProgress = (works: WorkItem[]): WorkProgress =>
+  works.every((w) => w.status === "done") ? "done" : works.some((w) => w.status === "done" || progressOfItem(w) === "partial") ? "partial" : "not_started";
+
+function GroupStatus({ g }: { g: WorkGroup }) {
+  if (g.works.length === 1) return <WorkStatus w={g.works[0]} />;
+  const today = todayIST();
+  const n = g.works.length;
+  const doneN = g.works.filter((w) => w.status === "done").length;
+  const p = groupProgress(g.works);
+  if (p === "done") return <Badge tone="green"><CheckCircle2 className="size-3" /> All {n} done</Badge>;
+  if (p === "partial") return <Badge tone="amber">Partly done{doneN ? ` · ${doneN}/${n} works` : ""}{g.date < today ? " · late" : ""}</Badge>;
+  if (g.date < today) return <Badge tone="red">Not done</Badge>;
+  if (g.date === today) return <Badge tone="blue">To do · {n}</Badge>;
+  return <Badge>Planned · {n}</Badge>;
+}
+
+function GroupPieces({ g }: { g: WorkGroup }) {
+  if (g.works.length === 1) return <PiecesCell w={g.works[0]} />;
+  const { allotted, done, pending } = piecesOf(g.works);
+  const doneN = g.works.filter((w) => w.status === "done").length;
+  if (!allotted) return <span className="text-ink-soft">{doneN} / {g.works.length} works done</span>;
+  const pct = Math.min(100, Math.round((done / allotted) * 100));
+  return (
+    <div className="min-w-28" title={`${g.works.length} works added up`}>
+      <div className="flex items-baseline justify-between gap-2 tabular-nums">
+        <span className="font-semibold text-ink">{done} / {allotted}</span>
+        {pending > 0 ? <span className={`text-xs font-semibold ${done ? "text-accent" : "text-ink-faint"}`}>{pending} pending</span> : <span className="text-xs font-semibold text-brand">all done</span>}
+      </div>
+      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-surface-2">
+        <div className={`h-full rounded-full ${pending === 0 ? "bg-brand" : "bg-accent"}`} style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
+
 /**
- * Update a piece of work: Done (all pieces) or Partially done (pieces done so far, out of the allotted total),
- * with a remark. Supervisors, Admin and the CEO all use it; only Admin / CEO can reopen work (in Edit).
+ * Mark done / Update for an employee's day: every work with its allotted pieces and the pieces done, added up.
+ * Done = all pieces of every open work; Partially done = pieces done per work. One remark for all.
+ * Supervisors, Admin and the CEO all use it; only Admin / CEO can reopen work (in Edit).
  */
-function MarkDoneButton({ w }: { w: WorkItem }) {
+function ReportWorkButton({ g }: { g: WorkGroup }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [progress, setProgress] = useState<"done" | "partial">("done");
-  const [done, setDone] = useState("");
-  const [totalIn, setTotalIn] = useState("");
+  const [mode, setMode] = useState<"done" | "partial">("done");
+  const [pieces, setPieces] = useState<Record<string, string>>({});
+  const [ticks, setTicks] = useState<Record<string, boolean>>({});
   const [remark, setRemark] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, run] = useTransition();
-  const partlyNow = progressOfItem(w) === "partial";
+  const openWorks = g.works.filter((w) => w.status !== "done");
+  const started = g.works.some((w) => w.status === "done" || progressOfItem(w) === "partial");
 
   const show = () => {
-    setProgress(partlyNow ? "partial" : "done");
-    setDone(partlyNow ? String(w.completedPieces ?? "") : "");
-    setTotalIn(w.totalPieces ? String(w.totalPieces) : "");
+    setMode(openWorks.some((w) => progressOfItem(w) === "partial") ? "partial" : "done");
+    setPieces(Object.fromEntries(openWorks.map((w) => [w.id, progressOfItem(w) === "partial" ? String(w.completedPieces ?? "") : ""])));
+    setTicks({});
     setRemark("");
     setError(null);
     setOpen(true);
   };
 
-  const totalBad = totalIn !== "" && !(Number.isInteger(Number(totalIn)) && Number(totalIn) >= 1 && Number(totalIn) <= MAX_PIECES);
-  const total = totalIn === "" || totalBad ? null : Number(totalIn);
-  const result = resolveProgress(progress, progress === "partial" ? (done.trim() === "" ? null : Number(done)) : null, total);
-  const ready = result.ok && !totalBad && remark.trim().length > 0;
-  const willBeDone = result.ok && result.progress === "done";
+  // Per open work: pieces done now (in this form), or a problem
+  const rows = openWorks.map((w) => {
+    const total = w.totalPieces ?? null;
+    if (mode === "done") return { w, done: total ?? 0, allDone: true, error: null as string | null, changed: true };
+    if (!total) return { w, done: 0, allDone: !!ticks[w.id], error: null, changed: !!ticks[w.id] };
+    const raw = (pieces[w.id] ?? "").trim();
+    const c = raw === "" ? 0 : Number(raw);
+    const before = progressOfItem(w) === "partial" ? (w.completedPieces ?? 0) : 0;
+    let err: string | null = null;
+    if (!Number.isInteger(c) || c < 0) err = "Enter a whole number";
+    else if (c > total) err = `Can't be more than the ${total} allotted`;
+    else if (c === 0 && before > 0) err = `${before} were already done. Admin / CEO can reopen it in Edit`;
+    return { w, done: err ? 0 : c, allDone: !err && c === total, error: err, changed: !err && c !== before && c > 0 };
+  });
+  const sum = piecesOf(g.works);
+  const doneNow = g.works.reduce((s, w) => {
+    if (!w.totalPieces) return s;
+    const r = rows.find((x) => x.w.id === w.id);
+    return s + (r ? r.done : Math.min(w.totalPieces, w.completedPieces ?? w.totalPieces));
+  }, 0);
+  const errors = rows.filter((r) => r.error);
+  const changed = rows.some((r) => r.changed);
+  const allDoneAfter = rows.every((r) => r.allDone);
+  const ready = errors.length === 0 && changed && remark.trim().length > 0;
 
   const submit = () =>
     run(async () => {
       setError(null);
       try {
-        if (progress === "done") {
-          await api(`/api/v1/work/${w.id}/done`, { method: "POST", body: { remark } });
-        } else {
-          // Partially done (Admin / CEO): pieces done, the total if it was missing, and the remark
-          await api(`/api/v1/work/${w.id}`, {
-            method: "PATCH",
-            body: { progress, ...(result.ok ? { completedPieces: result.completedPieces } : {}), ...((total ?? null) !== (w.totalPieces ?? null) ? { totalPieces: total } : {}), remark },
-          });
-        }
+        const works = rows.map((r) => (mode === "done" || !r.w.totalPieces ? { id: r.w.id, done: r.allDone } : { id: r.w.id, completedPieces: r.done }));
+        await api("/api/v1/work/report", { method: "POST", body: { remark, works } });
         setOpen(false);
-        toast(willBeDone ? `${w.employeeName}: marked done` : `${w.employeeName}: ${result.ok ? result.completedPieces : 0} of ${total} pieces done, ${pendingPieces(result.ok ? result.completedPieces : 0, total)} pending`);
+        toast(allDoneAfter ? `${g.employeeName}: ${openWorks.length === 1 ? "work" : `all ${openWorks.length} works`} done` : `${g.employeeName}: ${doneNow} of ${sum.allotted} pieces done, ${sum.allotted - doneNow} pending`);
         router.refresh();
       } catch (e) {
         setError((e as Error).message);
@@ -294,66 +432,86 @@ function MarkDoneButton({ w }: { w: WorkItem }) {
     <button
       type="button"
       role="radio"
-      aria-checked={progress === p}
-      onClick={() => setProgress(p)}
-      className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition ${progress === p ? (p === "done" ? "border-brand bg-brand text-on-brand" : "border-accent bg-accent-soft text-accent") : "border-line text-ink-soft hover:border-brand/40"}`}
+      aria-checked={mode === p}
+      onClick={() => setMode(p)}
+      className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition ${mode === p ? (p === "done" ? "border-brand bg-brand text-on-brand" : "border-accent bg-accent-soft text-accent") : "border-line text-ink-soft hover:border-brand/40"}`}
     >
       {label}
     </button>
   );
+  const pendingNow = sum.allotted - doneNow;
 
   return (
     <>
       <button type="button" onClick={show} className={`${btn.secondary} px-3 py-1.5 text-xs`}>
-        <ClipboardCheck className="size-3.5" /> {partlyNow ? "Update" : "Mark done"}
+        <ClipboardCheck className="size-3.5" /> {started ? "Update" : "Mark done"}
       </button>
-      <Modal open={open} onClose={() => setOpen(false)} title={partlyNow ? "Update work" : "Mark work done"} subtitle={`${w.employeeName} · ${w.empCode} · ${dayLabel(w.date)}`}>
+      <Modal open={open} onClose={() => setOpen(false)} title={started ? "Update work" : "Mark work done"} subtitle={`${g.employeeName} · ${g.empCode} · ${dayLabel(g.date)}${g.works.length > 1 ? ` · ${g.works.length} works` : ""}`}>
         <form onSubmit={(e) => { e.preventDefault(); if (ready) submit(); }} className="space-y-4">
-          <div className="rounded-xl border border-line p-3">
-            <div className="whitespace-pre-line font-semibold text-ink">{w.description}</div>
-            <div className="mt-0.5 text-xs text-ink-faint">
-              Given by {w.supervisorName}
-              {w.totalPieces ? ` · ${w.totalPieces} pieces allotted` : ""}
-              {partlyNow && w.totalPieces ? ` · ${w.completedPieces} done so far, ${w.pendingPieces} pending` : ""}
-            </div>
-          </div>
-
           <div>
             <span className={field.label}>Work status <span className="text-red-600">*</span></span>
             <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Work status">
-              {choice("done", "Done")}
+              {choice("done", openWorks.length > 1 ? "All done" : "Done")}
               {choice("partial", "Partially done")}
             </div>
           </div>
 
-          {progress === "partial" && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block">
-                <span className={field.label}>Total pieces allotted <span className="text-red-600">*</span></span>
-                <input type="number" inputMode="numeric" min={1} step={1} value={totalIn} onChange={(e) => setTotalIn(e.target.value)} disabled={!!w.totalPieces} placeholder="e.g. 40" className={`${field.input} ${totalBad ? "border-red-500" : ""}`} />
-              </label>
-              {(
-                <label className="block">
-                  <span className={field.label}>Pieces done <span className="text-red-600">*</span></span>
-                  <input type="number" inputMode="numeric" min={1} max={total ?? undefined} step={1} value={done} onChange={(e) => setDone(e.target.value)} placeholder="e.g. 25" className={`${field.input} ${done !== "" && !result.ok ? "border-red-500" : ""}`} data-autofocus="" />
-                </label>
-              )}
-            </div>
-          )}
+          <ul className="divide-y divide-line rounded-xl border border-line">
+            {g.works.map((w) => {
+              const r = rows.find((x) => x.w.id === w.id);
+              return (
+                <li key={w.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="whitespace-pre-line text-sm font-semibold text-ink">{w.description}</div>
+                    <div className="text-xs text-ink-faint">{w.totalPieces ? `${w.totalPieces} pieces allotted` : "No pieces given"} · by {w.supervisorName}</div>
+                  </div>
+                  {!r ? (
+                    <Badge tone="green"><CheckCircle2 className="size-3" /> Done{w.totalPieces ? ` · ${w.totalPieces}` : ""}</Badge>
+                  ) : mode === "done" ? (
+                    <span className="text-xs font-semibold text-brand">{w.totalPieces ? `all ${w.totalPieces} done` : "done"}</span>
+                  ) : w.totalPieces ? (
+                    <div className="w-40 text-right">
+                      <label className="flex items-center justify-end gap-1.5 text-xs text-ink-soft">
+                        Done
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          max={w.totalPieces}
+                          step={1}
+                          value={pieces[w.id] ?? ""}
+                          onChange={(e) => setPieces((x) => ({ ...x, [w.id]: e.target.value }))}
+                          placeholder="0"
+                          aria-label={`Pieces done: ${w.description}`}
+                          className={`${field.input} w-20 py-1.5 text-right ${r.error ? "border-red-500" : ""}`}
+                        />
+                        <span className="tabular-nums">/ {w.totalPieces}</span>
+                      </label>
+                      <div className={`mt-0.5 text-xs ${r.error ? "text-red-600" : r.allDone ? "font-semibold text-brand" : "text-ink-faint"}`}>
+                        {r.error ?? (r.allDone ? "all done" : `${w.totalPieces - r.done} pending`)}
+                      </div>
+                    </div>
+                  ) : (
+                    <label className="flex items-center gap-1.5 text-sm text-ink">
+                      <input type="checkbox" checked={!!ticks[w.id]} onChange={(e) => setTicks((x) => ({ ...x, [w.id]: e.target.checked }))} className="size-4 accent-[var(--brand)]" /> Done
+                    </label>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
 
-          {progress === "partial" && (done !== "" || total === null) && !result.ok && (
-            <div className="flex items-start gap-2 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-600"><AlertTriangle className="mt-0.5 size-4 shrink-0" /> {result.error}</div>
-          )}
-          {result.ok && total && progress === "partial" ? (
+          {sum.allotted > 0 && (
             <div className="grid grid-cols-3 gap-2 text-center text-sm">
-              <div className="rounded-lg bg-brand-soft px-2 py-1.5"><div className="text-xs text-ink-soft">Done</div><b className="tabular-nums text-brand">{result.completedPieces}</b></div>
-              <div className={`rounded-lg px-2 py-1.5 ${pendingPieces(result.completedPieces, total) ? "bg-accent-soft" : "bg-surface-2"}`}><div className="text-xs text-ink-soft">Pending</div><b className={`tabular-nums ${pendingPieces(result.completedPieces, total) ? "text-accent" : "text-ink"}`}>{pendingPieces(result.completedPieces, total)}</b></div>
-              <div className="rounded-lg bg-surface-2 px-2 py-1.5"><div className="text-xs text-ink-soft">Allotted</div><b className="tabular-nums text-ink">{total}</b></div>
+              <div className="rounded-lg bg-surface-2 px-2 py-1.5"><div className="text-xs text-ink-soft">Allotted{g.works.length > 1 ? " (total)" : ""}</div><b className="tabular-nums text-ink">{sum.allotted}</b></div>
+              <div className="rounded-lg bg-brand-soft px-2 py-1.5"><div className="text-xs text-ink-soft">Done</div><b className="tabular-nums text-brand">{doneNow}</b></div>
+              <div className={`rounded-lg px-2 py-1.5 ${pendingNow ? "bg-accent-soft" : "bg-surface-2"}`}><div className="text-xs text-ink-soft">Pending</div><b className={`tabular-nums ${pendingNow ? "text-accent" : "text-ink"}`}>{pendingNow}</b></div>
             </div>
-          ) : null}
-          {result.ok && result.autoDone && progress === "partial" && (
-            <div className="flex items-start gap-2 rounded-lg bg-brand-soft px-3 py-2 text-sm text-brand"><CheckCircle2 className="mt-0.5 size-4 shrink-0" /> All {total} pieces are done, so this will be saved as Done.</div>
           )}
+          {mode === "partial" && allDoneAfter && errors.length === 0 && (
+            <div className="flex items-start gap-2 rounded-lg bg-brand-soft px-3 py-2 text-sm text-brand"><CheckCircle2 className="mt-0.5 size-4 shrink-0" /> Every piece is done, so this will be saved as Done.</div>
+          )}
+          {mode === "partial" && !changed && errors.length === 0 && <span className={field.hint}>Enter the pieces done for at least one work.</span>}
 
           <label className="block">
             <span className={field.label}>Remark <span className="text-red-600">*</span></span>
@@ -362,15 +520,14 @@ function MarkDoneButton({ w }: { w: WorkItem }) {
                 <button key={r} type="button" onClick={() => setRemark((v) => (v ? `${v}. ${r}` : r))} className="rounded-lg border border-line px-2 py-0.5 text-xs text-ink-soft hover:border-brand/40">{r}</button>
               ))}
             </div>
-            <textarea value={remark} onChange={(e) => setRemark(e.target.value)} rows={3} maxLength={500} required placeholder={progress === "partial" ? "Why is part of the work pending?" : "How did the work go?"} className={field.input} {...(progress === "done" ? { "data-autofocus": "" } : {})} />
+            <textarea value={remark} onChange={(e) => setRemark(e.target.value)} rows={3} maxLength={500} required placeholder={mode === "partial" ? "Why is part of the work pending?" : "How did the work go?"} className={field.input} data-autofocus="" />
           </label>
           <FormError message={error} />
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setOpen(false)} className={btn.secondary}>Cancel</button>
-            <button type="submit" disabled={pending || !ready} className={btn.primary}>{pending ? "Saving…" : willBeDone ? "Mark done" : "Save progress"}</button>
+            <button type="submit" disabled={pending || !ready} className={btn.primary}>{pending ? "Saving…" : allDoneAfter ? "Mark done" : "Save progress"}</button>
           </div>
-          {w.history && w.history.length > 0 && <div className="border-t border-line pt-4"><ProgressHistory items={w.history} /></div>}
-          <div className="border-t border-line pt-4"><WorkHistory employeeId={w.employeeId} skip={w.id} /></div>
+          <div className="border-t border-line pt-4"><WorkHistory employeeId={g.employeeId} skip={g.works.map((w) => w.id)} /></div>
         </form>
       </Modal>
     </>
@@ -551,41 +708,129 @@ function DeleteWorkButton({ w }: { w: WorkItem }) {
 }
 
 /**
- * A list of work. Supervisors (meId), Admin and the CEO (`admin`) can mark done / edit / delete any row.
- * `showDate` adds a work-date column (Upcoming, admin lists); `showAssigned` adds when it was given.
+ * Everything an employee has on one day: each work with its pieces, status and remark, and Edit / Delete per work.
+ * "Add work" gives them one more work for the same day.
+ */
+function WorksDialog({ g, open, onClose, admin, meId, employees }: { g: WorkGroup; open: boolean; onClose: () => void; admin: boolean; meId?: string; employees?: EmployeeOption[] }) {
+  const sum = piecesOf(g.works);
+  const canAdd = g.date >= todayIST() || admin;
+  return (
+    <Modal open={open} onClose={onClose} title={`${g.employeeName} · ${g.works.length} ${g.works.length === 1 ? "work" : "works"}`} subtitle={`${g.empCode} · ${dayLabel(g.date)}${sum.allotted ? ` · ${sum.done} of ${sum.allotted} pieces done, ${sum.pending} pending` : ""}`}>
+      <div className="space-y-4">
+        <ol className="divide-y divide-line rounded-xl border border-line">
+          {g.works.map((w, i) => (
+            <li key={w.id} className="space-y-2 px-3 py-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="whitespace-pre-line text-sm font-semibold text-ink"><span className="text-ink-faint">{i + 1}. </span>{w.description}</div>
+                  <div className="mt-0.5 text-xs text-ink-faint">
+                    Given by {meId && w.supervisorId === meId ? "you" : w.supervisorName}{w.assignedAt ? ` on ${assignedLabel(w.assignedAt)}` : ""}
+                    {w.remark && <> · “{w.remark}”</>}
+                  </div>
+                </div>
+                <WorkStatus w={w} />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="max-w-56 text-sm"><PiecesCell w={w} /></div>
+                <div className="flex items-center gap-1">
+                  <EditWorkButton w={w} admin={admin} employees={employees} />
+                  <DeleteWorkButton w={w} />
+                </div>
+              </div>
+            </li>
+          ))}
+        </ol>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {canAdd && <AllotWorkButton employees={[]} fixed={{ employee: { id: g.employeeId, name: g.employeeName, empCode: g.empCode }, date: g.date }} />}
+          {g.works.some((w) => w.status !== "done") && g.date <= todayIST() && <ReportWorkButton g={g} />}
+          <button type="button" onClick={onClose} className={btn.secondary}>Close</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** One employee's day: a table row (wide screens) or a card (phones). Several works show as "first work +2 more". */
+function WorkGroupView({ g, as, meId, admin, showDate, showAssigned, employees }: { g: WorkGroup; as: "row" | "card"; meId?: string; admin: boolean; showDate: boolean; showAssigned: boolean; employees?: EmployeeOption[] }) {
+  const [open, setOpen] = useState(false);
+  const canAct = admin || !!meId;
+  const first = g.works[0];
+  const more = g.works.length - 1;
+  const by = [...new Set(g.works.map((w) => (meId && w.supervisorId === meId ? "You" : w.supervisorName)))].join(", ");
+  const remarks = [...new Set(g.works.map((w) => w.remark).filter(Boolean))].join(" · ");
+  const assigned = g.works.map((w) => w.assignedAt).filter(Boolean).sort()[0];
+  const moreLink = more > 0 && (
+    <button type="button" onClick={() => setOpen(true)} className="mt-0.5 inline-flex items-center gap-1 text-xs font-semibold text-brand hover:underline">
+      <ListChecks className="size-3.5" /> +{more} more {more === 1 ? "work" : "works"} · see all
+    </button>
+  );
+  const actions = canAct && (
+    <div className="flex items-center justify-end gap-1">
+      {g.works.some((w) => w.status !== "done") && g.date <= todayIST() && <ReportWorkButton g={g} />}
+      {more === 0 ? (
+        <>
+          <EditWorkButton w={first} admin={admin} employees={employees} />
+          <DeleteWorkButton w={first} />
+        </>
+      ) : (
+        <button type="button" onClick={() => setOpen(true)} className={btn.ghost} aria-label={`Edit the ${g.works.length} works`}><Pencil className="size-3.5" /> Edit ({g.works.length})</button>
+      )}
+    </div>
+  );
+  const dialog = more > 0 && <WorksDialog g={g} open={open} onClose={() => setOpen(false)} admin={admin} meId={meId} employees={employees} />;
+
+  if (as === "card")
+    return (
+      <li className="px-4 py-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="truncate text-sm font-semibold text-ink">{g.employeeName} <span className="font-normal text-ink-faint">· {g.empCode}</span></div>
+            <div className="mt-0.5 line-clamp-2 whitespace-pre-line text-sm text-ink">{first.description}</div>
+            {moreLink}
+            {g.works.some((w) => w.totalPieces || w.completedPieces) ? <div className="mt-1.5 max-w-56 text-sm"><GroupPieces g={g} /></div> : null}
+          </div>
+          <GroupStatus g={g} />
+        </div>
+        <div className="mt-1 text-xs text-ink-faint">
+          {showDate && <span className="font-semibold text-ink-soft">{relDay(g.date)} · </span>}Given by {by.replace(/^You$/, "you")}
+          {showAssigned && assigned && <> on {assignedLabel(assigned)}</>}
+          {remarks && <> · “{remarks}”</>}
+        </div>
+        {canAct && <div className="mt-2">{actions}</div>}
+        {dialog}
+      </li>
+    );
+
+  return (
+    <tr className={table.row}>
+      {showDate && <td className={`${table.td} whitespace-nowrap font-semibold text-ink`}>{relDay(g.date)}{relDay(g.date) !== dayLabel(g.date) && <span className="block text-xs font-normal text-ink-faint">{dayLabel(g.date)}</span>}</td>}
+      <td className={table.tdStrong}>{g.employeeName} <span className="font-normal text-ink-faint">· {g.empCode}</span></td>
+      <td className={`${table.td} max-w-80`}>
+        <div className="truncate font-medium text-ink" title={g.works.map((w, i) => `${i + 1}. ${w.description}`).join("\n")}>{first.description}</div>
+        {moreLink}
+      </td>
+      <td className={table.td}><GroupPieces g={g} /></td>
+      <td className={`${table.td} max-w-40 truncate`} title={by}>{by}</td>
+      {showAssigned && <td className={`${table.td} whitespace-nowrap text-ink-soft`}>{assignedLabel(assigned)}</td>}
+      <td className={table.td}><GroupStatus g={g} /></td>
+      <td className={`${table.td} max-w-48 truncate`} title={remarks}>{remarks || "—"}</td>
+      <td className={`${table.td} sticky right-0 bg-surface text-right shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.25)]`}>{actions}{dialog}</td>
+    </tr>
+  );
+}
+
+/**
+ * A list of work, one row per employee and day (their works together). Supervisors (meId), Admin and the CEO (`admin`)
+ * can mark done / edit / delete. `showDate` adds a work-date column (Upcoming, admin lists); `showAssigned` adds when it was given.
  */
 export function WorkTable({ items, meId, admin = false, showDate = false, showAssigned = false, employees }: { items: WorkItem[]; meId?: string; admin?: boolean; showDate?: boolean; showAssigned?: boolean; employees?: EmployeeOption[] }) {
-  const mine = (_w: WorkItem) => admin || !!meId;
-  const actions = (w: WorkItem) =>
-    mine(w) && (
-      <div className="flex items-center justify-end gap-1">
-        {w.status === "planned" && w.date <= todayIST() && <MarkDoneButton w={w} />}
-        <EditWorkButton w={w} admin={admin} employees={employees} />
-        <DeleteWorkButton w={w} />
-      </div>
-    );
+  const groups = groupWork(items);
+  const props = { meId, admin, showDate, showAssigned, employees };
   return (
     <>
-    {/* Phone: one card per entry, nothing hidden behind a sideways scroll */}
+    {/* Phone: one card per employee and day, nothing hidden behind a sideways scroll */}
     <ul className="divide-y divide-line md:hidden">
-      {items.map((w) => (
-        <li key={w.id} className="px-4 py-3">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="truncate text-sm font-semibold text-ink">{w.employeeName} <span className="font-normal text-ink-faint">· {w.empCode}</span></div>
-              <div className="mt-0.5 whitespace-pre-line text-sm text-ink">{w.description}</div>
-              {(w.totalPieces || w.completedPieces) ? <div className="mt-1.5 max-w-56 text-sm"><PiecesCell w={w} /></div> : null}
-            </div>
-            <WorkStatus w={w} />
-          </div>
-          <div className="mt-1 text-xs text-ink-faint">
-            {showDate && <span className="font-semibold text-ink-soft">{relDay(w.date)} · </span>}Given by {meId && w.supervisorId === meId ? "you" : w.supervisorName}
-            {showAssigned && w.assignedAt && <> on {assignedLabel(w.assignedAt)}</>}
-            {w.remark && <> · “{w.remark}”</>}
-          </div>
-          {mine(w) && <div className="mt-2">{actions(w)}</div>}
-        </li>
-      ))}
+      {groups.map((g) => <WorkGroupView key={g.key} g={g} as="card" {...props} />)}
     </ul>
     <div className={`${table.wrap} hidden md:block`}>
       <table className={table.table}>
@@ -594,7 +839,7 @@ export function WorkTable({ items, meId, admin = false, showDate = false, showAs
             {showDate && <th className={table.th}>Work date</th>}
             <th className={table.th}>Employee</th>
             <th className={table.th}>Work description</th>
-            <th className={table.th} title="Pieces done / allotted, and pending">Pieces</th>
+            <th className={table.th} title="Pieces done / allotted (added up over the day's works), and pending">Pieces</th>
             <th className={table.th}>Given by</th>
             {showAssigned && <th className={table.th}>Assigned on</th>}
             <th className={table.th}>Status</th>
@@ -603,19 +848,7 @@ export function WorkTable({ items, meId, admin = false, showDate = false, showAs
           </tr>
         </thead>
         <tbody>
-          {items.map((w) => (
-            <tr key={w.id} className={table.row}>
-              {showDate && <td className={`${table.td} whitespace-nowrap font-semibold text-ink`}>{relDay(w.date)}{relDay(w.date) !== dayLabel(w.date) && <span className="block text-xs font-normal text-ink-faint">{dayLabel(w.date)}</span>}</td>}
-              <td className={table.tdStrong}>{w.employeeName} <span className="font-normal text-ink-faint">· {w.empCode}</span></td>
-              <td className={`${table.td} max-w-80 truncate font-medium text-ink`} title={w.description}>{w.description}</td>
-              <td className={table.td}><PiecesCell w={w} /></td>
-              <td className={table.td}>{meId && w.supervisorId === meId ? "You" : w.supervisorName}</td>
-              {showAssigned && <td className={`${table.td} whitespace-nowrap text-ink-soft`}>{assignedLabel(w.assignedAt)}</td>}
-              <td className={table.td}><WorkStatus w={w} /></td>
-              <td className={`${table.td} max-w-48 truncate`} title={w.remark ?? ""}>{w.remark ?? "—"}</td>
-              <td className={`${table.td} sticky right-0 bg-surface text-right shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.25)]`}>{actions(w)}</td>
-            </tr>
-          ))}
+          {groups.map((g) => <WorkGroupView key={g.key} g={g} as="row" {...props} />)}
         </tbody>
       </table>
     </div>
