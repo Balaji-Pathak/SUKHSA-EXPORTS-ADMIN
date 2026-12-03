@@ -5,6 +5,8 @@ import { calculateMonth, dayPayable, minutesToHours } from "@/lib/payroll";
 import { dayLabel, monthLabel } from "@/lib/dates";
 import { notFound } from "@/lib/api/errors";
 import { COMPANY } from "@/lib/company";
+import { effectiveTheka, thekaByDay, thekaTotals } from "./theka";
+import { teaTotals } from "./tea";
 
 /**
  * One employee's "Individual Sheet" (spec §5): a summary row for every month they worked,
@@ -13,11 +15,14 @@ import { COMPANY } from "@/lib/company";
 export async function employeeSheet(employeeId: string, month?: string) {
   const db = await getDb();
   // One round trip: the employee, their attendance and theka, and the frozen months' rates (one run per month, a small list).
-  const [emp, records, theka, runs] = await Promise.all([
+  const [emp, records, theka, runs, entryTotals, dayTheka, tea] = await Promise.all([
     db.collection<Employee>(COLLECTIONS.employees).findOne({ _id: employeeId }),
     db.collection<AttendanceRecord>(COLLECTIONS.attendance).find({ employeeId }, { projection: { source: 0, legacy: 0 } }).sort({ date: 1 }).toArray(),
     db.collection<MonthlyTheka>(COLLECTIONS.monthlyTheka).find({ employeeId }).toArray(),
     db.collection<PayrollRun>(COLLECTIONS.payrollRuns).find({ status: { $in: ["submitted", "approved", "paid"] } }, { projection: { rates: 1 } }).toArray(),
+    thekaTotals({ employeeId }),
+    thekaByDay({ employeeId }),
+    teaTotals({ employeeId }),
   ]);
   if (!emp) throw notFound("Employee");
   const thekaBy = new Map(theka.map((t) => [t.month, t.thekaMinutes]));
@@ -25,6 +30,10 @@ export async function employeeSheet(employeeId: string, month?: string) {
   const byMonth = new Map<string, AttendanceRecord[]>();
   for (const r of records) byMonth.set(r.month, [...(byMonth.get(r.month) ?? []), r]);
   for (const m of thekaBy.keys()) if (!byMonth.has(m)) byMonth.set(m, []);
+  for (const k of [...entryTotals.keys(), ...tea.keys()]) {
+    const m = k.split("|")[1];
+    if (!byMonth.has(m)) byMonth.set(m, []);
+  }
 
   // Months already submitted / approved / paid keep the rate they were submitted with.
   const frozen = new Map(runs.map((r) => [r._id, r.rates?.[employeeId]]));
@@ -33,7 +42,10 @@ export async function employeeSheet(employeeId: string, month?: string) {
   const summarize = (m: string) => {
     const recs = byMonth.get(m) ?? [];
     const done = recs.filter((r) => r.calc).map((r) => r.calc!);
-    const s = calculateMonth(m, done, thekaBy.get(m) ?? 0, rateFor(m));
+    // Theka entries when there are any this month, else the older single Theka number: never both.
+    const th = effectiveTheka(entryTotals.get(`${employeeId}|${m}`), thekaBy.get(m));
+    const s = calculateMonth(m, done, th.minutes, rateFor(m), th.contractPay);
+    const t = tea.get(`${employeeId}|${m}`);
     return {
       month: m,
       label: monthLabel(m),
@@ -48,7 +60,15 @@ export async function employeeSheet(employeeId: string, month?: string) {
       payableHours: s.netPayableHours,
       grossPayable: s.grossPayable,
       thekaDeductionAmount: s.thekaDeductionAmount,
+      hourlyPayable: s.hourlyPayable,
+      contractPay: s.contractPay,
+      /** true: Theka hours come from Theka entries (the single Theka number is not used) */
+      thekaFromEntries: th.fromEntries,
       payableAmount: s.payableAmount,
+      /** Tea taken this month: cups x rate, deducted from the in-hand salary (0 when none entered) */
+      teaCups: t?.cups ?? 0,
+      teaRate: t?.rate ?? 0,
+      teaAmount: t?.amount ?? 0,
     };
   };
 
@@ -67,19 +87,30 @@ export async function employeeSheet(employeeId: string, month?: string) {
         present: r.calc?.presentDays ?? null,
         overtimeHours: r.calc ? minutesToHours(r.calc.overtimeMinutes ?? 0) : null,
         normalHours: r.calc ? minutesToHours(r.calc.hMinutes) : null,
-        payable: r.calc ? dayPayable(r.calc.netMinutes, rateFor(selected)) : null,
+        /** Theka hours recorded for this day (day entries; whole-month entries show only in the month total) */
+        thekaHours: minutesToHours(dayTheka.get(`${employeeId}|${r.date}`) ?? 0),
+        /** Worked hours minus that day's Theka: the hours paid by the hour (e.g. 8h - 5h Theka = 3h) */
+        paidHours: r.calc ? minutesToHours(Math.max(0, r.calc.netMinutes - (dayTheka.get(`${employeeId}|${r.date}`) ?? 0))) : null,
+        payable: r.calc ? dayPayable(Math.max(0, r.calc.netMinutes - (dayTheka.get(`${employeeId}|${r.date}`) ?? 0)), rateFor(selected)) : null,
         status: r.status,
         isSunday: r.calc?.isSunday ?? false,
         isOvernight: r.calc?.isOvernight ?? false,
       }))
     : [];
 
+  // Theka entered for the whole month (no date) can't be shown on a day; the page shows it as its own line.
+  const summary = selected ? (months.find((m) => m.month === selected) ?? summarize(selected)) : null;
+  const datedTheka = days.reduce((s, d) => s + d.thekaHours, 0);
+  const undatedThekaHours = summary ? Math.max(0, Math.round((summary.thekaHours - datedTheka) * 100) / 100) : 0;
+
   return {
     employee: { id: emp._id, empCode: emp.empCode, name: emp.name, department: emp.department, category: emp.category, hourlyRate: selected ? rateFor(selected) : emp.hourlyRate },
     months,
     month: selected,
-    summary: selected ? (months.find((m) => m.month === selected) ?? summarize(selected)) : null,
+    summary,
     days,
+    /** Theka hours of this month entered for the whole month (not on a date) */
+    undatedThekaHours,
   };
 }
 
@@ -91,17 +122,19 @@ export function employeeSheetCsv(s: Awaited<ReturnType<typeof employeeSheet>>): 
   };
   const e = s.employee;
   const lines = [
-    [`${e.empCode} - ${e.name}`, COMPANY.category[e.category], s.summary?.label ?? "", `Rate ₹${e.hourlyRate}/hr`].map(esc).join(","),
+    [`${e.empCode} - ${e.name}`, COMPANY.category[e.category], s.summary?.label ?? "", `Attendance hourly rate ₹${e.hourlyRate}/hr`].map(esc).join(","),
     "",
-    ["Date", "Day", "In Time", "Out Time", "Away (mins)", "Working Hours", "Present (P)", "Overtime (hrs)", "Normal Hours (H)", "Payable Amount"].join(","),
-    ...s.days.map((d) => [d.date, d.day, d.inTime, d.outTime ?? "", d.awayMinutes, d.workingHours ?? "", d.present ?? "", d.overtimeHours ?? "", d.normalHours ?? "", d.payable ?? ""].map(esc).join(",")),
+    ["Date", "Day", "In Time", "Out Time", "Away (mins)", "Hours Worked", "Present (P)", "Total Working Hours (H)", "Theka Hours", "Normal Hrs (after Theka)", "Payable Amount"].join(","),
+    ...s.days.map((d) => [d.date, d.day, d.inTime, d.outTime ?? "", d.awayMinutes, d.workingHours ?? "", d.present ?? "", d.normalHours ?? "", d.thekaHours || "", d.paidHours ?? "", d.payable ?? ""].map(esc).join(",")),
   ];
   if (s.summary) {
     const m = s.summary;
     lines.push("");
-    lines.push(["TOTAL (Before Theka)", "", "", "", "", m.workingHours, m.presentDays, m.overtimeHours, m.grossNormalHours, m.grossPayable].map(esc).join(","));
-    lines.push(["Less: Theka Work (H)", "", "", "", "", -m.thekaHours, "", "", -m.thekaHours, -m.thekaDeductionAmount].map(esc).join(","));
-    lines.push(["NET PAYABLE (After Theka)", "", "", "", "", m.payableHours, m.presentDays, m.overtimeHours, m.normalHours, m.payableAmount].map(esc).join(","));
+    lines.push(["TOTAL (Before Theka)", "", "", "", "", m.workingHours, m.presentDays, m.grossNormalHours, "", "", m.grossPayable].map(esc).join(","));
+    lines.push([`Less: Theka Work (H)${s.undatedThekaHours ? ` (incl. ${s.undatedThekaHours}h for the whole month)` : ""}`, "", "", "", "", -m.thekaHours, "", -m.thekaHours, -m.thekaHours, "", -m.thekaDeductionAmount].map(esc).join(","));
+    if (m.contractPay) lines.push(["Add: Contract Pay (Theka pieces × rate)", "", "", "", "", "", "", "", "", "", m.contractPay].map(esc).join(","));
+    lines.push(["NET PAYABLE (After Theka)", "", "", "", "", m.payableHours, m.presentDays, m.normalHours, "", m.payableHours, m.payableAmount].map(esc).join(","));
+    if (m.teaCups) lines.push([`Tea: ${m.teaCups} cups × ₹${m.teaRate.toFixed(2)} (deducted in payroll)`, "", "", "", "", "", "", "", "", "", m.teaAmount].map(esc).join(","));
   }
   return "﻿" + lines.join("\r\n");
 }

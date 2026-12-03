@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { calculateDay, calculateMonth, dayPayable, isSundayDate, PayrollInputError } from "./payroll";
+import { calculateDay, calculateMonth, dayPayable, inHandSalary, isSundayDate, PayrollInputError, TEA_RATE_PER_CUP, teaExpense } from "./payroll";
 
 // 2026-10-05 is a Monday, 2026-10-04 is a Sunday.
 const MON = "2026-10-05";
@@ -100,4 +100,28 @@ test("day preview payable matches old app (8.00h x 84.38 = 675.04; 6.50h = 548.4
 test("2-decimal hourly rate: 8h x 75.13 = 601.04", () => {
   const m = calculateMonth("2026-10", [{ presentDays: 1, netMinutes: 480, hMinutes: 0 }], 0, 75.13);
   assert.equal(m.payableAmount, 601.04);
+});
+
+test("Theka entries: hours come off once, contract pay is added on top", () => {
+  // 8h day, 5h of it Theka work, rate ₹100/h, contract pay ₹500 (pieces x per-piece rate)
+  const day = calculateDay({ date: "2026-10-05", inTime: "09:00", outTime: "17:30", breakMinutes: 30 });
+  const m = calculateMonth("2026-10", [day], 300, 100, 500);
+  assert.equal(m.workingMinutes, 480);
+  assert.equal(m.netPayableMinutes, 180); // 8h - 5h Theka = 3h paid by the hour
+  assert.equal(m.hourlyPayable, 300);
+  assert.equal(m.contractPay, 500);
+  assert.equal(m.payableAmount, 800);
+  // No contract pay: same as before
+  assert.equal(calculateMonth("2026-10", [day], 300, 100).payableAmount, 300);
+});
+
+test("Tea: cups x ₹2.50, taken off the in-hand salary once", () => {
+  assert.equal(TEA_RATE_PER_CUP, 2.5);
+  assert.equal(teaExpense(62), 155);
+  assert.equal(teaExpense(3), 7.5);
+  assert.equal(teaExpense(0), 0);
+  assert.equal(teaExpense(10, 3), 30); // a month saved at another rate keeps that rate
+  // Net payable 12,000 - PF 1,200 - ESI 75 - tea 155 = 10,570
+  assert.equal(inHandSalary(12000, 1200, 75, 155), 10570);
+  assert.equal(inHandSalary(601.04, 0, 0, 7.5), 593.54);
 });

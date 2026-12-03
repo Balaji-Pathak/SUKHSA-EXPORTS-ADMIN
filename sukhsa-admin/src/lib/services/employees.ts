@@ -175,6 +175,11 @@ export async function saveBasics(items: BasicsItem[], actor: Actor) {
 export async function setTheka(employeeId: string, month: string, hours: number, actor: Actor) {
   await getEmployee(employeeId);
   await assertMonthOpen(month);
+  // A month with Theka entries takes its Theka hours from them; a second number here would deduct Theka twice.
+  const { thekaTotals } = await import("./theka");
+  if ((await thekaTotals({ months: [month], employeeId })).size > 0) {
+    throw new ApiError(400, "This month's Theka comes from Theka work entries. Change it on the Theka work page.");
+  }
   const db = await getDb();
   const col = db.collection<MonthlyTheka>(COLLECTIONS.monthlyTheka);
   const _id = `${employeeId}_${month}`;
@@ -223,12 +228,17 @@ export async function deleteEmployee(id: string, input: z.infer<typeof deleteEmp
   if (input.confirmCode.toUpperCase() !== emp.empCode.toUpperCase()) {
     throw new ApiError(400, `Type ${emp.empCode} exactly to confirm deleting ${emp.name}`);
   }
-  const months = (await db.collection(COLLECTIONS.attendance).distinct("month", { employeeId: id })) as string[];
-  for (const m of months) await assertMonthOpen(m);
+  const [attMonths, teaMonths] = (await Promise.all([
+    db.collection(COLLECTIONS.attendance).distinct("month", { employeeId: id }),
+    db.collection(COLLECTIONS.teaExpenses).distinct("month", { employeeId: id }),
+  ])) as [string[], string[]];
+  for (const m of new Set([...attMonths, ...teaMonths])) await assertMonthOpen(m);
 
-  const [att, theka] = await Promise.all([
+  // Tea expenses go with the employee; their permanent tea change log stays as proof.
+  const [att, theka, tea] = await Promise.all([
     db.collection(COLLECTIONS.attendance).deleteMany({ employeeId: id }),
     db.collection(COLLECTIONS.monthlyTheka).deleteMany({ employeeId: id }),
+    db.collection(COLLECTIONS.teaExpenses).deleteMany({ employeeId: id }),
   ]);
   await db.collection<Employee>(COLLECTIONS.employees).deleteOne({ _id: id });
   await logChange(actor, {
@@ -240,6 +250,7 @@ export async function deleteEmployee(id: string, input: z.infer<typeof deleteEmp
       ...diff(emp, null),
       "attendance records deleted": { from: att.deletedCount, to: 0 },
       "theka months deleted": { from: theka.deletedCount, to: 0 },
+      "tea months deleted": { from: tea.deletedCount, to: 0 },
     },
   });
   return { deleted: id, attendanceDeleted: att.deletedCount, thekaDeleted: theka.deletedCount };

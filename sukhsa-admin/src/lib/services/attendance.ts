@@ -8,6 +8,7 @@ import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { DATE_RE, MONTH_RE, TIME_RE } from "@/lib/dates";
 import { diff, logChange } from "./audit";
 import { assertMonthOpen } from "./locks";
+import { assertAttendanceKeepsTheka } from "./theka";
 
 // ---------- validation ----------
 
@@ -124,6 +125,8 @@ export async function correctAttendance(id: string, patch: z.infer<typeof attend
   const outTime = patch.outTime !== undefined ? patch.outTime : before.outTime;
   const pausedSeconds = patch.pausedMinutes !== undefined ? patch.pausedMinutes * 60 : before.pausedSeconds;
   const { calc, status } = compute(emp ?? { breakMinutes: 30 }, before.date, inTime, outTime, pausedSeconds);
+  // Theka work already recorded for this day must still fit in it.
+  await assertAttendanceKeepsTheka(before.employeeId, before.month, new Map([[before.date, calc?.netMinutes ?? 0]]));
 
   const after = await col.findOneAndUpdate(
     { _id: id },
@@ -140,6 +143,7 @@ export async function deleteAttendance(id: string, reason: string, actor: Actor)
   const before = await col.findOne({ _id: id });
   if (!before) throw notFound("Attendance record");
   await assertMonthOpen(before.month);
+  await assertAttendanceKeepsTheka(before.employeeId, before.month, new Map([[before.date, 0]]));
   await col.deleteOne({ _id: id });
   await logChange(actor, { action: "attendance.delete", entity: "attendance", entityId: id, reason, changes: diff(before, null) });
   return { deleted: id };
@@ -163,6 +167,8 @@ export const buildMonthInput = z.object({
   removeDates: z.array(z.string().regex(DATE_RE)).max(31).default([]),
   /** Month-end Theka work for this employee and month, in hours (sent by Fill attendance). */
   thekaHours: z.coerce.number().min(0).max(744).optional(),
+  /** Tea cups taken in the month (x ₹2.50, deducted in payroll); null or 0 removes them. Sent only when changed. */
+  teaCups: z.coerce.number().int("Tea cups must be a whole number").min(0).max(2000).nullable().optional(),
 });
 
 /**
@@ -170,11 +176,18 @@ export const buildMonthInput = z.object({
  * removes days that were unticked. Payroll is recalculated for every saved day. One activity-log entry.
  */
 export async function buildMonth(employeeId: string, input: z.infer<typeof buildMonthInput>, actor: Actor) {
-  if (!input.days.length && !input.removeDates.length && input.thekaHours === undefined) throw new ApiError(400, "Tick at least one day");
+  if (!input.days.length && !input.removeDates.length && input.thekaHours === undefined && input.teaCups === undefined) throw new ApiError(400, "Tick at least one day");
   const db = await getDb();
   await assertMonthOpen(input.month);
   const emp = await db.collection<Employee>(COLLECTIONS.employees).findOne({ _id: employeeId });
   if (!emp) throw notFound("Employee");
+  // Check the Theka number before saving any day, so a refused Theka never leaves the month half-saved.
+  if (input.thekaHours !== undefined) {
+    const { thekaTotals } = await import("./theka");
+    if ((await thekaTotals({ months: [input.month], employeeId })).size > 0) {
+      throw new ApiError(400, "This month's Theka comes from Theka work entries. Change it on the Theka work page.");
+    }
+  }
   const dates = new Set<string>();
   for (const d of input.days) {
     if (d.date.slice(0, 7) !== input.month) throw new ApiError(400, `${d.date} is not in ${input.month}`);
@@ -190,9 +203,12 @@ export async function buildMonth(employeeId: string, input: z.infer<typeof build
   let created = 0;
   let updated = 0;
   let unchanged = 0;
+  /** date -> new worked minutes, to check recorded Theka work still fits */
+  const changes = new Map<string, number>();
   const ops = input.days.map((d) => {
     const pausedSeconds = d.pausedMinutes * 60;
     const { calc, status } = compute(emp, d.date, d.inTime, d.outTime, pausedSeconds);
+    changes.set(d.date, calc?.netMinutes ?? 0);
     const prev = existing.get(d.date);
     if (!prev) created++;
     else if (prev.inTime === d.inTime && prev.outTime === d.outTime && (prev.pausedSeconds ?? 0) === pausedSeconds) unchanged++;
@@ -208,9 +224,11 @@ export async function buildMonth(employeeId: string, input: z.infer<typeof build
       },
     };
   });
-  if (ops.length) await col.bulkWrite(ops as never, { ordered: true });
-
   const toRemove = input.removeDates.filter((d) => d.slice(0, 7) === input.month && !dates.has(d) && existing.has(d));
+  for (const d of toRemove) changes.set(d, 0);
+  await assertAttendanceKeepsTheka(employeeId, input.month, changes);
+
+  if (ops.length) await col.bulkWrite(ops as never, { ordered: true });
   if (toRemove.length) await col.deleteMany({ employeeId, date: { $in: toRemove } });
 
   await logChange(actor, {
@@ -226,5 +244,7 @@ export async function buildMonth(employeeId: string, input: z.infer<typeof build
   });
   // Theka for the month (logged separately when it changes)
   if (input.thekaHours !== undefined) await setTheka(employeeId, input.month, input.thekaHours, actor);
+  // Tea cups for the month (cups x ₹2.50 is deducted in payroll)
+  if (input.teaCups !== undefined) await (await import("./tea")).setTeaCups(employeeId, input.month, input.teaCups, actor);
   return { created, updated, unchanged, removed: toRemove.length };
 }

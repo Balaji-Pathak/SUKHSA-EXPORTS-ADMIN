@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CalendarPlus, Wand2 } from "lucide-react";
 import { Modal, FormError } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
 import { api } from "@/lib/client/api";
-import { calculateDay, calculateMonth, minutesToHours } from "@/lib/payroll";
+import { calculateDay, calculateMonth, minutesToHours, TEA_RATE_PER_CUP, teaExpense } from "@/lib/payroll";
 import { daysInMonth, fmtRupees, monthLabel, todayIST } from "@/lib/dates";
 import { confirmDialog } from "@/components/ui/dialogs";
 
@@ -67,6 +68,11 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
   const [thekaByMonth, setThekaByMonth] = useState<Record<string, number>>({});
   /** Theka hours typed in this popup (starts at the saved value for the month). */
   const [theka, setTheka] = useState("");
+  /** Theka work entries (Theka work page) per month: when a month has any, its Theka comes from them. */
+  const [entriesByMonth, setEntriesByMonth] = useState<Record<string, { minutes: number; amount: number; entries: number }>>({});
+  /** Saved tea cups per month, and the cups typed in this popup (x ₹2.50, deducted in payroll). */
+  const [teaByMonth, setTeaByMonth] = useState<Record<string, number>>({});
+  const [teaCups, setTeaCups] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -83,11 +89,20 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
           api<{ attendance: { date: string; inTime: string; outTime: string | null; pausedSeconds: number }[] }>(
             `/api/v1/attendance?month=${m}&employeeId=${encodeURIComponent(id)}`,
           ),
-          api<{ theka?: { month: string; thekaMinutes: number }[] }>(`/api/v1/employees/${encodeURIComponent(id)}`),
+          api<{ theka?: { month: string; thekaMinutes: number }[]; thekaEntries?: { month: string; minutes: number; amount: number; entries: number }[]; tea?: { month: string; cups: number }[] }>(
+            `/api/v1/employees/${encodeURIComponent(id)}`,
+          ),
         ]);
         const saved = Object.fromEntries((emp.theka ?? []).map((t) => [t.month, t.thekaMinutes]));
+        const fromEntries = Object.fromEntries((emp.thekaEntries ?? []).map((t) => [t.month, t]));
         setThekaByMonth(saved);
-        setTheka(saved[m] ? String(Math.round((saved[m] / 60) * 100) / 100) : "");
+        setEntriesByMonth(fromEntries);
+        // Entries win over the older single number, same as payroll.
+        const minutes = fromEntries[m] ? fromEntries[m].minutes : saved[m];
+        setTheka(minutes ? String(Math.round((minutes / 60) * 100) / 100) : "");
+        const tea = Object.fromEntries((emp.tea ?? []).map((t) => [t.month, t.cups]));
+        setTeaByMonth(tea);
+        setTeaCups(tea[m] ? String(tea[m]) : "");
         const byDate = new Map(attendance.map((a) => [a.date, a]));
         setRows(
           blankRows(m, defIn, defOut).map((r) => {
@@ -132,10 +147,17 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
       }
     }
     const ok = [...per.values()].filter(Boolean) as ReturnType<typeof calculateDay>[];
-    const m = calculateMonth(month, ok, Math.round((Number(theka) || 0) * 60), employee?.hourlyRate ?? 0);
+    const fromEntries = entriesByMonth[month];
+    const thekaMin = fromEntries ? fromEntries.minutes : Math.round((Number(theka) || 0) * 60);
+    const m = calculateMonth(month, ok, thekaMin, employee?.hourlyRate ?? 0, fromEntries?.amount ?? 0);
     return { per, month: m, invalid: [...per.values()].filter((v) => v === null).length };
-  }, [rows, month, theka, employee?.breakMinutes, employee?.hourlyRate]);
-  const thekaChanged = Math.round((Number(theka) || 0) * 60) !== (thekaByMonth[month] ?? 0);
+  }, [rows, month, theka, entriesByMonth, employee?.breakMinutes, employee?.hourlyRate]);
+  const monthEntries = entriesByMonth[month];
+  const thekaChanged = !monthEntries && Math.round((Number(theka) || 0) * 60) !== (thekaByMonth[month] ?? 0);
+  const teaNum = teaCups.trim() === "" ? 0 : Number(teaCups);
+  const teaBad = !Number.isInteger(teaNum) || teaNum < 0 || teaNum > 2000;
+  const teaChanged = !teaBad && teaNum !== (teaByMonth[month] ?? 0);
+  const teaAmount = teaBad ? 0 : teaExpense(teaNum);
   const thekaBad = theka !== "" && (!Number.isFinite(Number(theka)) || Number(theka) < 0 || Number(theka) > 744);
 
   const ticked = rows.filter((r) => r.present);
@@ -162,10 +184,13 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
             month,
             days: ticked.map((r) => ({ date: r.date, inTime: r.inTime, outTime: r.outTime, pausedMinutes: r.away })),
             removeDates: removing.map((r) => r.date),
-            thekaHours: Number(theka) || 0,
+            // Only when typed here; a month with Theka work entries keeps its Theka on the Theka work page.
+            thekaHours: thekaChanged ? Number(theka) || 0 : undefined,
+            // Only when changed; 0 / empty removes the month's tea
+            teaCups: teaChanged ? teaNum || null : undefined,
           },
         });
-        setDone(`${employee.name} · ${monthLabel(month)} saved: ${res.created} added, ${res.updated} changed, ${res.removed} removed${thekaChanged ? `, Theka ${Number(theka) || 0} h` : ""}.`);
+        setDone(`${employee.name} · ${monthLabel(month)} saved: ${res.created} added, ${res.updated} changed, ${res.removed} removed${thekaChanged ? `, Theka ${Number(theka) || 0} h` : ""}${teaChanged ? `, Tea ${teaNum} cups` : ""}.`);
         setOpen(false);
         router.refresh();
       } catch (e) {
@@ -198,7 +223,7 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
         onClose={() => setOpen(false)}
         size="xl"
         title={employee && single ? `Fill attendance · ${employee.name} (${employee.empCode})` : "Fill attendance"}
-        subtitle="Enter or correct a whole month, and its Theka work. 8h+ Mon–Sat = 1 Present (P); under 8h, extra hours and Sundays count as Normal Hours (H)."
+        subtitle="Enter or correct a whole month, and its Theka work. 8h+ Mon–Sat = 1 Present (P); overtime, short-day and Sunday hours make up Total Working Hours (H)."
       >
         {/* Who, which month, defaults */}
         <div className="flex flex-wrap items-end gap-3 border-b border-line px-6 py-4">
@@ -256,9 +281,9 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
                   <th className="px-2 py-2.5">In time</th>
                   <th className="px-2 py-2.5">Out time</th>
                   <th className="px-2 py-2.5">Away (m)</th>
-                  <th className="px-2 py-2.5 text-right">Working</th>
+                  <th className="px-2 py-2.5 text-right">Hours worked</th>
                   <th className="px-2 py-2.5 text-right">P</th>
-                  <th className="px-4 py-2.5 text-right">Normal (H)</th>
+                  <th className="px-4 py-2.5 text-right" title="Overtime + hours on short days and Sundays">Total working hrs (H)</th>
                 </tr>
               </thead>
               <tbody>
@@ -329,15 +354,39 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
                 step="0.25"
                 value={theka}
                 placeholder="0"
-                disabled={!employee || loading}
+                disabled={!employee || loading || !!monthEntries}
+                readOnly={!!monthEntries}
+                title={monthEntries ? "From Theka work entries. Change it on the Theka work page." : undefined}
                 onChange={(e) => setTheka(e.target.value)}
                 className={`w-20 rounded-lg border bg-surface px-2 py-1 text-sm tabular-nums text-ink outline-none focus:border-brand ${thekaBad ? "border-red-500" : "border-line"}`}
                 aria-label="Theka work hours for the month"
               />
               h
+              {monthEntries && (
+                <Link href={`/admin/theka?month=${month}&employee=${encodeURIComponent(empId)}`} className="text-xs font-medium text-brand hover:underline">
+                  from {monthEntries.entries} Theka entr{monthEntries.entries === 1 ? "y" : "ies"} · {fmtRupees(monthEntries.amount)} contract pay
+                </Link>
+              )}
             </label>
-            <span>Normal (H): <b className="tabular-nums text-accent">{minutesToHours(m.normalHMinutes).toFixed(2)}h</b></span>
+            <span>Total working hrs (H): <b className="tabular-nums text-accent">{minutesToHours(m.normalHMinutes).toFixed(2)}h</b></span>
             <span>Payable: <b className="tabular-nums text-ink">{fmtRupees(m.payableAmount)}</b></span>
+            <label className="flex items-center gap-1.5" title={`Tea expense = cups × ₹${TEA_RATE_PER_CUP.toFixed(2)}, deducted from the salary in payroll`}>
+              Tea cups:
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={2000}
+                step={1}
+                value={teaCups}
+                placeholder="0"
+                disabled={!employee || loading}
+                onChange={(e) => setTeaCups(e.target.value)}
+                className={`w-16 rounded-lg border bg-surface px-2 py-1 text-sm tabular-nums text-ink outline-none focus:border-brand ${teaBad ? "border-red-500" : "border-line"}`}
+                aria-label="Tea cups for the month"
+              />
+              <span className="tabular-nums">× ₹{TEA_RATE_PER_CUP.toFixed(2)} = <b className={teaAmount ? "text-red-600" : "text-ink"}>{teaAmount ? `−${fmtRupees(teaAmount)}` : fmtRupees(0)}</b></span>
+            </label>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
             {removing.length > 0 && <span className="text-xs font-medium text-red-600">{removing.length} saved day(s) will be removed</span>}
@@ -345,7 +394,7 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
             <button
               type="button"
               onClick={save}
-              disabled={!employee || pending || loading || thekaBad || calc.invalid > 0 || (ticked.length === 0 && removing.length === 0 && !thekaChanged)}
+              disabled={!employee || pending || loading || thekaBad || teaBad || calc.invalid > 0 || (ticked.length === 0 && removing.length === 0 && !thekaChanged && !teaChanged)}
               className={btn.primary}
             >
               {pending ? "Saving…" : `Save ${ticked.length} day(s)`}

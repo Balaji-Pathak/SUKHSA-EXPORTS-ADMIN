@@ -18,6 +18,10 @@ export const COLLECTIONS = {
   workTasks: "work_tasks",
   orders: "orders",
   productModels: "product_models",
+  thekaOperations: "theka_operations",
+  thekaEntries: "theka_entries",
+  teaExpenses: "tea_expenses",
+  teaExpenseLog: "tea_expense_log",
 } as const;
 
 /**
@@ -119,10 +123,31 @@ export interface WorkTask {
   status: "planned" | "done";
   doneAt: Date | null;
   remark: string | null;
+  /** Allotted quantity in pieces (optional; needed to track partly done work) */
+  totalPieces?: number | null;
+  /** Pieces finished so far (0 when not started; equals totalPieces when done) */
+  completedPieces?: number;
+  /** Completion: not started, partly done, done. "done" always matches status "done". Older records: worked out. */
+  progress?: WorkProgress;
+  /** Every completion change, oldest first (kept on the record, never expires) */
+  progressHistory?: WorkProgressEvent[];
   createdBy: string;
   createdAt: Date;
   updatedAt: Date;
   updatedBy?: string | null;
+}
+
+export type { WorkProgress } from "./work-progress";
+import type { WorkProgress } from "./work-progress";
+
+export interface WorkProgressEvent {
+  at: Date;
+  by: string;
+  byName: string;
+  progress: WorkProgress;
+  completedPieces: number;
+  totalPieces: number | null;
+  remark: string | null;
 }
 
 /** One notification for one person (bell in the top bar). Removed automatically after 90 days. */
@@ -145,7 +170,7 @@ export interface AuditEntry {
   at: Date;
   actor: { id: string; email: string; role: string };
   action: string; // e.g. "employee.update"
-  entity: "employee" | "attendance" | "theka" | "user" | "payroll" | "guard" | "work" | "order" | "model";
+  entity: "employee" | "attendance" | "theka" | "tea" | "user" | "payroll" | "guard" | "work" | "order" | "model";
   entityId: string;
   reason?: string;
   changes?: Record<string, { from: unknown; to: unknown }>;
@@ -260,6 +285,97 @@ export interface AttendanceRecord {
   createdAt: Date;
   updatedAt: Date;
   source?: SourceRef;
+}
+
+/** A Theka (contract) operation with its per-piece rate, e.g. "GLASS" at ₹4.50 a piece. */
+export interface ThekaOperation {
+  _id?: import("mongodb").ObjectId;
+  /** As written on the contract sheet, e.g. "LOADING UNLOADING" */
+  name: string;
+  /** Upper-case name with single spaces: unique */
+  nameKey: string;
+  /** ₹ per piece */
+  rate: number;
+  active: boolean;
+  createdBy: string;
+  createdAt: Date;
+  updatedAt: Date;
+  updatedBy?: string;
+}
+
+/**
+ * Theka (contract) work done by an employee: pieces of one operation, on one day ("day" entry) or for a
+ * whole month at once ("month" entry, date null). Contract pay = pieces x the rate saved on the entry.
+ * The entry's hours are Theka hours: payroll takes them out of the hourly-paid hours (once, for the month).
+ */
+export interface ThekaEntry {
+  _id?: import("mongodb").ObjectId;
+  employeeId: string;
+  empCode: string;
+  employeeName: string;
+  /** "YYYY-MM" */
+  month: string;
+  /** "YYYY-MM-DD" for a day entry, null for a whole-month entry */
+  date: string | null;
+  operationId: string;
+  operationName: string;
+  /** ₹ per piece when the entry was saved (a later rate change doesn't alter it) */
+  rate: number;
+  pieces: number;
+  /** pieces x rate, rounded to paise */
+  amount: number;
+  /** Theka hours, in minutes */
+  thekaMinutes: number;
+  note: string | null;
+  createdBy: string;
+  createdByName: string;
+  createdAt: Date;
+  updatedAt: Date;
+  updatedBy?: string | null;
+}
+
+/**
+ * Tea taken by an employee in a month (one record per employee per month, so it can never be deducted twice).
+ * Tea expense = cups x the rate saved on the record (a later rate change never alters a past month).
+ * Payroll deducts it from the in-hand salary, as its own line next to PF and ESI.
+ */
+export interface TeaExpense {
+  _id: string; // "<employeeId>_<YYYY-MM>"
+  employeeId: string;
+  empCode: string;
+  employeeName: string;
+  month: string;
+  cups: number;
+  /** ₹ per cup when saved */
+  rate: number;
+  /** cups x rate, rounded to paise */
+  amount: number;
+  note: string | null;
+  createdBy: string;
+  createdByName: string;
+  createdAt: Date;
+  updatedBy: string;
+  updatedByName: string;
+  updatedAt: Date;
+}
+
+/** Permanent record of every tea change (added, edited, deleted) for proof; never expires, unlike the activity log. */
+export interface TeaExpenseLog {
+  _id?: import("mongodb").ObjectId;
+  month: string;
+  employeeId: string;
+  empCode: string;
+  employeeName: string;
+  action: "add" | "edit" | "delete";
+  fromCups: number | null;
+  toCups: number | null;
+  rate: number;
+  fromAmount: number | null;
+  toAmount: number | null;
+  note: string | null;
+  by: string;
+  byName: string;
+  at: Date;
 }
 
 export interface MonthlyTheka {
@@ -389,6 +505,17 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
     [{ date: 1 }, { name: "date" }],
   ],
   [COLLECTIONS.monthlyTheka]: [[{ employeeId: 1, month: 1 }, { unique: true, name: "employee_month_unique" }]],
+  [COLLECTIONS.thekaOperations]: [[{ nameKey: 1 }, { unique: true, name: "name_unique" }]],
+  [COLLECTIONS.teaExpenses]: [
+    [{ employeeId: 1, month: 1 }, { unique: true, name: "employee_month_unique" }],
+    [{ month: 1 }, { name: "month" }],
+  ],
+  [COLLECTIONS.teaExpenseLog]: [[{ month: 1, at: 1 }, { name: "month_at" }]],
+  [COLLECTIONS.thekaEntries]: [
+    [{ month: 1, employeeId: 1 }, { name: "month_employee" }],
+    [{ employeeId: 1, date: 1 }, { name: "employee_date" }],
+    [{ operationId: 1 }, { name: "operation" }],
+  ],
   [COLLECTIONS.users]: [
     [{ email: 1 }, { unique: true, name: "email_unique", partialFilterExpression: { email: { $type: "string" } } }],
     [{ username: 1 }, { unique: true, name: "username_unique", partialFilterExpression: { username: { $type: "string" } } }],

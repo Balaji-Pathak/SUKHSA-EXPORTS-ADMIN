@@ -1,17 +1,22 @@
 import { withAuth, parse, readJson } from "@/lib/api/http";
 import { ADMIN_ROLES, STAFF_READ_ROLES } from "@/lib/access";
+import { thekaTotals } from "@/lib/services/theka";
+import { teaTotals } from "@/lib/services/tea";
 import { deleteEmployee, deleteEmployeeInput, employeePatch, getEmployee, getThekaForEmployee, updateEmployee } from "@/lib/services/employees";
 
 type P = { id: string };
 
-/** GET /api/v1/employees/:id  -> employee + monthly Theka (supervisors: no pay data) */
+/** GET /api/v1/employees/:id  -> employee + monthly Theka hours + Theka work entry totals + tea cups per month (supervisors: no pay data) */
 export const GET = withAuth<P>(STAFF_READ_ROLES, async (_req, { params }, actor) => {
   const employee = await getEmployee(params.id);
   if (actor.role === "supervisor") {
     const { hourlyRate: _r, basicPay: _b, ...rest } = employee;
     return { employee: rest };
   }
-  return { employee, theka: await getThekaForEmployee(params.id) };
+  const [theka, totals, tea] = await Promise.all([getThekaForEmployee(params.id), thekaTotals({ employeeId: params.id }), teaTotals({ employeeId: params.id })]);
+  const thekaEntries = [...totals].map(([key, t]) => ({ month: key.split("|")[1], minutes: t.minutes, amount: t.amount, entries: t.entries }));
+  const teaByMonth = [...tea].map(([key, t]) => ({ month: key.split("|")[1], cups: t.cups, rate: t.rate, amount: t.amount }));
+  return { employee, theka, thekaEntries, tea: teaByMonth };
 });
 
 /** PATCH /api/v1/employees/:id  { any employee field; active: false to deactivate } */

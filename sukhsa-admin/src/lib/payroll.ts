@@ -15,7 +15,9 @@
  *   Working Hours      = sum of net
  *   Normal Hours (H)   = max(0, sum of H - Theka)
  *   Payable minutes    = max(0, Working - Theka)
- *   Net Payable        = Payable hours x hourly rate
+ *   Hourly Pay         = Payable hours x hourly rate
+ *   Contract Pay       = sum of the month's Theka entries (pieces x per-piece rate)
+ *   Net Payable        = Hourly Pay + Contract Pay
  */
 
 export const BREAK_THRESHOLD_MINUTES = 270; // 4.5 hours
@@ -66,6 +68,11 @@ export interface MonthResult {
   hourlyRate: number;
   grossPayable: number;
   thekaDeductionAmount: number;
+  /** (Working - Theka) hours x rate: the hourly-paid part */
+  hourlyPayable: number;
+  /** Theka (contract) pay: pieces x per-piece rate */
+  contractPay: number;
+  /** Net Payable = hourlyPayable + contractPay */
   payableAmount: number;
 }
 
@@ -126,6 +133,8 @@ export function calculateMonth(
   days: (Pick<DayResult, "presentDays" | "hMinutes" | "netMinutes"> & { overtimeMinutes?: number })[],
   thekaMinutes: number,
   hourlyRate: number,
+  /** Contract pay for the month (Theka entries: pieces x rate). 0 when there is none. */
+  contractPay = 0,
 ): MonthResult {
   const workingMinutes = days.reduce((s, d) => s + d.netMinutes, 0);
   const totalHMinutes = days.reduce((s, d) => s + d.hMinutes, 0);
@@ -133,6 +142,8 @@ export function calculateMonth(
   const presentDays = days.reduce((s, d) => s + d.presentDays, 0);
   const normalHMinutes = Math.max(0, totalHMinutes - thekaMinutes);
   const netPayableMinutes = Math.max(0, workingMinutes - thekaMinutes);
+  // From exact minutes, so rounding the hours never shifts the rupee value.
+  const hourlyPayable = round2((netPayableMinutes / 60) * hourlyRate);
   return {
     month,
     days: days.length,
@@ -147,12 +158,13 @@ export function calculateMonth(
     hourlyRate,
     grossPayable: round2((workingMinutes / 60) * hourlyRate),
     thekaDeductionAmount: round2((Math.min(workingMinutes, thekaMinutes) / 60) * hourlyRate),
-    // From exact minutes, so rounding the hours never shifts the rupee value.
-    payableAmount: round2((netPayableMinutes / 60) * hourlyRate),
+    hourlyPayable,
+    contractPay: round2(contractPay),
+    payableAmount: round2(hourlyPayable + contractPay),
   };
 }
 
-/** Single-day preview amount (no Theka): working hours x rate. */
+/** One day's hourly pay: the minutes paid by the hour (worked minus that day's Theka) x rate. */
 export const dayPayable = (netMinutes: number, hourlyRate: number) => round2(round2(netMinutes / 60) * hourlyRate);
 
 export const minutesToHours = (m: number) => round2(m / 60);
@@ -198,4 +210,19 @@ export function calculateStatutory(month: string, payDays: number, basicPay: num
   const esi = Math.round(amount * ESI_RATE);
   const pf = Math.round(amount * PF_RATE);
   return { basicPay, payDays, daysInMonth, amount, esi, pf, netAmount: amount - esi - pf };
+}
+
+// ---------- Tea expenses ----------
+
+/** Tea is charged per cup; the rate is saved on each month's record, so changing this never alters a past month. */
+export const TEA_RATE_PER_CUP = 2.5;
+
+/** Tea expense of a month: cups x rate, in rupees and paise (e.g. 62 cups x ₹2.50 = ₹155). */
+export function teaExpense(cups: number, rate: number = TEA_RATE_PER_CUP): number {
+  return round2(Math.max(0, cups) * rate);
+}
+
+/** What the employee is paid: Net Payable - PF - ESI - tea expense. */
+export function inHandSalary(payable: number, pf: number, esi: number, tea: number): number {
+  return round2(payable - pf - esi - tea);
 }

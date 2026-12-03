@@ -101,9 +101,9 @@ export function EmployeeDialog({
           </label>
           <div className="grid gap-4 sm:grid-cols-2">
             <label>
-              <span className={field.label}>Hourly rate (₹)</span>
+              <span className={field.label}>Attendance hourly rate (₹)</span>
               <input name="hourlyRate" type="number" step="0.01" min="0" required defaultValue={employee?.hourlyRate} className={field.input} />
-              <span className={field.hint}>Rounded to 2 decimals (e.g. 84.384 → 84.38)</span>
+              <span className={field.hint}>Pays attendance hours (not Theka/contract work, which uses piece rates). Rounded to 2 decimals.</span>
             </label>
             <label>
               <span className={field.label}>Break (minutes)</span>

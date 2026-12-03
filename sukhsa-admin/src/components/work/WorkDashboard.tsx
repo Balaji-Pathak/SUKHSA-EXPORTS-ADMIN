@@ -2,10 +2,11 @@
 
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CalendarClock, CalendarDays, CalendarPlus, CheckCircle2, ClipboardList, History, RotateCcw, Search, TriangleAlert, type LucideIcon } from "lucide-react";
+import { CalendarClock, CalendarDays, CheckCircle2, CircleDashed, ClipboardList, History, PieChart, RotateCcw, Search, TriangleAlert, type LucideIcon } from "lucide-react";
 import { Card, EmptyState, field } from "@/components/ui/ui";
 import { dayLabel, shiftDate, todayIST } from "@/lib/dates";
-import { WorkTable, type WorkItem } from "./Work";
+import { WorkTable, type EmployeeOption, type WorkItem } from "./Work";
+import { PROGRESS_LABEL, type WorkProgress } from "@/lib/work-progress";
 
 export type Range = "all" | "today" | "tomorrow" | "week" | "upcoming" | "past" | "custom";
 /** Status as people see it, worked out from the saved status and the work date. */
@@ -15,9 +16,14 @@ export interface WorkFilters {
   from: string;
   to: string;
   status: Stage | "";
+  /** Completion: not started / partially done / done */
+  prog: WorkProgress | "";
   sup: string;
   emp: string;
 }
+
+const PROGRESSES: WorkProgress[] = ["not_started", "partial", "done"];
+const progressOf = (w: WorkItem): WorkProgress => w.progress ?? (w.status === "done" ? "done" : "not_started");
 
 const RANGES: [Range, string][] = [
   ["all", "All dates"],
@@ -71,12 +77,15 @@ export function WorkDashboard({
   initial,
   loadedFrom,
   supervisors,
+  employees,
 }: {
   items: WorkItem[];
   initial: WorkFilters;
   /** Earliest work date loaded from the server; a custom range before it reloads with older work. */
   loadedFrom: string;
   supervisors: { id: string; name: string }[];
+  /** Active employees, for moving work to someone else in the Edit form */
+  employees: EmployeeOption[];
 }) {
   const router = useRouter();
   const [f, setF] = useState<WorkFilters>(initial);
@@ -92,6 +101,7 @@ export function WorkDashboard({
     if (f.range === "custom" && f.from) p.set("from", f.from);
     if (f.range === "custom" && f.to) p.set("to", f.to);
     if (f.status) p.set("status", f.status);
+    if (f.prog) p.set("progress", f.prog);
     if (f.sup) p.set("supervisor", f.sup);
     if (f.emp) p.set("employee", f.emp);
     const url = `/admin/work${p.size ? `?${p}` : ""}`;
@@ -120,33 +130,43 @@ export function WorkDashboard({
       words.every((t) => `${w.description} ${w.employeeName} ${w.empCode} ${w.supervisorName} ${w.remark ?? ""}`.toLowerCase().includes(t)),
   );
   const win = dateWindow(f, today);
-  const shown = byWho.filter((w) => (!win.from || w.date >= win.from) && (!win.to || w.date <= win.to) && (!f.status || stageOf(w, today) === f.status));
+  const inWindow = byWho.filter((w) => (!win.from || w.date >= win.from) && (!win.to || w.date <= win.to) && (!f.status || stageOf(w, today) === f.status));
+  const shown = inWindow.filter((w) => !f.prog || progressOf(w) === f.prog);
+  // Completion counts follow the date / status / who filters, so they always add up to what is listed
+  const progCount = (p: WorkProgress) => inWindow.filter((w) => progressOf(w) === p).length;
+  const partly = byWho.filter((w) => progressOf(w) === "partial");
+  const partlyPending = partly.reduce((s, w) => s + (w.pendingPieces ?? 0), 0);
 
   const count = (s: Stage) => byWho.filter((w) => stageOf(w, today) === s).length;
   const tomorrow = shiftDate(today, 1);
   const todayList = byWho.filter((w) => w.date === today);
+  // Cards: when (Today, Upcoming, Overdue) and how far along (Not started, Partly done, Done). Click one to filter.
+  const notStarted = byWho.filter((w) => progressOf(w) === "not_started");
+  const notStartedLate = notStarted.filter((w) => w.date < today).length;
+  const tomorrowCount = byWho.filter((w) => w.date === tomorrow).length;
   const summary: { icon: LucideIcon; label: string; value: number; hint: string; tone: string; on: boolean; go: Partial<WorkFilters> }[] = [
-    { icon: CalendarDays, label: "Today", value: todayList.length, hint: `${todayList.filter((w) => w.status === "done").length} done · ${count("today")} to do`, tone: "bg-brand-soft text-brand", on: f.range === "today" && !f.status, go: { range: "today", status: "" } },
-    { icon: CalendarPlus, label: "Tomorrow", value: byWho.filter((w) => w.date === tomorrow).length, hint: dayLabel(tomorrow), tone: "bg-accent-soft text-accent", on: f.range === "tomorrow" && !f.status, go: { range: "tomorrow", status: "" } },
-    { icon: CalendarClock, label: "Upcoming", value: byWho.filter((w) => w.date > today).length, hint: "Tomorrow and later", tone: "bg-surface-2 text-ink", on: f.range === "upcoming" && !f.status, go: { range: "upcoming", status: "" } },
-    { icon: TriangleAlert, label: "Not done", value: count("overdue"), hint: "From earlier days", tone: count("overdue") ? "bg-red-500/10 text-red-600" : "bg-surface-2 text-ink", on: f.status === "overdue", go: { range: "all", status: "overdue" } },
-    { icon: CheckCircle2, label: "Done", value: count("done"), hint: "All loaded days", tone: "bg-brand-soft text-brand", on: f.status === "done" && f.range === "all", go: { range: "all", status: "done" } },
+    { icon: CalendarDays, label: "Today", value: todayList.length, hint: `${todayList.filter((w) => w.status === "done").length} done · ${count("today")} to do`, tone: "bg-brand-soft text-brand", on: f.range === "today" && !f.status && !f.prog, go: { range: "today", status: "" } },
+    { icon: CalendarClock, label: "Upcoming", value: byWho.filter((w) => w.date > today).length, hint: `${tomorrowCount} tomorrow (${dayLabel(tomorrow)})`, tone: "bg-surface-2 text-ink", on: f.range === "upcoming" && !f.status && !f.prog, go: { range: "upcoming", status: "" } },
+    { icon: TriangleAlert, label: "Overdue", value: count("overdue"), hint: "Earlier days, not done", tone: count("overdue") ? "bg-red-500/10 text-red-600" : "bg-surface-2 text-ink", on: f.status === "overdue" && !f.prog, go: { range: "all", status: "overdue" } },
+    { icon: CircleDashed, label: "Not started", value: notStarted.length, hint: notStartedLate ? `${notStartedLate} from earlier days` : "0 pieces done yet", tone: notStartedLate ? "bg-red-500/10 text-red-600" : "bg-surface-2 text-ink", on: f.prog === "not_started" && f.range === "all" && !f.status, go: { range: "all", status: "", prog: "not_started" } },
+    { icon: PieChart, label: "Partly done", value: partly.length, hint: partly.length ? `${partlyPending} pieces pending` : "No work half-way", tone: partly.length ? "bg-accent-soft text-accent" : "bg-surface-2 text-ink", on: f.prog === "partial" && f.range === "all" && !f.status, go: { range: "all", status: "", prog: "partial" } },
+    { icon: CheckCircle2, label: "Done", value: count("done"), hint: "All loaded days", tone: "bg-brand-soft text-brand", on: f.prog === "done" && f.range === "all" && !f.status, go: { range: "all", status: "", prog: "done" } },
   ];
 
   const ahead = shown.filter((w) => w.date > today).sort((a, b) => a.date.localeCompare(b.date) || a.empCode.localeCompare(b.empCode));
   const now = shown.filter((w) => w.date === today);
   const earlier = shown.filter((w) => w.date < today).sort((a, b) => b.date.localeCompare(a.date) || a.empCode.localeCompare(b.empCode));
-  const filtered = f.range !== "all" || f.status || f.sup || f.emp || words.length > 0;
+  const filtered = f.range !== "all" || f.status || f.prog || f.sup || f.emp || words.length > 0;
 
   return (
     <div className="space-y-5">
       {/* Summary: click a card to see that work */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
         {summary.map((s) => (
           <button
             key={s.label}
             type="button"
-            onClick={() => set(s.on ? { range: "all", status: "" } : s.go)}
+            onClick={() => set(s.on ? { range: "all", status: "", prog: "" } : { prog: "", ...s.go })}
             className={`rounded-2xl border bg-surface p-4 text-left shadow-sm transition hover:border-brand/50 ${s.on ? "border-brand ring-2 ring-brand/20" : "border-line"}`}
           >
             <div className="flex items-start justify-between gap-2">
@@ -185,6 +205,17 @@ export function WorkDashboard({
             ))}
           </div>
         </div>
+        <div>
+          <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-faint">Work completion</div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => set({ prog: "" })} className={chip(!f.prog)}>Any</button>
+            {PROGRESSES.map((p) => (
+              <button key={p} type="button" onClick={() => set({ prog: f.prog === p ? "" : p })} className={chip(f.prog === p)}>
+                {PROGRESS_LABEL[p]} <span className="opacity-70">{progCount(p)}</span>
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="block">
             <span className="mb-1 block text-xs font-semibold uppercase tracking-wider text-ink-faint">Given by</span>
@@ -211,7 +242,7 @@ export function WorkDashboard({
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-xs text-ink-soft">
           <span>Showing <b className="text-ink">{shown.length}</b> of {items.length} work entries</span>
           {filtered && (
-            <button type="button" onClick={() => { setF({ range: "all", from: "", to: "", status: "", sup: "", emp: "" }); setQ(""); }} className="inline-flex items-center gap-1 font-semibold text-brand hover:underline">
+            <button type="button" onClick={() => { setF({ range: "all", from: "", to: "", status: "", prog: "", sup: "", emp: "" }); setQ(""); }} className="inline-flex items-center gap-1 font-semibold text-brand hover:underline">
               <RotateCcw className="size-3.5" /> Clear filters
             </button>
           )}
@@ -224,16 +255,16 @@ export function WorkDashboard({
         </Card>
       ) : (
         <>
-          <Group icon={CalendarClock} title="Upcoming" items={ahead} />
-          <Group icon={CalendarDays} title={`Today · ${dayLabel(today)}`} items={now} />
-          <Group icon={History} title="Earlier days" items={earlier} pageSize={100} />
+          <Group icon={CalendarClock} title="Upcoming" items={ahead} employees={employees} />
+          <Group icon={CalendarDays} title={`Today · ${dayLabel(today)}`} items={now} employees={employees} />
+          <Group icon={History} title="Earlier days" items={earlier} pageSize={100} employees={employees} />
         </>
       )}
     </div>
   );
 }
 
-function Group({ icon: Icon, title, items, pageSize }: { icon: LucideIcon; title: string; items: WorkItem[]; pageSize?: number }) {
+function Group({ icon: Icon, title, items, pageSize, employees }: { icon: LucideIcon; title: string; items: WorkItem[]; pageSize?: number; employees: EmployeeOption[] }) {
   const [limit, setLimit] = useState(pageSize ?? Infinity);
   if (items.length === 0) return null;
   const list = items.slice(0, limit);
@@ -244,7 +275,7 @@ function Group({ icon: Icon, title, items, pageSize }: { icon: LucideIcon; title
         <h2 className="text-sm font-bold text-ink">{title}</h2>
         <span className="text-xs text-ink-faint">· {items.length}</span>
       </div>
-      <WorkTable items={list} admin showDate showAssigned />
+      <WorkTable items={list} admin showDate showAssigned employees={employees} />
       {items.length > list.length && (
         <div className="border-t border-line px-5 py-3 text-center">
           <button type="button" onClick={() => setLimit((n) => n + (pageSize ?? 100))} className="text-xs font-semibold text-brand hover:underline">

@@ -6,7 +6,7 @@ import { listEmployees } from "@/lib/services/employees";
 import { listWork, workView } from "@/lib/services/work";
 import { dayLabel, isValidDate, shiftDate, todayIST } from "@/lib/dates";
 import { Card, CardHeader, DayPicker, PageHeader } from "@/components/ui/ui";
-import { AllotWorkButton, WorkTable, type WorkItem } from "@/components/work/Work";
+import { AllotWorkButton, WorkTable, type EmployeeOption, type WorkItem } from "@/components/work/Work";
 import { pageTitle } from "@/lib/company";
 
 export const metadata: Metadata = { title: pageTitle("Work allotment") };
@@ -24,6 +24,8 @@ export default async function WorkAllotment({ searchParams }: { searchParams: Pr
   const past = isValidDate(sp.date) && sp.date < today ? sp.date : yesterday;
   const session = await auth();
   const meId = session!.user.id;
+  // The CEO (and Admin) can look in here too: they also get the completion controls (Not started / Partially done / Done).
+  const admin = session!.user.role === "super_admin" || session!.user.role === "admin";
 
   const [employees, ahead, notDone, pastDay] = await Promise.all([
     listEmployees({ active: true }),
@@ -45,11 +47,11 @@ export default async function WorkAllotment({ searchParams }: { searchParams: Pr
         actions={<AllotWorkButton employees={options} />}
       />
 
-      <Section icon={CalendarDays} title={`Today · ${dayLabel(today)}`} items={todays} meId={meId} empty="No work planned for today." />
-      <Section icon={CalendarPlus} title={`Tomorrow · ${dayLabel(tomorrow)}`} items={tomorrows} meId={meId} empty="Nothing planned for tomorrow yet." />
-      <Section icon={CalendarClock} title="Upcoming" items={upcoming} meId={meId} showDate empty="Nothing planned further ahead." />
+      <Section icon={CalendarDays} title={`Today · ${dayLabel(today)}`} items={todays} meId={meId} admin={admin} employees={options} empty="No work planned for today." />
+      <Section icon={CalendarPlus} title={`Tomorrow · ${dayLabel(tomorrow)}`} items={tomorrows} meId={meId} admin={admin} employees={options} empty="Nothing planned for tomorrow yet." />
+      <Section icon={CalendarClock} title="Upcoming" items={upcoming} meId={meId} admin={admin} employees={options} showDate empty="Nothing planned further ahead." />
       {notDone.length > 0 && (
-        <Section icon={TriangleAlert} title="Not done from earlier days" items={view(notDone).reverse()} meId={meId} showDate empty="" />
+        <Section icon={TriangleAlert} title="Not done from earlier days" items={view(notDone).reverse()} meId={meId} admin={admin} employees={options} showDate empty="" />
       )}
 
       <Card>
@@ -57,14 +59,14 @@ export default async function WorkAllotment({ searchParams }: { searchParams: Pr
         {pastDay.length === 0 ? (
           <p className="flex items-center gap-2 px-5 py-6 text-sm text-ink-faint"><History className="size-4" /> No work on {dayLabel(past)}.</p>
         ) : (
-          <WorkTable items={view(pastDay)} meId={meId} />
+          <WorkTable items={view(pastDay)} meId={meId} admin={admin} employees={options} />
         )}
       </Card>
     </div>
   );
 }
 
-function Section({ icon: Icon, title, items, meId, showDate = false, empty }: { icon: LucideIcon; title: string; items: WorkItem[]; meId: string; showDate?: boolean; empty: string }) {
+function Section({ icon: Icon, title, items, meId, admin, employees, showDate = false, empty }: { icon: LucideIcon; title: string; items: WorkItem[]; meId: string; admin: boolean; employees: EmployeeOption[]; showDate?: boolean; empty: string }) {
   const done = items.filter((w) => w.status === "done").length;
   return (
     <Card>
@@ -72,7 +74,7 @@ function Section({ icon: Icon, title, items, meId, showDate = false, empty }: { 
         <h2 className="flex items-center gap-2 text-sm font-bold text-ink"><Icon className="size-4 text-brand" /> {title}</h2>
         {items.length > 0 && <span className="text-xs text-ink-faint">{items.length} {items.length === 1 ? "entry" : "entries"}{done ? ` · ${done} done` : ""}</span>}
       </div>
-      {items.length === 0 ? <p className="px-5 py-6 text-sm text-ink-faint">{empty}</p> : <WorkTable items={items} meId={meId} showDate={showDate} />}
+      {items.length === 0 ? <p className="px-5 py-6 text-sm text-ink-faint">{empty}</p> : <WorkTable items={items} meId={meId} admin={admin} employees={employees} showDate={showDate} />}
     </Card>
   );
 }

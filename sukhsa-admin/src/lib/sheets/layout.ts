@@ -1,10 +1,11 @@
 import "server-only";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type AttendanceRecord, type Employee } from "@/lib/schema";
-import { basicPayFor, monthlyPayroll } from "@/lib/services/payroll";
-import { calculateStatutory, countPayDays, dayPayable } from "@/lib/payroll";
+import { monthlyPayroll } from "@/lib/services/payroll";
+import { calculateStatutory, dayPayable } from "@/lib/payroll";
 import { employeeSheet } from "@/lib/services/employee-sheet";
 import { STATUS_LABEL } from "@/lib/services/locks";
+import { thekaByDay } from "@/lib/services/theka";
 import { currentMonthIST, monthLabel } from "@/lib/dates";
 import { COMPANY } from "@/lib/company";
 
@@ -46,15 +47,16 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 const generated = () =>
   `Generated ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} (IST) · ${COMPANY.name} Admin`;
 
-/** Months that have attendance or Theka, newest first (always includes the current month). */
+/** Months that have attendance, Theka or tea, newest first (always includes the current month). */
 export async function monthsWithData(employeeId?: string): Promise<string[]> {
   const db = await getDb();
   const filter = employeeId ? { employeeId } : {};
-  const [months, theka] = (await Promise.all([
+  const [months, theka, tea] = (await Promise.all([
     db.collection<AttendanceRecord>(COLLECTIONS.attendance).distinct("month", filter),
     db.collection(COLLECTIONS.monthlyTheka).distinct("month", filter),
-  ])) as [string[], string[]];
-  const set = new Set([...months, ...theka]);
+    db.collection(COLLECTIONS.teaExpenses).distinct("month", filter),
+  ])) as [string[], string[], string[]];
+  const set = new Set([...months, ...theka, ...tea]);
   if (!employeeId) set.add(currentMonthIST());
   return [...set].sort().reverse();
 }
@@ -66,30 +68,35 @@ export const MEGA_COLUMNS: Column[] = [
   { header: "Employee Name", kind: "text", width: 26 },
   { header: "Department", kind: "text", width: 14 },
   { header: "Category", kind: "text", width: 11 },
-  { header: "Hourly Rate (₹)", kind: "rate", width: 14 },
+  { header: "Attendance Hourly Rate (₹)", kind: "rate", width: 16 },
   { header: "Days", kind: "int", width: 7 },
-  { header: "Working Hours", kind: "hours", width: 14 },
+  { header: "Hours Worked", kind: "hours", width: 13 },
   { header: "Present (P)", kind: "int", width: 11 },
-  { header: "Overtime (h)", kind: "hours", width: 12 },
   { header: "Theka Work (H)", kind: "hours", width: 14 },
-  { header: "Normal Hours (H)", kind: "hours", width: 16 },
+  { header: "Total Working Hours (H)", kind: "hours", width: 20 },
   { header: "Net Payable Hours", kind: "hours", width: 17 },
+  { header: "Hourly Pay (₹)", kind: "money", width: 14 },
+  { header: "Contract Pay (₹)", kind: "money", width: 15 },
   { header: "Net Payable (₹)", kind: "money", width: 16 },
 ];
 
-/** Extra register columns for permanent staff: PF / ESI and the in-hand salary. */
-export const PF_COLUMNS: Column[] = [
-  { header: "Basic Pay (₹)", kind: "money", width: 13 },
-  { header: "Days Worked", kind: "int", width: 11 },
-  { header: "PF/ESI Amount (₹)", kind: "money", width: 16 },
-  { header: "ESI 0.75% (₹)", kind: "money", width: 13 },
-  { header: "PF 12% (₹)", kind: "money", width: 12 },
-  { header: "In-hand Salary (₹)", kind: "money", width: 17 },
+/** Tea cups entered in Fill attendance, and their expense (deducted in payroll). */
+export const TEA_COLUMNS: Column[] = [
+  { header: "Tea Cups", kind: "int", width: 9 },
+  { header: "Tea Rate per Cup (₹)", kind: "rate", width: 13 },
+  { header: "Tea Expense (₹)", kind: "money", width: 14 },
 ];
+export const IN_HAND_COLUMN: Column = { header: "In-hand Salary (₹)", kind: "money", width: 17 };
 
+/** Tea cells of a row: blank when the employee has no tea that month. */
+const teaCells = (r: { teaCups: number; teaRate: number; teaAmount: number }): Cell[] => (r.teaCups || r.teaAmount ? [r.teaCups, r.teaRate, r.teaAmount] : [null, null, null]);
+
+/**
+ * One month of the master attendance sheet: attendance, Theka and pay up to Net Payable, plus the month's tea cups.
+ * PF, ESI, the tea deduction and the in-hand salary are on the payroll sheet only.
+ */
 export async function megaMonthTab(month: string, category?: "permanent" | "temporary"): Promise<SheetTab> {
   const p = await monthlyPayroll(month, category);
-  const withPf = category !== "temporary";
   const rows: Cell[][] = p.rows.map((r) => [
     r.empCode,
     r.name,
@@ -99,23 +106,24 @@ export async function megaMonthTab(month: string, category?: "permanent" | "temp
     r.days,
     r.workingHours,
     r.presentDays,
-    r.overtimeHours,
     r.thekaHours,
     r.normalHours,
     r.netPayableHours,
+    r.hourlyPayable,
+    r.contractPay,
     r.payableAmount,
-    ...(withPf ? (r.category === "permanent" ? [r.basicPay, r.payDays, r.pfEsiAmount, r.esi, r.pf, r.inHand] : [null, null, null, null, null, r.inHand]) : []),
+    ...teaCells(r),
   ]);
   const t = p.totals;
-  const sum = (k: "overtimeHours" | "netPayableHours" | "days") => r2(p.rows.reduce((s, r) => s + r[k], 0));
+  const sum = (k: "netPayableHours" | "days") => r2(p.rows.reduce((s, r) => s + r[k], 0));
   return {
     name: month,
     title: [
       `${COMPANY.name} · ${category ? CATEGORY[category] : "All employees"} · ${p.label}`,
-      `Payroll status: ${STATUS_LABEL[p.run.status]} · Payable = (Working − Theka) × Rate${withPf ? ` · PF/ESI Amount = Basic × Days Worked (Mon–Sat, full or short) ÷ ${p.rows[0]?.daysInMonth ?? ""} · In-hand = Net Payable − PF − ESI` : ""}`,
+      `Payroll status: ${STATUS_LABEL[p.run.status]} · Hourly Pay = (Hours Worked − Theka) × Attendance Hourly Rate · Total Working Hours (H) = overtime + short-day and Sunday hours, after Theka · Net Payable = Hourly Pay + Contract Pay (Theka pieces × rate) · Tea Expense = Tea Cups × Rate per Cup · PF, ESI, tea deduction and in-hand salary are on the payroll sheet`,
       generated(),
     ],
-    columns: withPf ? [...MEGA_COLUMNS, ...PF_COLUMNS] : MEGA_COLUMNS,
+    columns: [...MEGA_COLUMNS, ...TEA_COLUMNS],
     rows,
     footer: [
       {
@@ -129,12 +137,15 @@ export async function megaMonthTab(month: string, category?: "permanent" | "temp
           sum("days"),
           t.workingHours,
           t.presentDays,
-          sum("overtimeHours"),
           t.thekaHours,
           t.normalHours,
           sum("netPayableHours"),
+          t.hourlyPayable,
+          t.contractPay,
           t.payableAmount,
-          ...(withPf ? [null, t.payDays, t.pfEsiAmount, t.esi, t.pf, t.inHand] : []),
+          t.teaCups,
+          null,
+          t.teaAmount,
         ],
       },
     ],
@@ -153,7 +164,7 @@ export async function employeesTab(category?: "permanent" | "temporary"): Promis
       { header: "Employee Name", kind: "text", width: 26 },
       { header: "Department", kind: "text", width: 14 },
       { header: "Category", kind: "text", width: 24 },
-      { header: "Hourly Rate (₹)", kind: "rate", width: 14 },
+      { header: "Attendance Hourly Rate (₹)", kind: "rate", width: 16 },
       { header: "Break (min)", kind: "int", width: 11 },
       { header: "Status", kind: "text", width: 10 },
       { header: "Basic Pay / Month (₹)", kind: "money", width: 20 },
@@ -186,8 +197,11 @@ export const PF_ESI_COLUMNS: Column[] = [
   { header: "PF 12% (₹)", kind: "money", width: 12 },
   { header: "Net Amount (₹)", kind: "money", width: 14 },
   { header: "Days in Month", kind: "int", width: 12 },
+  { header: "Hourly Pay (₹)", kind: "money", width: 14 },
+  { header: "Contract Pay (₹)", kind: "money", width: 15 },
   { header: "Net Payable (₹)", kind: "money", width: 15 },
-  { header: "In-hand Salary (₹)", kind: "money", width: 17 },
+  ...TEA_COLUMNS,
+  IN_HAND_COLUMN,
 ];
 
 /** Payroll of one month in the company's payroll sheet layout (PF / ESI for permanent staff, in-hand for all). */
@@ -199,18 +213,18 @@ export async function pfEsiTab(month: string, category?: "permanent" | "temporar
     name: `Payroll ${month}`,
     title: [
       `${COMPANY.name} · Payroll of ${p.label} · ${category ? CATEGORY[category] : "All employees"}`,
-      `Total Days = days worked Mon–Sat (full or short) · Amount = Minimum Wages × Total Days ÷ ${dim} (month without Sundays) · ESI 0.75% · PF 12% · In-hand = Net Payable − PF − ESI · Payroll ${STATUS_LABEL[p.run.status]}`,
+      `Total Days = days worked Mon–Sat (full or short) · Amount = Minimum Wages × Total Days ÷ ${dim} (month without Sundays) · ESI 0.75% · PF 12% · Net Payable = Hourly Pay + Contract Pay · Tea Expense = Tea Cups × Rate per Cup · In-hand = Net Payable − PF − ESI − Tea Expense · Payroll ${STATUS_LABEL[p.run.status]}`,
       generated(),
     ],
     columns: PF_ESI_COLUMNS,
     rows: p.rows.map((r, i) => {
       const pf = r.basicPay > 0;
-      return [i + 1, r.empCode, r.name, r.fatherName, pf ? r.basicPay : null, r.payDays, pf ? r.pfEsiAmount : null, pf ? r.esi : null, pf ? r.pf : null, pf ? r.pfEsiAmount - r.esi - r.pf : null, r.daysInMonth, r.payableAmount, r.inHand];
+      return [i + 1, r.empCode, r.name, r.fatherName, pf ? r.basicPay : null, r.payDays, pf ? r.pfEsiAmount : null, pf ? r.esi : null, pf ? r.pf : null, pf ? r.pfEsiAmount - r.esi - r.pf : null, r.daysInMonth, r.hourlyPayable, r.contractPay || null, r.payableAmount, ...teaCells(r), r.inHand];
     }),
     footer: [
       {
         style: "total",
-        cells: ["TOTAL", `${t.employees} staff`, "", "", null, t.payDays, t.pfEsiAmount, t.esi, t.pf, t.pfEsiAmount - t.esi - t.pf, null, t.payableAmount, t.inHand],
+        cells: ["TOTAL", `${t.employees} staff`, "", "", null, t.payDays, t.pfEsiAmount, t.esi, t.pf, t.pfEsiAmount - t.esi - t.pf, null, t.hourlyPayable, t.contractPay, t.payableAmount, t.teaCups, null, t.teaAmount, t.inHand],
       },
     ],
   };
@@ -241,10 +255,11 @@ export const DAY_COLUMNS: Column[] = [
   { header: "In Time", kind: "text", width: 9 },
   { header: "Out Time", kind: "text", width: 9 },
   { header: "Away (mins)", kind: "int", width: 11 },
-  { header: "Working Hours", kind: "hours", width: 14 },
+  { header: "Hours Worked", kind: "hours", width: 13 },
   { header: "Present (P)", kind: "int", width: 11 },
-  { header: "Overtime (hrs)", kind: "hours", width: 14 },
-  { header: "Normal Hours (H)", kind: "hours", width: 16 },
+  { header: "Total Working Hours (H)", kind: "hours", width: 20 },
+  { header: "Theka Hours", kind: "hours", width: 12 },
+  { header: "Normal Hrs (after Theka)", kind: "hours", width: 22 },
   { header: "Payable Amount (₹)", kind: "money", width: 18 },
   { header: "Status", kind: "text", width: 12 },
 ];
@@ -267,62 +282,51 @@ export async function individualWorkbook(employeeId: string, onlyMonths?: string
       { header: "Month", kind: "text", width: 16 },
       { header: "Days", kind: "int", width: 7 },
       { header: "Present (P)", kind: "int", width: 11 },
-      { header: "Working Hours", kind: "hours", width: 14 },
-      { header: "Overtime (h)", kind: "hours", width: 12 },
+      { header: "Hours Worked", kind: "hours", width: 13 },
       { header: "Theka Work (H)", kind: "hours", width: 14 },
-      { header: "Normal Hours (H)", kind: "hours", width: 16 },
+      { header: "Total Working Hours (H)", kind: "hours", width: 20 },
       { header: "Net Payable Hours", kind: "hours", width: 17 },
-      { header: "Hourly Rate (₹)", kind: "rate", width: 14 },
+      { header: "Attendance Hourly Rate (₹)", kind: "rate", width: 16 },
       { header: "Gross (₹)", kind: "money", width: 14 },
       { header: "Theka Deduction (₹)", kind: "money", width: 18 },
+      { header: "Contract Pay (₹)", kind: "money", width: 15 },
       { header: "Net Payable (₹)", kind: "money", width: 16 },
-      ...(e.category === "permanent"
-        ? ([
-            { header: "ESI (₹)", kind: "money", width: 11 },
-            { header: "PF (₹)", kind: "money", width: 11 },
-            { header: "In-hand (₹)", kind: "money", width: 14 },
-          ] as Column[])
-        : []),
+      { header: "Tea Cups", kind: "int", width: 9 },
+      { header: "Tea Expense (₹)", kind: "money", width: 14 },
     ],
     rows: [],
     footer: [],
   };
-  const permanent = e.category === "permanent";
-
   const tabs: SheetTab[] = [];
   for (const month of months) {
     const s = await employeeSheet(employeeId, month);
     const m = s.summary;
     if (!m) continue;
-    const st = permanent ? calculateStatutory(month, countPayDays(s.days.filter((d) => d.outTime)), await basicPayFor(month, employeeId)) : null;
-    const inHand = st ? r2(m.payableAmount - st.pf - st.esi) : m.payableAmount;
     summary.rows.push([
       m.label,
       m.entries,
       m.presentDays,
       m.workingHours,
-      m.overtimeHours,
       m.thekaHours,
       m.normalHours,
       m.payableHours,
       s.employee.hourlyRate,
       m.grossPayable,
       m.thekaDeductionAmount,
+      m.contractPay,
       m.payableAmount,
-      ...(st ? [st.esi, st.pf, inHand] : []),
+      m.teaCups || null,
+      m.teaAmount || null,
     ]);
-    const pfLines: SheetTab["footer"] = st
-      ? [
-          { style: "less", cells: [`Less: ESI 0.75% of ₹${st.amount} (${st.payDays} days worked)`, "", "", "", null, null, null, null, null, -st.esi, ""] },
-          { style: "less", cells: [`Less: PF 12% of ₹${st.amount}`, "", "", "", null, null, null, null, null, -st.pf, ""] },
-          { style: "net", cells: ["IN-HAND SALARY", "", "", "", null, null, null, null, null, inHand, ""] },
-        ]
+    // Tea is shown for information; payroll deducts it (with PF and ESI).
+    const teaLine: SheetTab["footer"] = m.teaCups
+      ? [{ style: "total", cells: [`Tea: ${m.teaCups} cups × ₹${m.teaRate.toFixed(2)} = ₹${m.teaAmount.toFixed(2)} (deducted in payroll)`, "", "", "", null, null, null, null, null, null, m.teaAmount, ""] }]
       : [];
     tabs.push({
       name: month,
       title: [
         employeeLine(e.empCode, e.name),
-        `${cat} · ${e.department || "No department"} · ${m.label} · Rate ₹${s.employee.hourlyRate.toFixed(2)}/hr${st ? ` · Basic ₹${st.basicPay}/month · ${st.daysInMonth} days without Sundays` : ""}`,
+        `${cat} · ${e.department || "No department"} · ${m.label} · Attendance hourly rate ₹${s.employee.hourlyRate.toFixed(2)}/hr${m.teaCups ? ` · Tea ${m.teaCups} cups × ₹${m.teaRate.toFixed(2)}` : ""}`,
         generated(),
       ],
       columns: DAY_COLUMNS,
@@ -334,22 +338,25 @@ export async function individualWorkbook(employeeId: string, onlyMonths?: string
         d.awayMinutes,
         d.workingHours,
         d.present,
-        d.overtimeHours,
         d.normalHours,
+        d.thekaHours || null,
+        d.paidHours,
         d.payable,
         STATUS_WORD[d.status] ?? d.status,
       ]),
       footer: [
-        { style: "total", cells: ["TOTAL (Before Theka)", "", "", "", null, m.workingHours, m.presentDays, m.overtimeHours, m.grossNormalHours, m.grossPayable, ""] },
-        { style: "less", cells: ["Less: Theka Work (H)", "", "", "", null, -m.thekaHours, null, null, -m.thekaHours, -m.thekaDeductionAmount, ""] },
-        { style: "net", cells: ["NET PAYABLE (After Theka)", "", "", "", null, m.payableHours, m.presentDays, m.overtimeHours, m.normalHours, m.payableAmount, ""] },
-        ...pfLines,
+        { style: "total", cells: ["TOTAL (Before Theka)", "", "", "", null, m.workingHours, m.presentDays, m.grossNormalHours, null, null, m.grossPayable, ""] },
+        { style: "less", cells: [`Less: Theka Work (H)${s.undatedThekaHours ? ` incl. ${s.undatedThekaHours}h for the whole month` : ""}`, "", "", "", null, -m.thekaHours, null, -m.thekaHours, -m.thekaHours, null, -m.thekaDeductionAmount, ""] },
+        ...(m.contractPay > 0 ? [{ style: "total" as const, cells: ["Add: Contract Pay (Theka pieces × rate)", "", "", "", null, null, null, null, null, null, m.contractPay, ""] }] : []),
+        { style: "net", cells: ["NET PAYABLE (After Theka)", "", "", "", null, m.payableHours, m.presentDays, m.normalHours, null, m.payableHours, m.payableAmount, ""] },
+        ...teaLine,
       ],
     });
   }
   if (summary.rows.length) {
     const sum = (i: number) => r2(summary.rows.reduce((t, r) => t + Number(r[i] ?? 0), 0));
-    summary.footer.push({ style: "total", cells: ["ALL MONTHS", sum(1), sum(2), sum(3), sum(4), sum(5), sum(6), sum(7), null, sum(9), sum(10), sum(11), ...(permanent ? [sum(12), sum(13), sum(14)] : [])] });
+    // Every column adds up except the month name and the hourly rate.
+    summary.footer.push({ style: "total", cells: summary.columns.map((c, i) => (i === 0 ? "ALL MONTHS" : c.kind === "rate" ? null : sum(i))) });
   }
   return { title: `${e.empCode} – ${e.name} – Attendance`, tabs: [summary, ...tabs] };
 }
@@ -367,7 +374,7 @@ export const MONTH_DAY_COLUMNS: Column[] = [
 /** Every attendance day of one company list in one month, one row per employee per day. Importable as is. */
 export async function monthDaysTab(month: string, category: "permanent" | "temporary"): Promise<SheetTab> {
   const db = await getDb();
-  const p = await monthlyPayroll(month, category);
+  const [p, dayTheka] = await Promise.all([monthlyPayroll(month, category), thekaByDay({ month })]);
   const emp = new Map(p.rows.map((r) => [r.employeeId, r]));
   const recs = (await db.collection<AttendanceRecord>(COLLECTIONS.attendance).find({ month, employeeId: { $in: [...emp.keys()] } }).toArray()).sort(
     (a, b) => (emp.get(a.employeeId)!.empCode.localeCompare(emp.get(b.employeeId)!.empCode) || a.date.localeCompare(b.date)),
@@ -376,6 +383,8 @@ export async function monthDaysTab(month: string, category: "permanent" | "tempo
   const rows: Cell[][] = recs.map((r) => {
     const e = emp.get(r.employeeId)!;
     const c = r.calc;
+    const th = dayTheka.get(`${r.employeeId}|${r.date}`) ?? 0;
+    const paid = c ? Math.max(0, c.netMinutes - th) : 0;
     return [
       e.empCode,
       e.name,
@@ -386,9 +395,10 @@ export async function monthDaysTab(month: string, category: "permanent" | "tempo
       Math.round((r.pausedSeconds ?? 0) / 60),
       c ? r2(c.netMinutes / 60) : null,
       c ? c.presentDays : null,
-      c ? r2((c.overtimeMinutes ?? 0) / 60) : null,
       c ? r2(c.hMinutes / 60) : null,
-      c ? dayPayable(c.netMinutes, e.hourlyRate) : null,
+      th ? r2(th / 60) : null,
+      c ? r2(paid / 60) : null,
+      c ? dayPayable(paid, e.hourlyRate) : null,
       c ? (STATUS_WORD[c.status] ?? c.status) : "No Out",
     ];
   });
@@ -403,7 +413,7 @@ export async function monthDaysTab(month: string, category: "permanent" | "tempo
     columns: MONTH_DAY_COLUMNS,
     rows,
     footer: rows.length
-      ? [{ style: "total", cells: ["TOTAL", `${new Set(recs.map((r) => r.employeeId)).size} staff`, `${rows.length} days`, "", "", "", null, sum(7), sum(8), sum(9), sum(10), sum(11), ""] }]
+      ? [{ style: "total", cells: ["TOTAL", `${new Set(recs.map((r) => r.employeeId)).size} staff`, `${rows.length} days`, "", "", "", null, sum(7), sum(8), sum(9), sum(10), sum(11), sum(12), ""] }]
       : [],
   };
 }

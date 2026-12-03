@@ -22,7 +22,7 @@ export function BuildEmployeeSheet({ employeeId, label = "Build sheet", compact 
           toast("This Google Sheet has edits that aren't in the panel yet. Pull them in Sheets & Export first, then build again.", "info");
           return;
         }
-        toast(r.created ? "Google Sheet created" : "Google Sheet updated");
+        toast(r.created ? "Google Sheet created" : "Google Sheet updated with the latest attendance, Theka and tea");
         router.refresh();
       } catch (e) {
         toast((e as Error).message, "error");
@@ -30,7 +30,7 @@ export function BuildEmployeeSheet({ employeeId, label = "Build sheet", compact 
     });
   return (
     <button type="button" disabled={pending} onClick={build} className={compact ? btn.ghost : btn.secondary}>
-      <FileSpreadsheet className={compact ? "size-3.5" : "size-4"} /> {pending ? "Building…" : label}
+      <FileSpreadsheet className={compact ? "size-3.5" : "size-4"} /> {pending ? "Updating…" : label}
     </button>
   );
 }

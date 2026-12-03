@@ -198,6 +198,31 @@ input::-webkit-calendar-picker-indicator:hover { opacity: 1; }
 }
 .animate-float { animation: float 6s ease-in-out infinite; }
 
+/* ---------- Scrollbars in the theme colours ----------
+   Slim, rounded, in the brand teal (the colour of active chips and menu items), softened so long
+   tables don't shout; full teal while hovered or dragged. Follows light / dark through the tokens.
+   Chrome, Edge, Safari use the ::-webkit-scrollbar rules; Firefox uses scrollbar-color. */
+:root {
+  --scroll-thumb: color-mix(in srgb, var(--brand) 45%, transparent);
+  --scroll-thumb-hover: var(--brand);
+  --scroll-track: color-mix(in srgb, var(--line) 55%, transparent);
+}
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-track { background: var(--scroll-track); border-radius: 999px; }
+*::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-thumb);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover,
+*::-webkit-scrollbar-thumb:active { background-color: var(--scroll-thumb-hover); }
+*::-webkit-scrollbar-button { display: none; }
+*::-webkit-scrollbar-corner { background: transparent; }
+@supports (-moz-appearance: none) {
+  * { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) var(--scroll-track); }
+}
+
 /* Scrollable areas without a visible scrollbar (sidebar, menus, tab strips) */
 .no-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }

@@ -63,7 +63,7 @@ export default async function CeoOverview() {
         <StatCard icon={DoorOpen} label="Inside now" value={o.gate.inside + o.gate.paused} hint={`${o.gate.done} done today · ${o.gate.notIn} not in`} tone="ink" />
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-[1.6fr_1fr]">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <Card>
           <CardHeader title="Payroll · last 6 months" action={<Link href="/admin/payroll" className="text-xs font-semibold text-brand">Open payroll</Link>} />
           <div className="px-5 pb-5 pt-6">

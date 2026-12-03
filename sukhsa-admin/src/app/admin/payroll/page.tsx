@@ -48,12 +48,16 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
   const people = full.rows.map((r) => ({ id: r.employeeId, name: r.name, empCode: r.empCode }));
   const t = p.totals;
   const dim = p.rows[0]?.daysInMonth ?? 0;
-  const view = rows.reduce((s, r) => ({ payDays: s.payDays + r.payDays, amount: s.amount + r.pfEsiAmount, esi: s.esi + r.esi, pf: s.pf + r.pf, payable: s.payable + r.payableAmount, inHand: s.inHand + r.inHand }), {
+  const view = rows.reduce((s, r) => ({ payDays: s.payDays + r.payDays, amount: s.amount + r.pfEsiAmount, esi: s.esi + r.esi, pf: s.pf + r.pf, hourly: s.hourly + r.hourlyPayable, contract: s.contract + r.contractPay, payable: s.payable + r.payableAmount, teaCups: s.teaCups + r.teaCups, tea: s.tea + r.teaAmount, inHand: s.inHand + r.inHand }), {
     payDays: 0,
     amount: 0,
     esi: 0,
     pf: 0,
+    hourly: 0,
+    contract: 0,
     payable: 0,
+    teaCups: 0,
+    tea: 0,
     inHand: 0,
   });
 
@@ -142,7 +146,7 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
           <EmptyState icon={IndianRupee} title="No staff to show" />
         ) : (
           <div className={table.wrap}>
-            <table className={`${table.table} min-w-[1150px]`}>
+            <table className={`${table.table} min-w-[1450px]`}>
               <thead>
                 <tr>
                   <th className={table.thNum}>Sr</th>
@@ -155,8 +159,11 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
                   <th className={table.thNum} title="12% of Amount">PF</th>
                   <th className={table.thNum}>Net amount</th>
                   <th className={table.thNum} title="Days in the month without Sundays">Days in month</th>
-                  <th className={table.thNum} title="(Working hours − Theka) × Rate">Net payable</th>
-                  <th className={table.thNum} title="Net payable − PF − ESI">In-hand</th>
+                  <th className={table.thNum} title="(Hours worked − Theka hours) × Attendance hourly rate">Hourly pay</th>
+                  <th className={table.thNum} title="Theka work: pieces × per-piece rate">Contract pay</th>
+                  <th className={table.thNum} title="Hourly pay + Contract pay">Net payable</th>
+                  <th className={table.thNum} title="Tea cups × ₹2.50, entered in Fill attendance">Tea</th>
+                  <th className={table.thNum} title="Net payable − PF − ESI − Tea">In-hand</th>
                 </tr>
               </thead>
               <tbody>
@@ -184,7 +191,19 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
                       <td className={table.num}>{pf ? rs(r.pf) : "—"}</td>
                       <td className={table.num}>{pf ? rs(r.pfEsiAmount - r.esi - r.pf) : "—"}</td>
                       <td className={table.num}>{r.daysInMonth}</td>
+                      <td className={table.num}>{fmtRupees(r.hourlyPayable)}</td>
+                      <td className={table.num}>{r.contractPay ? fmtRupees(r.contractPay) : "—"}</td>
                       <td className={table.num}>{fmtRupees(r.payableAmount)}</td>
+                      <td className={table.num}>
+                        {r.teaAmount ? (
+                          <span className="text-red-600">
+                            −{fmtRupees(r.teaAmount)}
+                            <span className="block text-[11px] font-normal text-ink-faint">{r.teaCups} cups × ₹{r.teaRate.toFixed(2)}</span>
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
                       <td className={table.num}><b className="text-brand">{fmtRupees(r.inHand)}</b></td>
                     </tr>
                   );
@@ -201,7 +220,13 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
                   <td className={table.num}><b>{rs(view.pf)}</b></td>
                   <td className={table.num}><b>{rs(view.amount - view.esi - view.pf)}</b></td>
                   <td className={table.num}>{dim}</td>
+                  <td className={table.num}><b>{fmtRupees(Math.round(view.hourly * 100) / 100)}</b></td>
+                  <td className={table.num}><b>{fmtRupees(Math.round(view.contract * 100) / 100)}</b></td>
                   <td className={table.num}><b>{fmtRupees(Math.round(view.payable * 100) / 100)}</b></td>
+                  <td className={table.num}>
+                    <b className="text-red-600">{view.tea ? `−${fmtRupees(Math.round(view.tea * 100) / 100)}` : "—"}</b>
+                    {view.teaCups > 0 && <span className="block text-[11px] text-ink-faint">{view.teaCups} cups</span>}
+                  </td>
                   <td className={table.num}><b className="text-brand">{fmtRupees(Math.round(view.inHand * 100) / 100)}</b></td>
                 </tr>
               </tfoot>

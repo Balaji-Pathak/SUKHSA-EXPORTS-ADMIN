@@ -1,9 +1,11 @@
 import "server-only";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type AttendanceRecord, type Employee, type MonthlyTheka, type PayrollRun } from "@/lib/schema";
-import { calculateMonth, calculateStatutory, countPayDays, minutesToHours } from "@/lib/payroll";
+import { calculateMonth, calculateStatutory, countPayDays, inHandSalary, minutesToHours } from "@/lib/payroll";
 import { monthLabel } from "@/lib/dates";
 import { getRun, STATUS_LABEL } from "./locks";
+import { effectiveTheka, thekaTotals, type ThekaTotal } from "./theka";
+import { teaTotals, type TeaTotal } from "./tea";
 import { COMPANY } from "@/lib/company";
 
 export interface PayrollRow {
@@ -22,6 +24,11 @@ export interface PayrollRow {
   grossPayable: number;
   thekaDeductionAmount: number;
   netPayableHours: number;
+  /** (Working - Theka) hours x rate */
+  hourlyPayable: number;
+  /** Theka (contract) work: pieces x per-piece rate */
+  contractPay: number;
+  /** Net Payable = hourly pay + contract pay */
   payableAmount: number;
   openShifts: number;
   /** PF & ESI (permanent staff with a basic pay; 0 otherwise) */
@@ -33,7 +40,12 @@ export interface PayrollRow {
   pfEsiAmount: number;
   esi: number;
   pf: number;
-  /** Net Payable (₹) - PF - ESI: what the employee is paid */
+  /** Tea taken in the month (cups) and its rate; 0 when none entered */
+  teaCups: number;
+  teaRate: number;
+  /** Tea expense = cups x rate, deducted from the in-hand salary */
+  teaAmount: number;
+  /** Net Payable (₹) - PF - ESI - Tea: what the employee is paid */
   inHand: number;
 }
 
@@ -52,12 +64,16 @@ export async function monthlyPayroll(month: string, category?: "permanent" | "te
  */
 export async function monthlyPayrolls(months: string[], category?: "permanent" | "temporary") {
   const db = await getDb();
-  const [records, theka, runs, allEmployees] = await Promise.all([
+  const [records, theka, runs, allEmployees, entryTotals, tea] = await Promise.all([
     // Large batches: months of attendance arrive in one reply instead of several follow-up round trips.
     db.collection<AttendanceRecord>(COLLECTIONS.attendance).find({ month: { $in: months } }, { projection: { employeeId: 1, calc: 1, month: 1 }, batchSize: 20000 }).toArray(),
     db.collection<MonthlyTheka>(COLLECTIONS.monthlyTheka).find({ month: { $in: months } }).toArray(),
     db.collection<PayrollRun>(COLLECTIONS.payrollRuns).find({ _id: { $in: months } }).toArray(),
     db.collection<Employee>(COLLECTIONS.employees).find(category ? { category } : {}).sort({ empCode: 1 }).toArray(),
+    // Theka entries: contract pay and Theka hours per employee and month
+    thekaTotals({ months }),
+    // Tea expenses (cups x rate) per employee and month: deducted from in-hand
+    teaTotals({ months }),
   ]);
   return months.map((month) =>
     buildPayroll(
@@ -67,17 +83,19 @@ export async function monthlyPayrolls(months: string[], category?: "permanent" |
       theka.filter((t) => t.month === month),
       runs.find((r) => r._id === month) ?? null,
       allEmployees,
+      entryTotals,
+      tea,
     ),
   );
 }
 
-function buildPayroll(month: string, category: "permanent" | "temporary" | undefined, records: AttendanceRecord[], theka: MonthlyTheka[], run: PayrollRun | null, allEmployees: Employee[]) {
+function buildPayroll(month: string, category: "permanent" | "temporary" | undefined, records: AttendanceRecord[], theka: MonthlyTheka[], run: PayrollRun | null, allEmployees: Employee[], entryTotals: Map<string, ThekaTotal>, tea: Map<string, TeaTotal>) {
   const byEmp = new Map<string, AttendanceRecord[]>();
   for (const r of records) byEmp.set(r.employeeId, [...(byEmp.get(r.employeeId) ?? []), r]);
   const thekaBy = new Map(theka.map((t) => [t.employeeId, t.thekaMinutes]));
 
-  // Every active employee, plus inactive ones who worked that month.
-  const employees = allEmployees.filter((e) => e.active || byEmp.has(e._id));
+  // Every active employee, plus inactive ones who worked, did Theka work or have tea that month.
+  const employees = allEmployees.filter((e) => e.active || byEmp.has(e._id) || entryTotals.has(`${e._id}|${month}`) || tea.has(`${e._id}|${month}`));
 
   // A submitted / approved / paid month keeps the rates it was submitted with.
   const frozen = run && ["submitted", "approved", "paid"].includes(run.status);
@@ -87,10 +105,13 @@ function buildPayroll(month: string, category: "permanent" | "temporary" | undef
     const recs = byEmp.get(e._id) ?? [];
     const done = recs.filter((r) => r.calc).map((r) => r.calc!);
     const rate = frozenRates?.[e._id] ?? e.hourlyRate;
-    const m = calculateMonth(month, done, thekaBy.get(e._id) ?? 0, rate);
+    // Theka entries when there are any this month, else the older single Theka number: never both.
+    const th = effectiveTheka(entryTotals.get(`${e._id}|${month}`), thekaBy.get(e._id));
+    const m = calculateMonth(month, done, th.minutes, rate, th.contractPay);
     const basic = e.category === "permanent" ? (frozenBasics?.[e._id] ?? e.basicPay ?? 0) : 0;
     const payDays = countPayDays(done);
     const st = calculateStatutory(month, payDays, basic);
+    const t = tea.get(`${e._id}|${month}`);
     return {
       employeeId: e._id,
       empCode: e.empCode,
@@ -106,6 +127,8 @@ function buildPayroll(month: string, category: "permanent" | "temporary" | undef
       overtimeHours: minutesToHours(m.overtimeMinutes),
       grossPayable: m.grossPayable,
       thekaDeductionAmount: m.thekaDeductionAmount,
+      hourlyPayable: m.hourlyPayable,
+      contractPay: m.contractPay,
       netPayableHours: m.netPayableHours,
       payableAmount: m.payableAmount,
       openShifts: recs.length - done.length,
@@ -116,7 +139,10 @@ function buildPayroll(month: string, category: "permanent" | "temporary" | undef
       pfEsiAmount: st.amount,
       esi: st.esi,
       pf: st.pf,
-      inHand: Math.round((m.payableAmount - st.pf - st.esi) * 100) / 100,
+      teaCups: t?.cups ?? 0,
+      teaRate: t?.rate ?? 0,
+      teaAmount: t?.amount ?? 0,
+      inHand: inHandSalary(m.payableAmount, st.pf, st.esi, t?.amount ?? 0),
     };
   });
 
@@ -128,15 +154,19 @@ function buildPayroll(month: string, category: "permanent" | "temporary" | undef
       presentDays: t.presentDays + r.presentDays,
       thekaHours: round2(t.thekaHours + r.thekaHours),
       normalHours: round2(t.normalHours + r.normalHours),
+      hourlyPayable: round2(t.hourlyPayable + r.hourlyPayable),
+      contractPay: round2(t.contractPay + r.contractPay),
       payableAmount: round2(t.payableAmount + r.payableAmount),
       openShifts: t.openShifts + r.openShifts,
       payDays: t.payDays + r.payDays,
       pfEsiAmount: t.pfEsiAmount + r.pfEsiAmount,
       esi: t.esi + r.esi,
       pf: t.pf + r.pf,
+      teaCups: t.teaCups + r.teaCups,
+      teaAmount: round2(t.teaAmount + r.teaAmount),
       inHand: round2(t.inHand + r.inHand),
     }),
-    { employees: 0, workingHours: 0, presentDays: 0, thekaHours: 0, normalHours: 0, payableAmount: 0, openShifts: 0, payDays: 0, pfEsiAmount: 0, esi: 0, pf: 0, inHand: 0 },
+    { employees: 0, workingHours: 0, presentDays: 0, thekaHours: 0, normalHours: 0, hourlyPayable: 0, contractPay: 0, payableAmount: 0, openShifts: 0, payDays: 0, pfEsiAmount: 0, esi: 0, pf: 0, teaCups: 0, teaAmount: 0, inHand: 0 },
   );
 
   const status = run?.status ?? "draft";
@@ -165,11 +195,11 @@ export function payrollCsv(p: Awaited<ReturnType<typeof monthlyPayroll>>): strin
     const s = String(v ?? "");
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const head = ["Employee ID", "Employee Name", "Department", "Category", "Hourly Rate", "Working Hours", "Present (P)", "Theka Work (H)", "Normal Hours (H)", "Net Payable Hours", "Net Payable", "ESI", "PF", "In-hand"];
+  const head = ["Employee ID", "Employee Name", "Department", "Category", "Attendance Hourly Rate", "Hours Worked", "Present (P)", "Theka Work (H)", "Total Working Hours (H)", "Net Payable Hours", "Hourly Pay", "Contract Pay", "Net Payable", "ESI", "PF", "Tea Cups", "Tea Rate (per cup)", "Tea Expense", "In-hand"];
   const lines = p.rows.map((r) =>
-    [r.empCode, r.name, r.department, r.category, r.hourlyRate, r.workingHours, r.presentDays, r.thekaHours, r.normalHours, r.netPayableHours, r.payableAmount, r.esi, r.pf, r.inHand].map(esc).join(","),
+    [r.empCode, r.name, r.department, r.category, r.hourlyRate, r.workingHours, r.presentDays, r.thekaHours, r.normalHours, r.netPayableHours, r.hourlyPayable, r.contractPay, r.payableAmount, r.esi, r.pf, r.teaCups || "", r.teaCups ? r.teaRate : "", r.teaAmount || "", r.inHand].map(esc).join(","),
   );
   const t = p.totals;
-  lines.push(["TOTAL", `${t.employees} Staff`, "", "", "", t.workingHours, t.presentDays, t.thekaHours, t.normalHours, "", t.payableAmount, t.esi, t.pf, t.inHand].map(esc).join(","));
+  lines.push(["TOTAL", `${t.employees} Staff`, "", "", "", t.workingHours, t.presentDays, t.thekaHours, t.normalHours, "", t.hourlyPayable, t.contractPay, t.payableAmount, t.esi, t.pf, t.teaCups, "", t.teaAmount, t.inHand].map(esc).join(","));
   return "﻿" + [`${COMPANY.name} payroll,${esc(p.label)},${esc(p.run.statusLabel)}`, "", head.join(","), ...lines].join("\r\n");
 }

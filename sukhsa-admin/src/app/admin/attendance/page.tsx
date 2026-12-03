@@ -12,6 +12,7 @@ import { AttendanceSheets } from "@/components/admin/MonthSheets";
 import { googleStatus } from "@/lib/services/google";
 import { monthSheets } from "@/lib/sheets/google-sync";
 import { pageTitle } from "@/lib/company";
+import { thekaByDay } from "@/lib/services/theka";
 
 export const metadata: Metadata = { title: pageTitle("Attendance", " Admin") };
 
@@ -23,21 +24,23 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
   const status = sp.status && sp.status in STATUSES ? (sp.status as keyof typeof STATUSES) : undefined;
   // "Open shifts" from the Overview alert look across all months.
   const month = isValidMonth(sp.month) ? sp.month : status === "open" ? undefined : currentMonthIST();
-  const [records, employees, lock, google, sheets] = await Promise.all([
+  const [records, employees, lock, google, sheets, dayTheka] = await Promise.all([
     listAttendance({ month, employeeId: sp.employeeId || undefined, status }),
     listEmployees({}),
     month ? getLock(month) : Promise.resolve(null),
     googleStatus(),
     monthSheets(month ?? currentMonthIST()),
+    thekaByDay({ month }),
   ]);
+  const thekaOf = (r: { employeeId: string; date: string }) => dayTheka.get(`${r.employeeId}|${r.date}`) ?? 0;
   const iso = (l: { url: string; syncedAt: Date } | null) => (l ? { url: l.url, syncedAt: new Date(l.syncedAt).toISOString() } : null);
   const names = new Map(employees.map((e) => [e._id, e.name]));
   const pickerMonth = month ?? currentMonthIST();
   const today = todayIST();
 
   const totals = records.reduce(
-    (t, r) => ({ net: t.net + (r.calc?.netMinutes ?? 0), p: t.p + (r.calc?.presentDays ?? 0), h: t.h + (r.calc?.hMinutes ?? 0) }),
-    { net: 0, p: 0, h: 0 },
+    (t, r) => ({ net: t.net + (r.calc?.netMinutes ?? 0), p: t.p + (r.calc?.presentDays ?? 0), h: t.h + (r.calc?.hMinutes ?? 0), th: t.th + thekaOf(r) }),
+    { net: 0, p: 0, h: 0, th: 0 },
   );
 
   return (
@@ -105,7 +108,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
           <EmptyState icon={CalendarCheck} title="No attendance records">Nothing matches this month and filter.</EmptyState>
         ) : (
           <div className={table.wrap}>
-            <table className={`${table.table} min-w-[900px]`}>
+            <table className={`${table.table} min-w-[1060px]`}>
               <thead>
                 <tr>
                   <th className={table.th}>Date</th>
@@ -117,7 +120,9 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
                   <th className={table.thNum}>Break</th>
                   <th className={table.thNum}>Net</th>
                   <th className={table.thNum}>P</th>
-                  <th className={table.thNum}>H</th>
+                  <th className={table.thNum} title="Total Working Hours (H): overtime + short-day and Sunday hours">Total (H)</th>
+                  <th className={table.thNum} title="Theka hours recorded for the day (Theka work page)">Theka</th>
+                  <th className={table.thNum} title="Net − Theka: paid by the hour">Normal hrs</th>
                   <th className={table.th}>Status</th>
                   <th className={table.th} />
                 </tr>
@@ -143,6 +148,8 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
                       <td className={table.num}><b>{r.calc ? fmtMinutes(r.calc.netMinutes) : "—"}</b></td>
                       <td className={table.num}>{r.calc?.presentDays ?? "—"}</td>
                       <td className={table.num}>{r.calc ? fmtMinutes(r.calc.hMinutes) : "—"}</td>
+                      <td className={table.num}>{thekaOf(r) ? <span className="text-red-600">{fmtMinutes(thekaOf(r))}</span> : "—"}</td>
+                      <td className={table.num}>{r.calc ? fmtMinutes(Math.max(0, r.calc.netMinutes - thekaOf(r))) : "—"}</td>
                       <td className={table.td}>
                         {r.status === "open" ? <Badge tone="blue">Open</Badge> : r.status === "completed" ? <Badge tone="green">Present</Badge> : <Badge tone="amber">Short</Badge>}
                       </td>
@@ -162,6 +169,8 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
                   <td className={table.num}>{fmtMinutes(totals.net)}</td>
                   <td className={table.num}>{totals.p}</td>
                   <td className={table.num}>{fmtMinutes(totals.h)}</td>
+                  <td className={table.num}>{totals.th ? fmtMinutes(totals.th) : "—"}</td>
+                  <td className={table.num}>{fmtMinutes(Math.max(0, totals.net - totals.th))}</td>
                   <td className={table.td} colSpan={2} />
                 </tr>
               </tfoot>

@@ -18,8 +18,12 @@ export function PageHeader({ title, subtitle, actions }: { title: string; subtit
   );
 }
 
+/**
+ * min-w-0: inside a grid or flex row a card may shrink to the space it has, so a wide table scrolls inside the card
+ * (its table.wrap) instead of stretching the card and the page off screen.
+ */
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <div className={`rounded-2xl border border-line bg-surface shadow-soft ${className}`}>{children}</div>;
+  return <div className={`min-w-0 rounded-2xl border border-line bg-surface shadow-soft ${className}`}>{children}</div>;
 }
 
 export function CardHeader({ title, action }: { title: string; action?: ReactNode }) {

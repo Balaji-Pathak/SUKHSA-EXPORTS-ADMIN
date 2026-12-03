@@ -6,6 +6,7 @@ import { ApiError } from "@/lib/api/errors";
 import { getEmployee, listDepartments } from "@/lib/services/employees";
 import { employeeSheet } from "@/lib/services/employee-sheet";
 import { FROZEN, allRuns } from "@/lib/services/locks";
+import { TEA_RATE_PER_CUP } from "@/lib/payroll";
 import { listAudit } from "@/lib/services/audit";
 import { fmtRate, fmtRupees, isValidMonth, monthLabel } from "@/lib/dates";
 import { Badge, Card, CardHeader, EmptyState, MonthPicker, StatCard, btn, table } from "@/components/ui/ui";
@@ -29,6 +30,7 @@ async function load(id: string, month: string | undefined) {
       listAudit({ entity: "employee", entityId: id, limit: 20 }),
       listAudit({ entity: "theka", entityId: id, limit: 20 }),
       allRuns(),
+      listAudit({ entity: "tea", entityId: id, limit: 20 }),
     ]);
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) notFound();
@@ -41,18 +43,19 @@ const h2 = (n: number | null) => (n === null ? "—" : `${n.toFixed(2)}h`);
 export default async function EmployeePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ month?: string }> }) {
   const { id } = await params;
   const sp = await searchParams;
-  const [e, sheet, departments, history, thekaHistory, runs] = await load(id, isValidMonth(sp.month) ? sp.month : undefined);
+  const [e, sheet, departments, history, thekaHistory, runs, teaHistory] = await load(id, isValidMonth(sp.month) ? sp.month : undefined);
   const month = sheet.month ?? new Date().toISOString().slice(0, 7);
   const run = runs.find((r) => r._id === month) ?? null;
   const lock = run && FROZEN.includes(run.status) ? run : null;
   const m = sheet.summary;
   const notes = (run?.remarks ?? []).filter((r) => r.employeeId === id && r.status === "open");
   const totalRecords = sheet.months.reduce((s, x) => s + x.entries, 0);
-  const changes = [...history, ...thekaHistory].sort((a, b) => +new Date(b.at) - +new Date(a.at)).slice(0, 20);
+  const changes = [...history, ...thekaHistory, ...teaHistory].sort((a, b) => +new Date(b.at) - +new Date(a.at)).slice(0, 20);
 
   // The employee's Google Sheet (one spreadsheet: Summary + a tab per month) and which months it has.
-  const gs = (e as { sheets?: { googleUrl?: string; googleTabs?: Record<string, number> } }).sheets;
-  const gSheet = { url: gs?.googleUrl ?? null, tabs: gs?.googleTabs ?? {} };
+  const gs = (e as { sheets?: { googleUrl?: string; googleTabs?: Record<string, number>; googleSyncedAt?: Date } }).sheets;
+  const gSheet = { url: gs?.googleUrl ?? null, tabs: gs?.googleTabs ?? {}, syncedAt: gs?.googleSyncedAt ? new Date(gs.googleSyncedAt) : null };
+  const syncedText = gSheet.syncedAt ? gSheet.syncedAt.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }) : null;
 
   return (
     <div className="animate-rise space-y-6">
@@ -69,10 +72,10 @@ export default async function EmployeePage({ params, searchParams }: { params: P
             </div>
             <h1 className="text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">{e.name}</h1>
             <p className="mt-1 text-ink-soft">
-              {e.empCode} · {e.department || "No department"} · Rate <b className="text-ink">₹{fmtRate(e.hourlyRate)}/hr</b> · {e.breakMinutes} min break
+              {e.empCode} · {e.department || "No department"} · Attendance hourly rate <b className="text-ink">₹{fmtRate(e.hourlyRate)}/hr</b> · {e.breakMinutes} min break
             </p>
             <p className="mt-2 text-xs text-ink-faint">
-              8h+ Mon–Sat = 1 Present (P) · under 8h, overtime beyond 8h and Sundays = Normal Hours (H) · Net Payable = (Working − Theka) × Rate
+              8h+ Mon–Sat = 1 Present (P) · Total Working Hours (H) = overtime beyond 8h + hours on short days and Sundays · Attendance pay = (Hours worked − Theka) × Attendance hourly rate · Net Payable = Attendance pay + Contract pay
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -95,11 +98,12 @@ export default async function EmployeePage({ params, searchParams }: { params: P
                 <tr>
                   <th className={table.th}>Month</th>
                   <th className={table.thNum}>Present (P)</th>
-                  <th className={table.thNum}>Working hrs</th>
-                  <th className={table.thNum}>Overtime</th>
+                  <th className={table.thNum}>Hours worked</th>
                   <th className={table.thNum}>Theka</th>
-                  <th className={table.thNum}>Net normal (H)</th>
+                  <th className={table.thNum} title="Overtime + hours on short days and Sundays, after Theka">Total working hrs (H)</th>
+                  <th className={table.thNum}>Contract pay</th>
                   <th className={table.thNum}>Net payable</th>
+                  <th className={table.thNum} title="Tea cups × ₹2.50 (deducted in Payroll)">Tea</th>
                   <th className={table.th}>Google Sheet</th>
                   <th className={table.th} />
                 </tr>
@@ -113,10 +117,11 @@ export default async function EmployeePage({ params, searchParams }: { params: P
                     </td>
                     <td className={table.num}>{s.presentDays}</td>
                     <td className={table.num}>{h2(s.workingHours)}</td>
-                    <td className={table.num}>{h2(s.overtimeHours)}</td>
                     <td className={table.num}>{s.thekaHours ? `−${s.thekaHours.toFixed(2)}h` : "—"}</td>
                     <td className={table.num}>{h2(s.normalHours)}</td>
+                    <td className={table.num}>{s.contractPay ? fmtRupees(s.contractPay) : "—"}</td>
                     <td className={table.num}><b>{fmtRupees(s.payableAmount)}</b></td>
+                    <td className={table.num}>{s.teaAmount ? <span title={`${s.teaCups} cups × ₹${s.teaRate.toFixed(2)}`}>{s.teaCups} cups · {fmtRupees(s.teaAmount)}</span> : "—"}</td>
                     <td className={table.td}>
                       {gSheet.url && gSheet.tabs[s.month] !== undefined ? (
                         <a href={openSheetHref(`${gSheet.url}#gid=${gSheet.tabs[s.month]}`)} target="_blank" rel="noreferrer" className={`${btn.ghost} text-brand`}>
@@ -170,9 +175,12 @@ export default async function EmployeePage({ params, searchParams }: { params: P
             <FileSpreadsheet className="size-4" /> Excel
           </a>
           {gSheet.url ? (
-            <a href={openSheetHref(gSheet.url)} target="_blank" rel="noreferrer" className={btn.secondary} title="The employee's Google Sheet: Summary of all months + a tab per month">
-              <ExternalLink className="size-4" /> Google Sheet
-            </a>
+            <>
+              <a href={openSheetHref(gSheet.url)} target="_blank" rel="noreferrer" className={btn.secondary} title={`The employee's Google Sheet: Summary of all months + a tab per month${syncedText ? ` · last updated ${syncedText}` : ""}`}>
+                <ExternalLink className="size-4" /> Google Sheet
+              </a>
+              <BuildEmployeeSheet employeeId={id} label="Update sheet" compact={false} />
+            </>
           ) : (
             sheet.months.length > 0 && <BuildEmployeeSheet employeeId={id} label="Build Google Sheet" compact={false} />
           )}
@@ -188,20 +196,26 @@ export default async function EmployeePage({ params, searchParams }: { params: P
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <StatCard icon={CalendarCheck} label="Present (P)" value={m?.presentDays ?? 0} tone="accent" />
-        <StatCard icon={Clock} label="Total working" value={`${(m?.workingHours ?? 0).toFixed(2)}h`} tone="ink" />
+        <StatCard icon={Clock} label="Hours worked" value={`${(m?.workingHours ?? 0).toFixed(2)}h`} tone="ink" />
         <StatCard icon={Timer} label="Theka working" value={m?.thekaHours ? `−${m.thekaHours.toFixed(2)}h` : "0.00h"} tone="red" />
-        <StatCard icon={Hourglass} label="Net normal (H)" value={`${(m?.normalHours ?? 0).toFixed(2)}h`} tone="accent" />
-        <StatCard icon={IndianRupee} label="Net payable" value={fmtRupees(m?.payableAmount ?? 0)} hint={`${(m?.payableHours ?? 0).toFixed(2)}h × ₹${fmtRate(e.hourlyRate)}`} />
+        <StatCard icon={Hourglass} label="Total working hrs (H)" value={`${(m?.normalHours ?? 0).toFixed(2)}h`} tone="accent" />
+        <StatCard icon={IndianRupee} label="Net payable" value={fmtRupees(m?.payableAmount ?? 0)} hint={`${(m?.payableHours ?? 0).toFixed(2)}h × ₹${fmtRate(e.hourlyRate)} attendance rate${m?.contractPay ? ` + ${fmtRupees(m.contractPay)} contract` : ""}`} />
       </div>
 
-      <div className="grid gap-6 2xl:grid-cols-[1fr_340px]">
+      <div className="grid grid-cols-1 gap-6 2xl:grid-cols-[minmax(0,1fr)_340px]">
         <Card>
           <CardHeader title="Day sheet" action={<Link href={`/admin/attendance?month=${month}&employeeId=${id}`} className="text-xs font-semibold text-brand">Fill attendance</Link>} />
+          {sheet.undatedThekaHours > 0 && (
+            <div className="border-b border-line bg-amber-50 px-5 py-2.5 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
+              <b>{sheet.undatedThekaHours.toFixed(2)}h of Theka</b> was entered for the whole month (not on a date), so it isn&apos;t on any day below. It is included in the month&apos;s Theka total and payroll.{" "}
+              <Link href={`/admin/theka?month=${month}&employee=${id}`} className="font-semibold underline">See Theka work</Link>
+            </div>
+          )}
           {sheet.days.length === 0 ? (
             <EmptyState icon={CalendarCheck} title={`No attendance in ${monthLabel(month)}`} />
           ) : (
             <div className={table.wrap}>
-              <table className={`${table.table} min-w-[980px]`}>
+              <table className={`${table.table} min-w-[1100px]`}>
                 <thead>
                   <tr>
                     <th className={table.th}>Date</th>
@@ -209,11 +223,12 @@ export default async function EmployeePage({ params, searchParams }: { params: P
                     <th className={table.th}>In</th>
                     <th className={table.th}>Out</th>
                     <th className={table.thNum}>Away</th>
-                    <th className={table.thNum}>Working</th>
+                    <th className={table.thNum} title="In to Out, minus away time and break">Hours worked</th>
                     <th className={table.thNum}>P</th>
-                    <th className={table.thNum}>OT</th>
-                    <th className={table.thNum}>Normal (H)</th>
-                    <th className={table.thNum}>Payable</th>
+                    <th className={table.thNum} title="Overtime beyond 8h + hours on short days and Sundays">Total working hrs (H)</th>
+                    <th className={table.thNum} title="Theka hours recorded for this day on the Theka work page">Theka</th>
+                    <th className={table.thNum} title="Worked hours − Theka hours: paid by the hour">Normal hrs (after Theka)</th>
+                    <th className={table.thNum} title="Normal hrs (after Theka) × rate">Payable</th>
                     <th className={table.th}>Status</th>
                     <th className={table.th} />
                   </tr>
@@ -228,8 +243,9 @@ export default async function EmployeePage({ params, searchParams }: { params: P
                       <td className={table.num}>{d.awayMinutes}m</td>
                       <td className={table.num}><b>{h2(d.workingHours)}</b></td>
                       <td className={table.num}>{d.present ?? "—"}</td>
-                      <td className={table.num}>{h2(d.overtimeHours)}</td>
                       <td className={`${table.num} ${d.normalHours ? "text-accent" : ""}`}>{h2(d.normalHours)}</td>
+                      <td className={`${table.num} ${d.thekaHours ? "text-red-600" : ""}`}>{d.thekaHours ? `−${d.thekaHours.toFixed(2)}h` : "—"}</td>
+                      <td className={table.num}>{h2(d.paidHours)}</td>
                       <td className={table.num}>{d.payable === null ? "—" : fmtRupees(d.payable)}</td>
                       <td className={table.td}>
                         {d.status === "on_duty" || d.status === "open" ? <Badge tone="blue">Inside</Badge> : d.present ? <Badge tone="green">Done</Badge> : <Badge tone="amber">Short</Badge>}
@@ -246,27 +262,49 @@ export default async function EmployeePage({ params, searchParams }: { params: P
                       <td className={table.tdStrong} colSpan={5}>TOTAL (Before Theka)</td>
                       <td className={table.num}><b>{h2(m.workingHours)}</b></td>
                       <td className={table.num}>{m.presentDays}</td>
-                      <td className={table.num}>{h2(m.overtimeHours)}</td>
                       <td className={table.num}>{h2(m.grossNormalHours)}</td>
+                      <td className={table.td} colSpan={2} />
                       <td className={table.num}>{fmtRupees(m.grossPayable)}</td>
                       <td className={table.td} colSpan={2} />
                     </tr>
                     <tr className="bg-surface-2/60 text-red-600">
                       <td className={table.td} colSpan={5}><span className="text-red-600">Less: Theka Work (H)</span></td>
                       <td className={`${table.num} !text-red-600`}>−{m.thekaHours.toFixed(2)}h</td>
-                      <td className={table.td} colSpan={2} />
+                      <td className={table.td} />
                       <td className={`${table.num} !text-red-600`}>−{m.thekaHours.toFixed(2)}h</td>
+                      <td className={`${table.num} !text-red-600`} title="Day entries and whole-month entries together">−{m.thekaHours.toFixed(2)}h</td>
+                      <td className={table.td} />
                       <td className={`${table.num} !text-red-600`}>−{fmtRupees(m.thekaDeductionAmount)}</td>
                       <td className={table.td} colSpan={2} />
                     </tr>
+                    {m.contractPay > 0 && (
+                      <tr className="bg-surface-2/60">
+                        <td className={table.td} colSpan={5}>
+                          Add: Contract pay (Theka work: pieces × rate) ·{" "}
+                          <Link href={`/admin/theka?month=${month}&employee=${id}`} className="font-semibold text-brand">see entries</Link>
+                        </td>
+                        <td className={table.td} colSpan={5} />
+                        <td className={table.num}>+{fmtRupees(m.contractPay)}</td>
+                        <td className={table.td} colSpan={2} />
+                      </tr>
+                    )}
                     <tr className="bg-brand-soft/60">
                       <td className={table.tdStrong} colSpan={5}>NET PAYABLE (After Theka)</td>
                       <td className={table.num}><b>{h2(m.payableHours)}</b></td>
                       <td className={table.num}><b>{m.presentDays}</b></td>
-                      <td className={table.num}>{h2(m.overtimeHours)}</td>
                       <td className={table.num}><b>{h2(m.normalHours)}</b></td>
+                      <td className={table.td} />
+                      <td className={table.num}><b>{h2(m.payableHours)}</b></td>
                       <td className={table.num}><b>{fmtRupees(m.payableAmount)}</b></td>
                       <td className={table.td} colSpan={2} />
+                    </tr>
+                    <tr>
+                      <td className={`${table.td} text-xs`} colSpan={10}>
+                        Tea: <b className="text-ink">{m.teaCups} cups</b> × ₹{(m.teaRate || TEA_RATE_PER_CUP).toFixed(2)} ={" "}
+                        <b className="text-ink">{fmtRupees(m.teaAmount)}</b>
+                        <span className="ml-1 text-ink-faint">· enter cups in Fill attendance · deducted in <Link href={`/admin/payroll?month=${month}`} className="font-semibold text-brand">Payroll</Link> with PF and ESI</span>
+                      </td>
+                      <td className={table.td} colSpan={3} />
                     </tr>
                   </tfoot>
                 )}

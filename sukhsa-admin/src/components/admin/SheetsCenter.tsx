@@ -398,8 +398,8 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
         ) : (
           <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-surface-2 px-4 py-3 text-sm">
-              <span className="flex items-center gap-2">
-                <CheckCircle2 className="size-4 text-brand" /> Connected as <b className="text-ink">{google.email}</b> <span className="text-ink-faint">since {when(google.connectedAt)}</span>
+              <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                <CheckCircle2 className="size-4 shrink-0 text-brand" /> Connected as <b className="break-all text-ink">{google.email}</b> <span className="text-ink-faint">since {when(google.connectedAt)}</span>
               </span>
               <div className="flex flex-wrap gap-2">
                 <button type="button" disabled={!!busy} onClick={syncEverything} className={btn.primary}>
@@ -479,12 +479,12 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
                 {(["permanent", "temporary"] as const).map((c) => {
                   const m = masters[c];
                   return (
-                    <div key={c} className="flex items-center justify-between gap-3 rounded-xl border border-line px-4 py-3">
+                    <div key={c} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-line px-4 py-3">
                       <div className="min-w-0">
                         <div className="font-semibold text-ink">{COMPANY.category[c]}</div>
                         <div className="text-xs text-ink-faint">{m ? `Updated ${when(m.syncedAt)}` : "Not created yet"}</div>
                       </div>
-                      <div className="flex shrink-0 gap-2">
+                      <div className="flex flex-wrap gap-2">
                         {m && <a href={openSheetHref(m.url)} target="_blank" rel="noreferrer" className={btn.secondary}><ExternalLink className="size-4" /> Open</a>}
                         <button type="button" disabled={!!busy} onClick={() =>
                             run(c, async () => {

@@ -21,4 +21,4 @@ export const GET = withAuth(STAFF_READ_ROLES, async (req) => {
 });
 
 /** POST /api/v1/work  { employeeId, task, quantity?, date }  -> a supervisor plans work for any employee, today or ahead */
-export const POST = withAuth(["supervisor"], async (req, _ctx, actor) => workView(await assignWork(parse(assignInput, await readJson(req)), actor)));
+export const POST = withAuth(STAFF_READ_ROLES, async (req, _ctx, actor) => workView(await assignWork(parse(assignInput, await readJson(req)), actor)));

@@ -1,4 +1,5 @@
 import "server-only";
+import { after } from "next/server";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type Employee, type User } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
@@ -428,6 +429,29 @@ export async function syncEmployee(employeeId: string, actor: Actor, opts: { for
   );
   if (res.created) await logChange(actor, { action: "sheets.sync", entity: "employee", entityId: employeeId, changes: { sheet: { from: null, to: wb.title } } });
   return { skipped: false as const, ...res, title: wb.title, tabs: wb.tabs.length };
+}
+
+/**
+ * After a save (attendance, Fill attendance, Theka, tea): rebuild the employee's Google Sheet in the background,
+ * once the reply has been sent, so it always shows the panel's numbers. Only when the employee already has a sheet
+ * and Google is connected; a sheet with edits typed in Google that aren't pulled yet is left alone (never overwritten).
+ */
+export function refreshEmployeeSheetLater(employeeIds: (string | null | undefined)[], actor: Actor) {
+  const ids = [...new Set(employeeIds.filter((x): x is string => !!x))];
+  if (!ids.length) return;
+  after(async () => {
+    if (!(await connectedEmail())) return;
+    for (const id of ids) {
+      try {
+        const { id: sheetId } = await employeeSheetId(id);
+        if (!sheetId) continue;
+        const r = await syncEmployee(id, actor);
+        if (r.skipped) console.info(`[sheets] ${id}: sheet not refreshed, it has ${r.pending} edit(s) to pull first`);
+      } catch (e) {
+        console.error(`[sheets] auto-refresh of ${id} failed:`, e);
+      }
+    }
+  });
 }
 
 interface Permission {

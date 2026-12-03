@@ -2,36 +2,50 @@ import "server-only";
 import { ObjectId } from "mongodb";
 import { z } from "zod";
 import { getDb } from "@/lib/mongodb";
-import { COLLECTIONS, INDEXES, type Employee, type User, type WorkTask } from "@/lib/schema";
+import { COLLECTIONS, INDEXES, type Employee, type User, type WorkProgressEvent, type WorkTask } from "@/lib/schema";
+import { MAX_PIECES, PROGRESS_LABEL, pendingPieces, progressOf, resolveProgress, type WorkProgress } from "@/lib/work-progress";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { DATE_RE, todayIST } from "@/lib/dates";
 import { diff, logChange } from "./audit";
 
 /**
  * Work allotment: a simple production plan.
- *   Any supervisor gives any active employee work (a free-text description, e.g. "Cutting Loha – 10 Pieces")
+ *   Any supervisor (or Admin / the CEO, from the work dashboard) gives any active employee work (a free-text description, e.g. "Cutting Loha – 10 Pieces")
  *   for a date: today or any day ahead.
  *   No times. An employee can have several pieces of work on the same day.
  *   Any supervisor, Admin or the CEO can mark it done (with a remark), edit or delete it.
  *   Older records (work type + quantity) show as "type – quantity" and move to the description when edited.
+ * Completion: Not started / Partially done (pieces done out of the allotted total) / Done. Admin and the CEO update it
+ * as work progresses; marking done fills all pieces. Every change is kept on the record (progressHistory).
  * Separate from attendance and payroll: nothing here changes hours or pay.
  */
 
 const date = z.string().regex(DATE_RE, "Choose a date");
 const description = z.string({ message: "Write the work description" }).trim().min(2, "Write the work description").max(300, "Work description is too long");
 
+const totalPieces = z.coerce.number({ message: "Total pieces must be a number" }).int("Total pieces must be a whole number").min(1, "Total pieces must be 1 or more").max(MAX_PIECES).nullable();
+
 export const assignInput = z.object({
   employeeId: z.string().min(1, "Choose an employee"),
   description,
   date,
+  /** Allotted quantity in pieces (optional) */
+  totalPieces: totalPieces.optional(),
 });
 
 export const workPatch = z.object({
+  /** Give the work to another employee (e.g. the one assigned is absent). Not for work already done. */
+  employeeId: z.string().min(1, "Choose an employee").optional(),
   description: description.optional(),
   date: date.optional(),
   /** "planned" reopens done work. */
   status: z.enum(["planned", "done"]).optional(),
   remark: z.string().trim().max(500).nullable().optional(),
+  /** Allotted quantity (null clears it) */
+  totalPieces: totalPieces.optional(),
+  /** Completion (Admin / CEO): not started, partially done (with completedPieces), done */
+  progress: z.enum(["not_started", "partial", "done"]).optional(),
+  completedPieces: z.coerce.number({ message: "Pieces done must be a number" }).int("Pieces done must be a whole number").min(0, "Pieces done can't be negative").max(MAX_PIECES).optional(),
 });
 
 export const doneInput = z.object({ remark: z.string().trim().min(1, "Write a remark").max(500) });
@@ -83,7 +97,7 @@ function canChange(_t: WorkTask, actor: Actor) {
 export const descriptionOf = (t: Pick<WorkTask, "description" | "task" | "quantity">) => t.description?.trim() || [t.task, t.quantity].filter(Boolean).join(" – ");
 
 export async function assignWork(input: z.infer<typeof assignInput>, actor: Actor) {
-  if (actor.role !== "supervisor") throw new ApiError(403, "Only supervisors allot work");
+  if (actor.role !== "supervisor" && !ADMINS.has(actor.role)) throw new ApiError(403, "Only supervisors, Admin or the CEO allot work");
   checkDate(input.date, actor);
   const db = await getDb();
   const emp = await db.collection<Employee>(COLLECTIONS.employees).findOne({ _id: input.employeeId, active: true });
@@ -100,13 +114,17 @@ export async function assignWork(input: z.infer<typeof assignInput>, actor: Acto
     status: "planned",
     doneAt: null,
     remark: null,
+    totalPieces: input.totalPieces ?? null,
+    completedPieces: 0,
+    progress: "not_started",
+    progressHistory: [],
     createdBy: actor.email,
     createdAt: now,
     updatedAt: now,
   };
   const res = await (await col()).insertOne(doc);
   doc._id = res.insertedId;
-  await logChange(actor, { action: "work.assign", entity: "work", entityId: String(doc._id), changes: diff(null, { employee: emp.empCode, work: doc.description, date: doc.date }) });
+  await logChange(actor, { action: "work.assign", entity: "work", entityId: String(doc._id), changes: diff(null, { employee: emp.empCode, work: doc.description, date: doc.date, ...(doc.totalPieces ? { "total pieces": doc.totalPieces } : {}) }) });
   return doc;
 }
 
@@ -123,16 +141,52 @@ export async function updateWork(id: string, patch: z.infer<typeof workPatch>, a
     checkDate(patch.date, actor);
     set.date = patch.date;
   }
+  if (patch.employeeId !== undefined && patch.employeeId !== t.employeeId) {
+    const doneAfter = patch.status ? patch.status === "done" : t.status === "done";
+    if (doneAfter) throw new ApiError(400, "Done work can't be moved to another employee");
+    const db = await getDb();
+    const emp = await db.collection<Employee>(COLLECTIONS.employees).findOne({ _id: patch.employeeId, active: true });
+    if (!emp) throw new ApiError(404, "This employee is not active");
+    Object.assign(set, { employeeId: emp._id, empCode: emp.empCode, employeeName: emp.name });
+  }
   if (patch.remark !== undefined) set.remark = patch.remark || null;
-  if (patch.status === "planned" && t.status === "done") Object.assign(set, { status: "planned", doneAt: null });
-  if (patch.status === "done" && t.status !== "done") Object.assign(set, { status: "done", doneAt: new Date() });
-  await tasks.updateOne({ _id: t._id }, legacy ? { $set: set, $unset: { task: "", quantity: "" } } : { $set: set });
-  const after = { ...t, ...set };
+
+  // Completion: progress, pieces done and the allotted total are checked together (see lib/work-progress).
+  if ((patch.progress !== undefined || patch.completedPieces !== undefined) && !ADMINS.has(actor.role)) {
+    throw new ApiError(403, "Only Admin or the CEO can update how much of the work is done");
+  }
+  const was = progressOf(t);
+  const wasDone = t.completedPieces ?? (was === "done" ? (t.totalPieces ?? 0) : 0);
+  const total = patch.totalPieces !== undefined ? patch.totalPieces : (t.totalPieces ?? null);
+  const target: WorkProgress =
+    patch.progress ?? (patch.status === "done" ? "done" : patch.status === "planned" && t.status === "done" ? "not_started" : was);
+  const touched = patch.progress !== undefined || patch.completedPieces !== undefined || patch.status !== undefined || total !== (t.totalPieces ?? null);
+  let history: WorkProgressEvent | null = null;
+  if (touched) {
+    const r = resolveProgress(target, patch.completedPieces ?? wasDone, total);
+    if (!r.ok) throw new ApiError(400, r.error);
+    Object.assign(set, { totalPieces: total, completedPieces: r.completedPieces, progress: r.progress });
+    if (r.progress === "done" && t.status !== "done") Object.assign(set, { status: "done", doneAt: new Date() });
+    if (r.progress !== "done" && t.status === "done") Object.assign(set, { status: "planned", doneAt: null });
+    if (r.progress !== was || r.completedPieces !== wasDone || total !== (t.totalPieces ?? null)) {
+      history = { at: new Date(), by: actor.email, byName: await personName(actor), progress: r.progress, completedPieces: r.completedPieces, totalPieces: total, remark: patch.remark ?? t.remark ?? null };
+    }
+  }
+  const doneAfter = (set.status ?? t.status) === "done";
+  if (set.employeeId && doneAfter) throw new ApiError(400, "Done work can't be moved to another employee");
+
+  const update: Record<string, unknown> = { $set: set };
+  if (legacy) update.$unset = { task: "", quantity: "" };
+  if (history) update.$push = { progressHistory: history };
+  await tasks.updateOne({ _id: t._id }, update);
+  const after = { ...t, ...set, progressHistory: [...(t.progressHistory ?? []), ...(history ? [history] : [])] };
   if (legacy) {
     delete after.task;
     delete after.quantity;
   }
-  await logChange(actor, { action: "work.update", entity: "work", entityId: id, changes: diff({ ...t, description: descriptionOf(t) }, after) });
+  const { progressHistory: _h1, ...beforeLog } = { ...t, description: descriptionOf(t) };
+  const { progressHistory: _h2, ...afterLog } = after;
+  await logChange(actor, { action: history ? "work.progress" : "work.update", entity: "work", entityId: id, changes: diff(beforeLog, afterLog) });
   return after;
 }
 
@@ -142,10 +196,13 @@ export async function markDone(id: string, input: z.infer<typeof doneInput>, act
   if (!t) throw notFound("Work");
   canChange(t, actor);
   if (t.status === "done") throw new ApiError(409, "This work is already marked done");
-  const set = { status: "done" as const, doneAt: new Date(), remark: input.remark, updatedAt: new Date(), updatedBy: actor.email };
-  await tasks.updateOne({ _id: t._id }, { $set: set });
+  // Done = every allotted piece finished.
+  const completedPieces = t.totalPieces ?? t.completedPieces ?? 0;
+  const set = { status: "done" as const, progress: "done" as const, completedPieces, doneAt: new Date(), remark: input.remark, updatedAt: new Date(), updatedBy: actor.email };
+  const history: WorkProgressEvent = { at: new Date(), by: actor.email, byName: await personName(actor), progress: "done", completedPieces, totalPieces: t.totalPieces ?? null, remark: input.remark };
+  await tasks.updateOne({ _id: t._id }, { $set: set, $push: { progressHistory: history } });
   await logChange(actor, { action: "work.done", entity: "work", entityId: id, changes: diff({ status: t.status }, { status: "done", remark: input.remark }) });
-  return { ...t, ...set };
+  return { ...t, ...set, progressHistory: [...(t.progressHistory ?? []), history] };
 }
 
 export async function deleteWork(id: string, actor: Actor) {
@@ -194,6 +251,20 @@ export function workView(t: WorkTask) {
     date: t.date,
     status: t.status === "done" ? ("done" as const) : ("planned" as const),
     remark: t.remark ?? null,
+    /** Completion and pieces: done / allotted, and what is still pending (null when no total was given) */
+    progress: progressOf(t),
+    progressLabel: PROGRESS_LABEL[progressOf(t)],
+    totalPieces: t.totalPieces ?? null,
+    completedPieces: progressOf(t) === "done" ? (t.completedPieces ?? t.totalPieces ?? 0) : (t.completedPieces ?? 0),
+    pendingPieces: pendingPieces(progressOf(t) === "done" ? (t.totalPieces ?? 0) : (t.completedPieces ?? 0), t.totalPieces ?? null),
+    history: (t.progressHistory ?? []).map((h) => ({
+      at: (h.at instanceof Date ? h.at : new Date(h.at)).toISOString(),
+      byName: h.byName,
+      progress: h.progress,
+      completedPieces: h.completedPieces,
+      totalPieces: h.totalPieces,
+      remark: h.remark,
+    })),
     /** When the supervisor gave the work (ISO) */
     assignedAt: (t.createdAt instanceof Date ? t.createdAt : new Date(t.createdAt)).toISOString(),
   };

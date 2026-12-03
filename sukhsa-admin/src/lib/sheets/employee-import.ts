@@ -18,7 +18,7 @@ const COLS: Record<string, string[]> = {
   name: ["employeename", "name", "workername", "fullname"],
   department: ["department", "dept"],
   category: ["category", "companylist", "type"],
-  hourlyRate: ["hourlyrate", "rate", "ratehr", "hourlyrateinr"],
+  hourlyRate: ["attendancehourlyrate", "hourlyrate", "rate", "ratehr", "hourlyrateinr"],
   breakMinutes: ["breakmin", "break", "breakminutes"],
   basicPay: ["basicpaymonth", "basicpay", "basic", "minimumwages"],
   fatherName: ["fathersname", "fathername"],

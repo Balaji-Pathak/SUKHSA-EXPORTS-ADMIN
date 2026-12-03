@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { CalendarCheck } from "lucide-react";
 import { listAttendance } from "@/lib/services/attendance";
 import { listEmployees } from "@/lib/services/employees";
+import { thekaByDay } from "@/lib/services/theka";
 import { currentMonthIST, dayLabel, fmtMinutes, isValidMonth, monthLabel } from "@/lib/dates";
 import { Badge, Card, EmptyState, MonthPicker, PageHeader, table } from "@/components/ui/ui";
 import { pageTitle } from "@/lib/company";
@@ -12,7 +13,7 @@ export const metadata: Metadata = { title: pageTitle("Attendance") };
 export default async function TeamAttendance({ searchParams }: { searchParams: Promise<{ month?: string }> }) {
   const sp = await searchParams;
   const month = isValidMonth(sp.month) ? sp.month : currentMonthIST();
-  const [records, employees] = await Promise.all([listAttendance({ month }), listEmployees({})]);
+  const [records, employees, dayTheka] = await Promise.all([listAttendance({ month }), listEmployees({}), thekaByDay({ month })]);
   const names = new Map(employees.map((e) => [e._id, e.name]));
 
   return (
@@ -23,7 +24,7 @@ export default async function TeamAttendance({ searchParams }: { searchParams: P
           <EmptyState icon={CalendarCheck} title="No attendance this month" />
         ) : (
           <div className={table.wrap}>
-            <table className={`${table.table} min-w-[760px]`}>
+            <table className={`${table.table} min-w-[900px]`}>
               <thead>
                 <tr>
                   <th className={table.th}>Date</th>
@@ -32,6 +33,8 @@ export default async function TeamAttendance({ searchParams }: { searchParams: P
                   <th className={table.th}>Out</th>
                   <th className={table.thNum}>Away</th>
                   <th className={table.thNum}>Worked</th>
+                  <th className={table.thNum} title="Theka hours recorded for the day">Theka</th>
+                  <th className={table.thNum} title="Worked − Theka">Normal hrs</th>
                   <th className={table.thNum}>P</th>
                   <th className={table.th}>Status</th>
                 </tr>
@@ -45,6 +48,8 @@ export default async function TeamAttendance({ searchParams }: { searchParams: P
                     <td className={table.td}>{r.outTime ?? "—"}</td>
                     <td className={table.num}>{r.pausedSeconds ? fmtMinutes(Math.round(r.pausedSeconds / 60)) : "—"}</td>
                     <td className={table.num}>{r.calc ? fmtMinutes(r.calc.netMinutes) : "—"}</td>
+                    <td className={table.num}>{dayTheka.get(`${r.employeeId}|${r.date}`) ? <span className="text-red-600">{fmtMinutes(dayTheka.get(`${r.employeeId}|${r.date}`)!)}</span> : "—"}</td>
+                    <td className={table.num}>{r.calc ? fmtMinutes(Math.max(0, r.calc.netMinutes - (dayTheka.get(`${r.employeeId}|${r.date}`) ?? 0))) : "—"}</td>
                     <td className={table.num}>{r.calc?.presentDays ?? "—"}</td>
                     <td className={table.td}>
                       {!r.outTime ? <Badge tone="blue">Inside</Badge> : r.calc?.presentDays ? <Badge tone="green">Present</Badge> : <Badge tone="amber">Short</Badge>}
