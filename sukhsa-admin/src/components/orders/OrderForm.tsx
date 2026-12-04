@@ -288,7 +288,7 @@ export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: Ord
   const submit = async () => {
     setFormError(null);
     const e: Errors = {};
-    if (address.trim().length < 2) e.address = "Enter the address";
+    if (address.trim().length < 2) e.address = "Enter the name and address";
     if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) e.email = "Enter a valid email address";
     items.forEach((p, i) => Object.assign(e, checkProduct(p, i, today)));
     setErrors(e);
@@ -372,8 +372,8 @@ export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: Ord
         <div className="border-b border-line px-5 py-3.5"><h2 className="text-sm font-bold text-ink">Order details</h2></div>
         <div className="grid gap-4 p-5 sm:grid-cols-2">
           <label className="block sm:col-span-1">
-            <span className={field.label}>Address {req}</span>
-            <textarea value={address} onChange={(e) => { setAddress(e.target.value); setFormError(null); setErrors((x) => ({ ...x, address: "" })); }} rows={2} maxLength={300} placeholder="e.g. Bagru, Jaipur" className={`${field.input} ${err("address") ? "border-red-400" : ""}`} aria-invalid={!!err("address")} />
+            <span className={field.label}>Name &amp; Address {req}</span>
+            <textarea value={address} onChange={(e) => { setAddress(e.target.value); setFormError(null); setErrors((x) => ({ ...x, address: "" })); }} rows={2} maxLength={300} placeholder="e.g. Sharma Traders, Bagru, Jaipur" className={`${field.input} ${err("address") ? "border-red-400" : ""}`} aria-invalid={!!err("address")} />
             <Err msg={err("address")} />
           </label>
           <label className="block">

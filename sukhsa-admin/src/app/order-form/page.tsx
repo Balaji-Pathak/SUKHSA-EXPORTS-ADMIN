@@ -20,7 +20,7 @@ export default function PublicOrderPage() {
       <main className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
         <div className="mb-6">
           <h1 className="text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">Order Form</h1>
-          <p className="mt-1 text-sm text-ink-soft">Enter your address and email once, then each product. Use <b>Add another product</b> for more products. Fields marked * are required.</p>
+          <p className="mt-1 text-sm text-ink-soft">Enter your name &amp; address and email once, then each product. Use <b>Add another product</b> for more products. Fields marked * are required.</p>
         </div>
         <OrderForm mode="public" />
       </main>

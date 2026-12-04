@@ -50,7 +50,7 @@ export const productInput = z.object({
 });
 
 export const orderInput = z.object({
-  address: z.string({ message: "Enter the address" }).trim().min(2, "Enter the address").max(300, "Address is too long"),
+  address: z.string({ message: "Enter the name and address" }).trim().min(2, "Enter the name and address").max(300, "Name & Address is too long"),
   /** Optional; checked only when given */
   email: z.string().trim().toLowerCase().max(120).refine((v) => v === "" || z.email().safeParse(v).success, "Enter a valid email address").default(""),
   items: z.array(productInput).min(1, "Add at least one product").max(MAX_PRODUCTS, `At most ${MAX_PRODUCTS} products in one order`),

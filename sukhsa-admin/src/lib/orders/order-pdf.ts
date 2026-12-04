@@ -151,7 +151,7 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
     styles: { font: "helvetica", fontSize: 9.5, textColor: INK, cellPadding: { top: 1.6, bottom: 1.6, left: 2.5, right: 2.5 }, fontStyle: "bold", overflow: "linebreak" },
     columnStyles: { 0: { cellWidth: 30 }, 2: { cellWidth: 30 } },
     body: [
-      [label("Address"), { content: t(o.address), colSpan: 3 }],
+      [label("Name & Address"), { content: t(o.address), colSpan: 3 }],
       [label("Order no."), o.orderNo, label("Order date"), orderDate(o.createdAt).replace(/-/g, "/")],
       [label("Email"), t(o.email) || "Not given", label("Received via"), o.source === "form" ? "Vendor order form" : `Entered by ${t(o.submittedBy)}`],
       [label("Products"), String(o.items.length), label("Total quantity"), `${qty.toLocaleString("en-IN")} pcs`],

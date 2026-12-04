@@ -45,7 +45,7 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
   const delivered = o.items.filter((i) => i.delivered).length;
 
   const info: { icon: typeof MapPin; label: string; value: React.ReactNode }[] = [
-    { icon: MapPin, label: "Address", value: o.address },
+    { icon: MapPin, label: "Name & Address", value: o.address },
     { icon: Mail, label: "Email", value: o.email ? <a href={`mailto:${o.email}`} className="text-brand hover:underline">{o.email}</a> : <span className="font-normal text-ink-faint">Not given</span> },
     { icon: CalendarDays, label: "Order date", value: fmtDay(o.createdAt) },
     { icon: Hash, label: "Products", value: `${o.items.length} · ${qty.toLocaleString("en-IN")} pcs in total` },

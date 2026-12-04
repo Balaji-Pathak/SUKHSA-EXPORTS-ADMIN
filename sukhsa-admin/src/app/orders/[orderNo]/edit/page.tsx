@@ -24,7 +24,7 @@ export default async function EditOrderPage({ params }: { params: Promise<{ orde
       <Link href={`/orders/${o.orderNo}`} className="mb-3 inline-flex items-center gap-1.5 text-sm font-semibold text-ink-soft hover:text-brand">
         <ArrowLeft className="size-4" /> Back to {o.orderNo}
       </Link>
-      <PageHeader title={`Edit order ${o.orderNo}`} subtitle="Change the address, email or any product; add or remove products. Delivered products stay delivered." />
+      <PageHeader title={`Edit order ${o.orderNo}`} subtitle="Change the name &amp; address, email or any product; add or remove products. Delivered products stay delivered." />
       <OrderForm
         mode="panel"
         edit={{

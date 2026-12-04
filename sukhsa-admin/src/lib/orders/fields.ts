@@ -130,7 +130,7 @@ export const ddmmyyyy = (d: string) => (/^\d{4}-\d{2}-\d{2}$/.test(d) ? `${d.sli
  * summary tab (so it can be copied into WhatsApp or the sheet).
  */
 export function orderDescription(o: { address: string; email?: string | null; items: ProductInput[] }) {
-  const lines = ["★ 【 ORDER DETAILS 】 ★", `Address: ${o.address}`, ...(o.email ? [`Email: ${o.email}`] : [])];
+  const lines = ["★ 【 ORDER DETAILS 】 ★", `Name & Address: ${o.address}`, ...(o.email ? [`Email: ${o.email}`] : [])];
   o.items.forEach((p, i) => {
     lines.push(
       "",
