@@ -1,12 +1,15 @@
 "use client";
 
-import { useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { BookmarkPlus, Check, ClipboardCopy, Link2, Trash2, Undo2 } from "lucide-react";
+import { BookmarkPlus, Check, ClipboardCopy, ExternalLink, Eye, FileDown, Link2, Trash2, Undo2 } from "lucide-react";
 import { btn } from "@/components/ui/ui";
+import { Modal } from "@/components/ui/Modal";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
 import { codeOfModel } from "@/lib/orders/fields";
+import type { PdfOrder } from "@/lib/orders/order-pdf";
+import { COMPANY } from "@/lib/company";
 
 async function copy(text: string, done: string) {
   try {
@@ -63,6 +66,85 @@ export function CopyFormLink() {
 }
 
 /** Admin / CEO: delete a mistaken or duplicate order. */
+/**
+ * Export the order as a PDF ("<address>_<order date>.pdf"). The PDF code (jsPDF) is loaded only on the first click,
+ * so the order pages stay light.
+ */
+/**
+ * Preview the order PDF in a pop-up. It is built by the same code as "Export PDF", and "Download" saves
+ * exactly the file shown (the same bytes), so the preview and the download can never differ.
+ */
+export function PreviewOrderPdf({ order }: { order: PdfOrder }) {
+  const [pending, run] = useTransition();
+  const [pdf, setPdf] = useState<{ url: string; name: string } | null>(null);
+  // Free the in-memory file when the pop-up closes or the page is left.
+  useEffect(() => () => { if (pdf) URL.revokeObjectURL(pdf.url); }, [pdf]);
+
+  const open = () =>
+    run(async () => {
+      try {
+        const { buildOrderPdf, orderPdfName } = await import("@/lib/orders/order-pdf");
+        const blob = buildOrderPdf(order, COMPANY.name).output("blob");
+        setPdf({ url: URL.createObjectURL(blob), name: orderPdfName(order) });
+      } catch (e) {
+        toast(`Could not make the PDF: ${(e as Error).message}`, "error");
+      }
+    });
+  const download = () => {
+    if (!pdf) return;
+    const a = document.createElement("a");
+    a.href = pdf.url;
+    a.download = pdf.name;
+    a.click();
+    toast(`Downloaded ${pdf.name}`);
+  };
+
+  return (
+    <>
+      <button type="button" disabled={pending} onClick={open} className={`${btn.ghost} whitespace-nowrap`} title="See the order PDF before downloading">
+        <Eye className="size-3.5" /> {pending ? "Preparing…" : "Preview PDF"}
+      </button>
+      <Modal open={!!pdf} onClose={() => setPdf(null)} title={`Order ${order.orderNo} · PDF preview`} subtitle={pdf?.name} size="xl">
+        {pdf && (
+          <div className="flex flex-col">
+            <iframe src={`${pdf.url}#view=FitH`} title={`PDF preview of order ${order.orderNo}`} className="h-[72dvh] w-full border-0 bg-surface-2" />
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-6 py-3">
+              <a href={pdf.url} target="_blank" rel="noopener" className={`${btn.ghost} mr-auto`} title="Some phones can't show a PDF inside a pop-up">
+                <ExternalLink className="size-3.5" /> Open in new tab
+              </a>
+              <button type="button" onClick={() => setPdf(null)} className={btn.ghost}>
+                Close
+              </button>
+              <button type="button" onClick={download} className={btn.primary}>
+                <FileDown className="size-4" /> Download PDF
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </>
+  );
+}
+
+export function ExportOrderPdf({ order }: { order: PdfOrder }) {
+  const [pending, run] = useTransition();
+  const exportPdf = () =>
+    run(async () => {
+      try {
+        const { downloadOrderPdf, orderPdfName } = await import("@/lib/orders/order-pdf");
+        downloadOrderPdf(order, COMPANY.name);
+        toast(`Downloaded ${orderPdfName(order)}`);
+      } catch (e) {
+        toast(`Could not make the PDF: ${(e as Error).message}`, "error");
+      }
+    });
+  return (
+    <button type="button" disabled={pending} onClick={exportPdf} className={`${btn.ghost} whitespace-nowrap`} title="Download this order as a PDF">
+      <FileDown className="size-3.5" /> {pending ? "Preparing…" : "Export PDF"}
+    </button>
+  );
+}
+
 export function DeleteOrderButton({ orderId, orderNo, redirectTo }: { orderId: string; orderNo: string; redirectTo?: string }) {
   const router = useRouter();
   const [pending, run] = useTransition();

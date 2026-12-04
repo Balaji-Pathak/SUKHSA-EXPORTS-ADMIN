@@ -1,0 +1,272 @@
+/**
+ * An order as a PDF (A4), built in the browser when "Export PDF" is clicked (jsPDF is loaded only then).
+ * Laid out like a sales order / production job sheet, so it works both for the customer and on the factory floor:
+ *   1. Header: company, "ORDER SHEET", order no. and date
+ *   2. Order details: address, email, how it came in, products, total quantity, next delivery, status
+ *   3. Products at a glance: one row per product (model, size, qty, brand, color, delivery, status) + total
+ *   4. Product specifications: a block per product with every spec, special requirements and the note
+ *   5. Sign-off: Prepared by / Checked by / Approved by
+ * Every page: footer with the order no., when it was generated, and "Page x of y".
+ * File name: "<address>_<order date DD-MM-YYYY>.pdf", e.g. "Ganganagar_03-12-2026.pdf".
+ */
+import { jsPDF } from "jspdf";
+import { autoTable, type RowInput } from "jspdf-autotable";
+import { ddmmyyyy, variantLabel } from "./fields";
+import { todayIST } from "@/lib/dates";
+
+export interface PdfOrderItem {
+  size: string;
+  variant?: string | null;
+  glass?: string | null;
+  modelCode?: string | null;
+  specialRequirements?: string | null;
+  quantity: number;
+  plate: string;
+  angle: string;
+  color: string;
+  khuta: string;
+  pulley: string;
+  belt: string;
+  handi: string;
+  brand: string;
+  hoper: string;
+  shaft: string;
+  stone: string;
+  expectedDelivery: string;
+  note: string;
+  delivered: boolean;
+  deliveredAt: string | null;
+}
+export interface PdfOrder {
+  orderNo: string;
+  address: string;
+  email: string;
+  source: "form" | "panel";
+  submittedBy: string | null;
+  createdAt: string;
+  nextDelivery: string | null;
+  items: PdfOrderItem[];
+}
+
+// The app's colours (light theme), as RGB
+const BRAND: [number, number, number] = [15, 107, 92];
+const BRAND_SOFT: [number, number, number] = [220, 239, 233];
+const AMBER: [number, number, number] = [217, 142, 4];
+const AMBER_SOFT: [number, number, number] = [251, 239, 214];
+const INK: [number, number, number] = [15, 27, 45];
+const SOFT: [number, number, number] = [74, 85, 104];
+const FAINT: [number, number, number] = [138, 147, 163];
+const LINE: [number, number, number] = [227, 224, 216];
+const ROW: [number, number, number] = [248, 247, 243];
+const RED: [number, number, number] = [200, 30, 30];
+
+const M = 14; // page margin (mm)
+
+/** The order date (India time) as DD-MM-YYYY. */
+const orderDate = (iso: string) => {
+  const d = new Date(iso).toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric" });
+  return d.replace(/\//g, "-");
+};
+
+/** "Ganganagar" + order date -> "Ganganagar_03-12-2026.pdf" (characters Windows doesn't allow in names are removed). */
+export function orderPdfName(o: Pick<PdfOrder, "address" | "createdAt">) {
+  const place = o.address.replace(/[\\/:*?"<>|\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "Order";
+  return `${place}_${orderDate(o.createdAt)}.pdf`;
+}
+
+/** The built-in PDF fonts cover Latin text only: curly quotes and dashes become plain ones; anything else unknown becomes "?". */
+const t = (s: string | null | undefined) =>
+  (s ?? "")
+    .replace(/[‘’]/g, "'")
+    .replace(/[“”″]/g, '"')
+    .replace(/[–—]/g, "-")
+    .replace(/…/g, "...")
+    .replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]/g, "?");
+
+const modelName = (it: PdfOrderItem) => it.modelCode || [it.size, it.plate.replace(/\s+/g, ""), it.variant].filter(Boolean).join(" ");
+const statusOf = (it: PdfOrderItem, today: string) => (it.delivered ? "Delivered" : it.expectedDelivery < today ? "Overdue" : it.expectedDelivery === today ? "Due today" : "Pending");
+
+/** Build the PDF and download it as "<address>_<order date>.pdf". */
+export function downloadOrderPdf(o: PdfOrder, company: string) {
+  buildOrderPdf(o, company).save(orderPdfName(o));
+}
+
+/** Build the PDF document. */
+export function buildOrderPdf(o: PdfOrder, company: string) {
+  const doc = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
+  const W = doc.internal.pageSize.getWidth();
+  const H = doc.internal.pageSize.getHeight();
+  const today = todayIST();
+  const qty = o.items.reduce((s, i) => s + i.quantity, 0);
+  const delivered = o.items.filter((i) => i.delivered).length;
+  const lastY = () => (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY;
+  doc.setProperties({ title: `${o.orderNo} · ${t(o.address)}`, subject: "Order sheet", author: company, creator: `${company} Admin Panel` });
+
+  // ---- 1. Header
+  doc.setFillColor(...BRAND);
+  doc.rect(0, 0, W, 4, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(17);
+  doc.setTextColor(...INK);
+  doc.text(t(company), M, 17);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  doc.setTextColor(...FAINT);
+  doc.text("Order sheet", M, 22.5);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(9);
+  doc.setTextColor(...BRAND);
+  doc.text("ORDER", W - M, 12.5, { align: "right" });
+  doc.setFontSize(16);
+  doc.setTextColor(...INK);
+  doc.text(o.orderNo, W - M, 19, { align: "right" });
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(9);
+  doc.setTextColor(...SOFT);
+  doc.text(`Order date: ${orderDate(o.createdAt).replace(/-/g, "/")}`, W - M, 24, { align: "right" });
+  doc.setDrawColor(...LINE);
+  doc.setLineWidth(0.3);
+  doc.line(M, 28, W - M, 28);
+
+  // ---- 2. Order details (label / value pairs)
+  const status = delivered === o.items.length ? "All products delivered" : delivered ? `${delivered} of ${o.items.length} products delivered` : "Pending";
+  const label = (s: string) => ({ content: s, styles: { textColor: FAINT, fontStyle: "normal" as const } });
+  autoTable(doc, {
+    startY: 32,
+    margin: { left: M, right: M },
+    theme: "plain",
+    styles: { font: "helvetica", fontSize: 9.5, textColor: INK, cellPadding: { top: 1.6, bottom: 1.6, left: 2.5, right: 2.5 }, fontStyle: "bold", overflow: "linebreak" },
+    columnStyles: { 0: { cellWidth: 30 }, 2: { cellWidth: 30 } },
+    body: [
+      [label("Address"), { content: t(o.address), colSpan: 3 }],
+      [label("Order no."), o.orderNo, label("Order date"), orderDate(o.createdAt).replace(/-/g, "/")],
+      [label("Email"), t(o.email) || "Not given", label("Received via"), o.source === "form" ? "Vendor order form" : `Entered by ${t(o.submittedBy)}`],
+      [label("Products"), String(o.items.length), label("Total quantity"), `${qty.toLocaleString("en-IN")} pcs`],
+      [label("Next delivery"), o.nextDelivery ? ddmmyyyy(o.nextDelivery) : "-", label("Status"), status],
+    ] as RowInput[],
+    tableLineColor: LINE,
+    tableLineWidth: 0.3,
+    didParseCell: (d) => {
+      if (d.row.index % 2 === 1) d.cell.styles.fillColor = ROW;
+    },
+  });
+
+  // ---- 3. Products at a glance
+  const heading = (text: string, y: number) => {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11);
+    doc.setTextColor(...BRAND);
+    doc.text(text, M, y);
+    return y + 2.5;
+  };
+  autoTable(doc, {
+    startY: heading("Products at a glance", lastY() + 9),
+    margin: { left: M, right: M },
+    theme: "grid",
+    styles: { font: "helvetica", fontSize: 9, textColor: INK, lineColor: LINE, lineWidth: 0.25, cellPadding: 2, valign: "middle" },
+    headStyles: { fillColor: BRAND, textColor: [255, 255, 255], fontStyle: "bold" },
+    footStyles: { fillColor: BRAND_SOFT, textColor: INK, fontStyle: "bold" },
+    alternateRowStyles: { fillColor: ROW },
+    columnStyles: { 0: { cellWidth: 9, halign: "center" }, 3: { halign: "right" } },
+    head: [["#", "Product / Model", "Size", "Qty", "Brand", "Color", "Delivery", "Status"]],
+    body: o.items.map((it, i) => [String(i + 1), t(modelName(it)), it.size, it.quantity.toLocaleString("en-IN"), t(it.brand), t(it.color), ddmmyyyy(it.expectedDelivery), statusOf(it, today)]),
+    foot: [[{ content: "Total", colSpan: 3 }, { content: qty.toLocaleString("en-IN"), styles: { halign: "right" } }, { content: `${o.items.length} product${o.items.length === 1 ? "" : "s"}`, colSpan: 4 }]],
+    didParseCell: (d) => {
+      if (d.section !== "body" || d.column.index !== 7) return;
+      const v = String(d.cell.raw);
+      d.cell.styles.fontStyle = "bold";
+      d.cell.styles.textColor = v === "Delivered" ? BRAND : v === "Overdue" ? RED : v === "Due today" ? AMBER : SOFT;
+    },
+  });
+
+  // ---- 4. Product specifications: one block per product (moved to the next page whole when it doesn't fit)
+  let y = heading("Product specifications", lastY() + 10);
+  o.items.forEach((it, i) => {
+    // (Size is in the block's title and the table above; 12 specs fill 4 rows of three)
+    const specs: [string, string][] = [
+      ...(it.variant ? ([["Variant", variantLabel(it.variant)]] as [string, string][]) : []),
+      ...(it.glass ? ([["Glass", it.glass]] as [string, string][]) : []),
+      ["Plate", it.plate],
+      ["Angle (Paya)", it.angle],
+      ["Khuta", it.khuta],
+      ["Pulley", it.pulley],
+      ["Belt", it.belt],
+      ["Handi", it.handi],
+      ["Hoper", it.hoper],
+      ["Shaft", it.shaft],
+      ["Stone", it.stone],
+      ["Color", it.color],
+      ["Brand", it.brand],
+    ];
+    // three label / value pairs per row
+    const rows: RowInput[] = [];
+    for (let r = 0; r < specs.length; r += 3) {
+      const row: RowInput = [];
+      for (let c = 0; c < 3; c++) {
+        const s = specs[r + c];
+        row.push(s ? { content: s[0], styles: { textColor: FAINT } } : "", s ? { content: t(s[1]), styles: { fontStyle: "bold" } } : "");
+      }
+      rows.push(row);
+    }
+    if (it.specialRequirements)
+      rows.push([
+        { content: "Special\nrequirements", styles: { textColor: AMBER, fontStyle: "bold", fontSize: 7.5, cellPadding: 1.5, fillColor: AMBER_SOFT } },
+        { content: t(it.specialRequirements), colSpan: 5, styles: { fontStyle: "bold", fillColor: AMBER_SOFT } },
+      ]);
+    rows.push([{ content: "Note", styles: { textColor: FAINT } }, { content: t(it.note) || "No note", colSpan: 5, styles: { textColor: it.note ? INK : FAINT } }]);
+    const when = it.delivered ? `Delivered${it.deliveredAt ? ` ${new Date(it.deliveredAt).toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric" })}` : ""}` : `Delivery ${ddmmyyyy(it.expectedDelivery)}`;
+    autoTable(doc, {
+      startY: y,
+      margin: { left: M, right: M, top: 16, bottom: 18 },
+      pageBreak: "avoid",
+      theme: "grid",
+      styles: { font: "helvetica", fontSize: 9, textColor: INK, lineColor: LINE, lineWidth: 0.25, cellPadding: 2, valign: "middle", overflow: "linebreak" },
+      headStyles: { fillColor: BRAND_SOFT, textColor: INK, fontStyle: "bold", fontSize: 10 },
+      columnStyles: { 0: { cellWidth: 23 }, 2: { cellWidth: 23 }, 4: { cellWidth: 23 } },
+      head: [
+        [
+          { content: `Product ${i + 1}  ·  ${t(modelName(it))}`, colSpan: 4 },
+          { content: `${it.quantity.toLocaleString("en-IN")} pcs  ·  ${when}`, colSpan: 2, styles: { halign: "right", textColor: it.delivered ? BRAND : INK } },
+        ],
+      ],
+      body: rows,
+    });
+    y = lastY() + 6;
+  });
+
+  // ---- 5. Sign-off
+  y += 12;
+  if (y + 8 > H - 16) {
+    doc.addPage();
+    y = 30;
+  }
+  const colW = (W - 2 * M - 16) / 3;
+  ["Prepared by", "Checked by", "Approved by"].forEach((s, c) => {
+    const x = M + c * (colW + 8);
+    doc.setDrawColor(...FAINT);
+    doc.setLineWidth(0.3);
+    doc.line(x, y, x + colW, y);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.5);
+    doc.setTextColor(...SOFT);
+    doc.text(s, x, y + 4.5);
+  });
+
+  // ---- Footer on every page
+  const pages = doc.getNumberOfPages();
+  const generated = new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric", hour: "numeric", minute: "2-digit" });
+  for (let p = 1; p <= pages; p++) {
+    doc.setPage(p);
+    doc.setDrawColor(...LINE);
+    doc.setLineWidth(0.3);
+    doc.line(M, H - 12, W - M, H - 12);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(...FAINT);
+    doc.text(`${t(company)}  ·  ${o.orderNo}`, M, H - 7.5);
+    doc.text(`Generated ${generated}`, W / 2, H - 7.5, { align: "center" });
+    doc.text(`Page ${p} of ${pages}`, W - M, H - 7.5, { align: "right" });
+  }
+
+  return doc;
+}

@@ -3,14 +3,14 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ArrowLeft, CalendarDays, Hash, Mail, MapPin, Package, Pencil, StickyNote, UserRound, Wrench } from "lucide-react";
 import { auth } from "@/auth";
-import { getOrder } from "@/lib/services/orders";
+import { getOrder, orderView } from "@/lib/services/orders";
 import { todayIST } from "@/lib/dates";
 import { orderDescription, variantLabel } from "@/lib/orders/fields";
 import type { OrderItem } from "@/lib/schema";
 import { pageTitle } from "@/lib/company";
 import { Badge, Card, btn } from "@/components/ui/ui";
 import { DueBadge, OrderStatus, fmtDate, fmtDay } from "@/components/orders/OrderUi";
-import { CopyOrderText, DeleteOrderButton, DeliveredToggle, SaveItemAsModel } from "@/components/orders/OrderActions";
+import { CopyOrderText, DeleteOrderButton, DeliveredToggle, ExportOrderPdf, PreviewOrderPdf, SaveItemAsModel } from "@/components/orders/OrderActions";
 
 export const dynamic = "force-dynamic";
 
@@ -76,8 +76,10 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
           <Link href={`/orders/${o.orderNo}/edit`} className={`${btn.secondary} whitespace-nowrap`}>
             <Pencil className="size-4" /> Edit order
           </Link>
-          <CopyOrderText text={orderDescription(o)} />
           {canDelete && <DeleteOrderButton orderId={String(o._id)} orderNo={o.orderNo} redirectTo="/orders" />}
+          <CopyOrderText text={orderDescription(o)} />
+          <PreviewOrderPdf order={orderView(o)} />
+          <ExportOrderPdf order={orderView(o)} />
         </div>
       </div>
 
