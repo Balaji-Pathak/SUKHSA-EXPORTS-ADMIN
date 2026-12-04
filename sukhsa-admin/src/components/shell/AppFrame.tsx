@@ -34,6 +34,7 @@ import { signOutAction } from "@/app/actions";
 import { NotificationBell } from "./NotificationBell";
 import { ThemeToggle } from "./ThemeToggle";
 import { FocusOnHash } from "./FocusOnHash";
+import { countPage } from "@/lib/client/nav-history";
 import type { AppRole } from "@/lib/access";
 import { COMPANY, OTHER_COMPANIES } from "@/lib/company";
 
@@ -177,6 +178,7 @@ export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUs
   const sections = navFor(user.role);
 
   useEffect(() => setOpen(false), [path]);
+  useEffect(countPage, [path]); // for "Cancel" buttons: was the page before opened inside the app?
   useEffect(() => {
     document.body.style.overflow = open ? "hidden" : "";
     return () => {

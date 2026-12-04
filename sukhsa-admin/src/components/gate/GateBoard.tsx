@@ -190,7 +190,7 @@ export function GateBoard({ initial }: { initial: Board }) {
           <select
             value={cat}
             onChange={(e) => setCat(e.target.value as typeof cat)}
-            className="ml-auto shrink-0 rounded-full border border-line bg-surface px-3 py-2 text-sm font-semibold text-ink-soft"
+            className="ml-auto shrink-0 cursor-pointer rounded-full border border-line bg-surface px-3 py-2 text-sm font-semibold text-ink-soft outline-none transition hover:border-brand/40 focus-visible:border-brand focus-visible:ring-2 focus-visible:ring-brand/20"
             aria-label="Company category"
           >
             <option value="all">All companies</option>

@@ -126,6 +126,9 @@ export function DialogHost() {
       if (cur.kind === "confirm") cur.resolve(ok);
       else if (cur.kind === "prompt") cur.resolve(ok ? value.trim() : null);
       else cur.resolve();
+      // Reset "closing" together with removing this dialog: otherwise the NEXT dialog would first render with the
+      // closing animation (fade / drop out) and only then switch to opening, which looked like the screen hanging.
+      setClosing(false);
       setQueue((q) => q.slice(1));
     }, 160);
   };

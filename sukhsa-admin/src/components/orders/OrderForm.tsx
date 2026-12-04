@@ -7,6 +7,7 @@ import { btn, field } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { CHOICE_FIELDS, GLASS_OPTIONS, NA, NA_FIELDS, codeOfModel, editableInOrder, isBT, optionsFor, pulleyPerOrder, MAX_PRODUCTS, MODEL_SPEC_KEYS, QTY_MAX, VARIANTS, ddmmyyyy, fieldOf, variantLabel, type ChoiceKey } from "@/lib/orders/fields";
 import { todayIST } from "@/lib/dates";
+import { cameFromApp } from "@/lib/client/nav-history";
 
 /** A saved product model (same shape as modelView() on the server). */
 export interface ModelOption {
@@ -36,6 +37,13 @@ type Draft = Record<ChoiceKey, string> & {
   savedModelCode?: string | null;
   delivered?: boolean;
 };
+
+/**
+ * What was typed, for "unsaved changes": the order details and every product's values. Leaves out what the form sets by
+ * itself (keys, which tab a product is shown in, saved ids), so opening or loading the form never counts as a change.
+ */
+const contentOf = (address: string, email: string, items: Draft[]) =>
+  JSON.stringify([address.trim(), email.trim(), items.map(({ key: _k, mode: _m, modelId: _id, savedDate: _d, savedModelCode: _c, delivered: _v, ...p }) => p)]);
 
 /** A saved order, as the edit form receives it. */
 export interface OrderToEdit {
@@ -175,6 +183,68 @@ export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: Ord
   const [saving, setSaving] = useState<number | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const listEnd = useRef<HTMLDivElement>(null);
+  // Unsaved changes: what is typed now vs. what the form opened with
+  const opened = useRef<string | null>(null);
+  opened.current ??= contentOf(address, email, items);
+  const dirty = !done && contentOf(address, email, items) !== opened.current;
+  // Set once the user chose "Discard": nothing may ask again while the page changes.
+  const leaving = useRef(false);
+
+  // Closing the tab, reloading or typing another address with unsaved changes: the browser asks first.
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      if (leaving.current) return;
+      e.preventDefault();
+      e.returnValue = ""; // older browsers need this to show their prompt
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  /** "Discard?" question, used by Cancel and by any link that would leave the form. */
+  const confirmDiscard = () =>
+    confirmDialog({
+      title: edit ? "Discard your changes?" : "Discard this order?",
+      message: edit ? `Your changes to order ${edit.orderNo} haven't been saved. They will be lost.` : "This order hasn't been saved. What you entered will be lost.",
+      tone: "danger",
+      confirmLabel: edit ? "Discard changes" : "Discard order",
+      cancelLabel: "Keep editing",
+    });
+
+  /** Cancel (staff only): ask before losing what was typed, then go back to the page before (or the order / Orders list). */
+  const cancel = async () => {
+    if (dirty && !(await confirmDiscard())) return;
+    leaving.current = true;
+    // Back only to a page opened inside the app; otherwise straight to the order / Orders list (never out of the app,
+    // which would reload the page and make the browser ask "Leave site?" again).
+    if (cameFromApp()) router.back();
+    else router.push(edit ? `/orders/${edit.orderNo}` : "/orders");
+  };
+
+  /**
+   * Any link inside the app (sidebar, top bar, logo, notifications…) with unsaved changes: ask first.
+   * Listens before React and Next.js do (capture phase on the document), so the page doesn't change unless "Discard" is
+   * chosen. Ctrl / Cmd / middle clicks and new-tab links still open a new tab, which loses nothing.
+   */
+  useEffect(() => {
+    if (!dirty) return;
+    const onClick = async (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!a || (a.target && a.target !== "_self") || a.hasAttribute("download")) return;
+      const url = new URL(a.href, window.location.href);
+      if (url.origin !== window.location.origin || (url.pathname === window.location.pathname && url.search === window.location.search)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!(await confirmDiscard())) return;
+      leaving.current = true;
+      router.push(url.pathname + url.search + url.hash);
+    };
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dirty]);
 
   // Saved models (the public form reads them through a read-only link).
   useEffect(() => {
@@ -349,8 +419,10 @@ export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: Ord
         <button
           type="button"
           onClick={() => {
+            const fresh = [emptyProduct(models.length ? "model" : "new")];
+            opened.current = contentOf(address, email, fresh); // the kept name/address and email aren't "unsaved changes"
             setDone(null);
-            setItems([emptyProduct(models.length ? "model" : "new")]);
+            setItems(fresh);
             setErrors({});
           }}
           className={`${btn.secondary} mt-5`}
@@ -558,7 +630,11 @@ export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: Ord
           {formError && <span className="ml-2 font-medium text-red-600">{formError}</span>}
         </div>
         <div className="flex items-center gap-2">
-          {edit && <button type="button" onClick={() => router.push(`/orders/${edit.orderNo}`)} className={btn.secondary}>Cancel</button>}
+          {mode === "panel" && (
+            <button type="button" disabled={busy} onClick={() => void cancel()} className={btn.secondary} title={dirty ? "Leave without saving (you'll be asked first)" : "Go back"}>
+              Cancel
+            </button>
+          )}
           <button type="submit" disabled={busy} className={btn.primary}>
             {edit ? <Save className="size-4" /> : mode === "public" ? <Send className="size-4" /> : <Plus className="size-4" />} {busy ? (edit ? "Saving…" : "Sending…") : edit ? "Save changes" : mode === "public" ? "Submit order" : "Save order"}
           </button>
