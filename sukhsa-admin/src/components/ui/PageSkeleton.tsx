@@ -6,6 +6,7 @@
  *   cards      heading, tabs and a grid of cards (orders, product models)
  *   form       heading and a form (new order)
  *   detail     back link, heading, stat cards and sections (one employee / one order)
+ * header={false}: only the part below a header that stays on screen (the Orders tabs keep theirs in a layout).
  */
 export type SkeletonVariant = "dashboard" | "table" | "cards" | "form" | "detail";
 
@@ -155,7 +156,7 @@ function Form() {
   );
 }
 
-export function PageSkeleton({ variant = "table" }: { variant?: SkeletonVariant }) {
+export function PageSkeleton({ variant = "table", header = true }: { variant?: SkeletonVariant; header?: boolean }) {
   return (
     <div aria-busy="true" aria-label="Loading" role="status" className="space-y-6">
       <span className="sr-only">Loading…</span>
@@ -172,14 +173,14 @@ export function PageSkeleton({ variant = "table" }: { variant?: SkeletonVariant 
       )}
       {variant === "table" && (
         <>
-          <Header />
+          {header && <Header />}
           <Chips />
           <Table />
         </>
       )}
       {variant === "cards" && (
         <>
-          <Header actions={2} />
+          {header && <Header actions={2} />}
           <Chips n={3} />
           <CardGrid />
         </>

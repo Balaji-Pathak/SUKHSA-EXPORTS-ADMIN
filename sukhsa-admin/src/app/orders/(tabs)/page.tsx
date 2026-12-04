@@ -1,18 +1,16 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { Package, Plus, Search } from "lucide-react";
+import { Package, Search } from "lucide-react";
 import { listOrders } from "@/lib/services/orders";
 import { todayIST } from "@/lib/dates";
-import { Card, EmptyState, btn, field } from "@/components/ui/ui";
+import { Card, EmptyState, field } from "@/components/ui/ui";
 import { OrderCard } from "@/components/orders/OrderUi";
-import { OrdersHeader } from "@/components/orders/OrdersHeader";
-import { CopyFormLink } from "@/components/orders/OrderActions";
 import { pageTitle } from "@/lib/company";
 
 export const metadata: Metadata = { title: pageTitle("Orders") };
 export const dynamic = "force-dynamic";
 
-/** All orders, newest first, one card each. Clicking an order opens its details. */
+/** All orders, newest first, one card each. Clicking an order opens its details. (Header, cards and tabs: ../(tabs)/layout.tsx) */
 export default async function OrdersPage({ searchParams }: { searchParams: Promise<{ q?: string; status?: string }> }) {
   const sp = await searchParams;
   const status = sp.status === "done" ? "done" : sp.status === "all" ? undefined : "open";
@@ -24,17 +22,6 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
 
   return (
     <div className="animate-rise space-y-5">
-      <OrdersHeader
-        active="orders"
-        subtitle="Orders from the vendor order form and orders entered here. Click an order to see all its products."
-        actions={
-          <>
-            <CopyFormLink />
-            <Link href="/orders/new" className={btn.primary}><Plus className="size-4" /> New order</Link>
-          </>
-        }
-      />
-
       <div className="flex flex-wrap items-center justify-between gap-3">
         <form className="relative w-full max-w-sm" action="/orders">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-faint" />

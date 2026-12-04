@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { BookmarkPlus, Check, ClipboardCopy, ExternalLink, Eye, FileDown, Link2, Trash2, Undo2 } from "lucide-react";
+import { BookmarkPlus, Check, ClipboardCopy, ExternalLink, Eye, FileDown, Link2, Loader2, Trash2, Undo2 } from "lucide-react";
 import { btn } from "@/components/ui/ui";
 import { Modal } from "@/components/ui/Modal";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
@@ -87,7 +87,7 @@ async function pdfLogo(): Promise<PdfLogo | null> {
  * Preview the order PDF in a pop-up. It is built by the same code as "Export PDF", and "Download" saves
  * exactly the file shown (the same bytes), so the preview and the download can never differ.
  */
-export function PreviewOrderPdf({ order }: { order: PdfOrder }) {
+export function PreviewOrderPdf({ order, compact = false }: { order: PdfOrder; /** just the eye icon (order list cards) */ compact?: boolean }) {
   const [pending, run] = useTransition();
   const [pdf, setPdf] = useState<{ url: string; name: string } | null>(null);
   // Free the in-memory file when the pop-up closes or the page is left.
@@ -114,9 +114,22 @@ export function PreviewOrderPdf({ order }: { order: PdfOrder }) {
 
   return (
     <>
-      <button type="button" disabled={pending} onClick={open} className={`${btn.ghost} whitespace-nowrap`} title="See the order PDF before downloading">
-        <Eye className="size-3.5" /> {pending ? "Preparing…" : "Preview PDF"}
-      </button>
+      {compact ? (
+        <button
+          type="button"
+          disabled={pending}
+          onClick={open}
+          aria-label={`Preview PDF of order ${order.orderNo}`}
+          title="Preview PDF"
+          className="grid size-8 place-items-center rounded-lg text-ink-faint transition hover:bg-brand-soft hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 disabled:opacity-60"
+        >
+          {pending ? <Loader2 className="size-4 animate-spin" /> : <Eye className="size-4" />}
+        </button>
+      ) : (
+        <button type="button" disabled={pending} onClick={open} className={`${btn.ghost} whitespace-nowrap`} title="See the order PDF before downloading">
+          <Eye className="size-3.5" /> {pending ? "Preparing…" : "Preview PDF"}
+        </button>
+      )}
       <Modal open={!!pdf} onClose={() => setPdf(null)} title={`Order ${order.orderNo} · PDF preview`} subtitle={pdf?.name} size="xl">
         {pdf && (
           <div className="flex flex-col">

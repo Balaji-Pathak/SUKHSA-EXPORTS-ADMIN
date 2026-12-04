@@ -5,11 +5,10 @@ import type { LucideIcon } from "lucide-react";
 import { listOrders } from "@/lib/services/orders";
 import { todayIST } from "@/lib/dates";
 import { DUE_SOON_DAYS } from "@/lib/orders/fields";
-import { orderGroupOf, orderStats, type OrderGroup } from "@/lib/orders/order-stats";
+import { orderGroupOf, type OrderGroup } from "@/lib/orders/order-stats";
 import type { Order } from "@/lib/schema";
 import { Card, EmptyState } from "@/components/ui/ui";
 import { OrderCard } from "@/components/orders/OrderUi";
-import { OrdersHeader } from "@/components/orders/OrdersHeader";
 import { pageTitle } from "@/lib/company";
 
 export const metadata: Metadata = { title: pageTitle("Order summary") };
@@ -42,8 +41,6 @@ export default async function OrderSummaryPage({ searchParams }: { searchParams:
 
   return (
     <div className="animate-rise space-y-5">
-      <OrdersHeader active="summary" subtitle="Orders by expected delivery date: what's late, what's due this week, what's next." stats={orderStats(orders, today)} current={view} />
-
       <div className="flex flex-wrap gap-2">
         <Link href="/orders/summary" className={chip(!view)}>All open</Link>
         {GROUPS.map((g) => <Link key={g.key} href={`/orders/summary?view=${g.key}`} className={chip(view === g.key)}>{g.title}</Link>)}
