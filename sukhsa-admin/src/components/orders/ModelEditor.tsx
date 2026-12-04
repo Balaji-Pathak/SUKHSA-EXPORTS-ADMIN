@@ -105,7 +105,7 @@ export function ModelEditorButton({ model }: { model?: ModelData }) {
               <div className="rounded-xl border border-dashed border-line bg-surface-2/60 px-3 py-2.5 text-sm font-bold text-ink">{f.size && f.plate ? codeOfModel(f) : "—"}</div>
             </div>
           </div>
-          <p className="text-xs text-ink-faint">For each specification, tick the allowed value. Tick more than one when the customer picks (e.g. Pulley 8&quot; 2-1 H or L). Belt is always one value: other belts go in the order&apos;s Special requirements. JT models have one shaft, which is part of the model no. (e.g. 14JT 3MM E - 30MM).{pulleyAnyInOrder(f.size) ? " 16JT: the pulley ticked here is filled in, but any pulley can be chosen in the order." : ""}</p>
+          <p className="text-xs text-ink-faint">For each specification, tick the allowed value. Tick more than one when the customer picks (e.g. Pulley 8&quot; 2-1 H or L). Belt is always one value: other belts go in the order&apos;s Special requirements. JT models have one shaft, which is part of the model no. (e.g. 14JT 3MM E - 30MM).{pulleyAnyInOrder(f.size) ? " JT models: the pulley ticked here is filled in, but any pulley can be chosen in the order." : ""}</p>
           <div className="grid gap-4 md:grid-cols-2">
             {MODEL_SPEC_KEYS.map((k) => k === "pulley" && pulleyPerOrder(f.size) ? (
               <div key={k} className="rounded-xl border border-dashed border-line p-3 text-sm text-ink-faint">

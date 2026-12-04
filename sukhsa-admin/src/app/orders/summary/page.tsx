@@ -4,22 +4,18 @@ import { AlarmClock, CalendarCheck2, CalendarClock, CheckCircle2, ClipboardList 
 import type { LucideIcon } from "lucide-react";
 import { listOrders } from "@/lib/services/orders";
 import { todayIST } from "@/lib/dates";
-import { DUE_SOON_DAYS, dueState } from "@/lib/orders/fields";
+import { DUE_SOON_DAYS } from "@/lib/orders/fields";
+import { orderGroupOf, orderStats, type OrderGroup } from "@/lib/orders/order-stats";
 import type { Order } from "@/lib/schema";
-import { Card, EmptyState, PageHeader, StatCard } from "@/components/ui/ui";
-import { OrderCard, OrdersTabs } from "@/components/orders/OrderUi";
+import { Card, EmptyState } from "@/components/ui/ui";
+import { OrderCard } from "@/components/orders/OrderUi";
+import { OrdersHeader } from "@/components/orders/OrdersHeader";
 import { pageTitle } from "@/lib/company";
 
 export const metadata: Metadata = { title: pageTitle("Order summary") };
 export const dynamic = "force-dynamic";
 
-type Group = "overdue" | "soon" | "upcoming" | "delivered";
-/** An order's place in the plan: from its earliest product not yet delivered. */
-function groupOf(o: Order, today: string): Group {
-  if (!o.nextDelivery) return "delivered";
-  const s = dueState(o.nextDelivery, today);
-  return s === "overdue" ? "overdue" : s === "due_today" || s === "due_soon" ? "soon" : "upcoming";
-}
+type Group = OrderGroup;
 
 const GROUPS: { key: Group; title: string; icon: LucideIcon; empty: string }[] = [
   { key: "overdue", title: "Overdue", icon: AlarmClock, empty: "No order is late." },
@@ -38,24 +34,15 @@ export default async function OrderSummaryPage({ searchParams }: { searchParams:
   const today = todayIST();
   const orders = await listOrders();
   const byGroup = Object.fromEntries(GROUPS.map((g) => [g.key, [] as Order[]])) as Record<Group, Order[]>;
-  for (const o of orders) byGroup[groupOf(o, today)].push(o);
+  for (const o of orders) byGroup[orderGroupOf(o, today)].push(o);
   for (const k of ["overdue", "soon", "upcoming"] as const) byGroup[k].sort((a, b) => a.nextDelivery!.localeCompare(b.nextDelivery!));
-  const pcs = (list: Order[]) => list.reduce((s, o) => s + o.items.filter((i) => !i.delivered).reduce((t, i) => t + i.quantity, 0), 0);
   const shown = view ? GROUPS.filter((g) => g.key === view) : GROUPS.filter((g) => g.key !== "delivered");
   const chip = (on: boolean) =>
     `rounded-full border px-3 py-1 text-xs font-semibold transition ${on ? "border-brand bg-brand text-on-brand" : "border-line bg-surface text-ink-soft hover:border-brand/40"}`;
 
   return (
     <div className="animate-rise space-y-5">
-      <PageHeader title="Orders" subtitle="Orders by expected delivery date: what's late, what's due this week, what's next." />
-      <OrdersTabs active="summary" />
-
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Link href="/orders/summary?view=overdue"><StatCard icon={AlarmClock} label="Overdue" value={byGroup.overdue.length} hint={`${pcs(byGroup.overdue)} pcs pending`} tone={byGroup.overdue.length ? "red" : "ink"} /></Link>
-        <Link href="/orders/summary?view=soon"><StatCard icon={CalendarClock} label={`Due in ${DUE_SOON_DAYS} days`} value={byGroup.soon.length} hint={`${pcs(byGroup.soon)} pcs pending`} tone="accent" /></Link>
-        <Link href="/orders/summary?view=upcoming"><StatCard icon={CalendarCheck2} label="Upcoming" value={byGroup.upcoming.length} hint={`${pcs(byGroup.upcoming)} pcs pending`} /></Link>
-        <Link href="/orders/summary?view=delivered"><StatCard icon={CheckCircle2} label="Delivered" value={byGroup.delivered.length} tone="ink" /></Link>
-      </div>
+      <OrdersHeader active="summary" subtitle="Orders by expected delivery date: what's late, what's due this week, what's next." stats={orderStats(orders, today)} current={view} />
 
       <div className="flex flex-wrap gap-2">
         <Link href="/orders/summary" className={chip(!view)}>All open</Link>

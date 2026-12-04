@@ -3,8 +3,9 @@ import type { Metadata } from "next";
 import { Package, Plus, Search } from "lucide-react";
 import { listOrders } from "@/lib/services/orders";
 import { todayIST } from "@/lib/dates";
-import { Card, EmptyState, PageHeader, btn, field } from "@/components/ui/ui";
-import { OrderCard, OrdersTabs } from "@/components/orders/OrderUi";
+import { Card, EmptyState, btn, field } from "@/components/ui/ui";
+import { OrderCard } from "@/components/orders/OrderUi";
+import { OrdersHeader } from "@/components/orders/OrdersHeader";
 import { CopyFormLink } from "@/components/orders/OrderActions";
 import { pageTitle } from "@/lib/company";
 
@@ -23,8 +24,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
 
   return (
     <div className="animate-rise space-y-5">
-      <PageHeader
-        title="Orders"
+      <OrdersHeader
+        active="orders"
         subtitle="Orders from the vendor order form and orders entered here. Click an order to see all its products."
         actions={
           <>
@@ -33,7 +34,6 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
           </>
         }
       />
-      <OrdersTabs active="orders" />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <form className="relative w-full max-w-sm" action="/orders">

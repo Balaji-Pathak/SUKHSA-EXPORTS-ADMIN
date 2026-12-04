@@ -5,8 +5,8 @@ import { auth } from "@/auth";
 import { listModels } from "@/lib/services/product-models";
 import { MODEL_SPEC_KEYS, fieldOf, variantLabel } from "@/lib/orders/fields";
 import type { ProductModel } from "@/lib/schema";
-import { Badge, Card, EmptyState, PageHeader, field } from "@/components/ui/ui";
-import { OrdersTabs } from "@/components/orders/OrderUi";
+import { Badge, Card, EmptyState, field } from "@/components/ui/ui";
+import { OrdersHeader } from "@/components/orders/OrdersHeader";
 import { DeleteModelButton, ImportSheetModelsButton, ModelEditorButton } from "@/components/orders/ModelEditor";
 import { pageTitle } from "@/lib/company";
 
@@ -29,12 +29,11 @@ export default async function ProductModelsPage({ searchParams }: { searchParams
 
   return (
     <div className="animate-rise space-y-5">
-      <PageHeader
-        title="Orders"
+      <OrdersHeader
+        active="models"
         subtitle="Product models make ordering faster: pick a model, then only Quantity, Color, Brand and the date are left to fill in."
         actions={canManage ? <><ImportSheetModelsButton /><ModelEditorButton /></> : undefined}
       />
-      <OrdersTabs active="models" />
 
       <div className="flex flex-wrap items-center gap-3">
         <form className="relative w-full max-w-sm" action="/orders/models">

@@ -8,8 +8,9 @@ import { Modal } from "@/components/ui/Modal";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
 import { codeOfModel } from "@/lib/orders/fields";
-import type { PdfOrder } from "@/lib/orders/order-pdf";
+import type { PdfLogo, PdfOrder } from "@/lib/orders/order-pdf";
 import { COMPANY } from "@/lib/company";
+import sukhsaLogo from "@/assets/brand/sukhsa-logo.png";
 
 async function copy(text: string, done: string) {
   try {
@@ -70,6 +71,18 @@ export function CopyFormLink() {
  * Export the order as a PDF ("<address>_<order date>.pdf"). The PDF code (jsPDF) is loaded only on the first click,
  * so the order pages stay light.
  */
+/** The logo for the order PDF: Sukhsa's logo on Sukhsa's site; other companies have none yet (their name is printed). */
+async function pdfLogo(): Promise<PdfLogo | null> {
+  if (COMPANY.id !== "sukhsa") return null;
+  try {
+    const res = await fetch(sukhsaLogo.src);
+    if (!res.ok) return null;
+    return { data: new Uint8Array(await res.arrayBuffer()), width: sukhsaLogo.width, height: sukhsaLogo.height };
+  } catch {
+    return null; // no logo is better than no PDF
+  }
+}
+
 /**
  * Preview the order PDF in a pop-up. It is built by the same code as "Export PDF", and "Download" saves
  * exactly the file shown (the same bytes), so the preview and the download can never differ.
@@ -83,8 +96,8 @@ export function PreviewOrderPdf({ order }: { order: PdfOrder }) {
   const open = () =>
     run(async () => {
       try {
-        const { buildOrderPdf, orderPdfName } = await import("@/lib/orders/order-pdf");
-        const blob = buildOrderPdf(order, COMPANY.name).output("blob");
+        const [{ buildOrderPdf, orderPdfName }, logo] = await Promise.all([import("@/lib/orders/order-pdf"), pdfLogo()]);
+        const blob = buildOrderPdf(order, COMPANY.name, logo).output("blob");
         setPdf({ url: URL.createObjectURL(blob), name: orderPdfName(order) });
       } catch (e) {
         toast(`Could not make the PDF: ${(e as Error).message}`, "error");
@@ -131,8 +144,8 @@ export function ExportOrderPdf({ order }: { order: PdfOrder }) {
   const exportPdf = () =>
     run(async () => {
       try {
-        const { downloadOrderPdf, orderPdfName } = await import("@/lib/orders/order-pdf");
-        downloadOrderPdf(order, COMPANY.name);
+        const [{ downloadOrderPdf, orderPdfName }, logo] = await Promise.all([import("@/lib/orders/order-pdf"), pdfLogo()]);
+        downloadOrderPdf(order, COMPANY.name, logo);
         toast(`Downloaded ${orderPdfName(order)}`);
       } catch (e) {
         toast(`Could not make the PDF: ${(e as Error).message}`, "error");

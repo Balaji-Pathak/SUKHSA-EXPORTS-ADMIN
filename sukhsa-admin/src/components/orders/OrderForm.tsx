@@ -489,7 +489,7 @@ export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: Ord
                           ))
                         ) : MODEL_SPEC_KEYS.filter((k) => !(m.specs[k].length === 1 && m.specs[k][0] === NA)).map((k) =>
                           editableInOrder(k, m.size) ? (
-                            // Belt (and the 16JT pulley): the model's value is filled in, but any listed value can be chosen
+                            // Belt and pulley (JT models): the model's value is filled in, but any listed value can be chosen
                             <Choice key={`${p.key}-${m.id}-${k}`} id={`p${p.key}-${k}`} label={fieldOf(k).label} options={optionsFor(k, m.size)} value={p[k]} onChange={(v) => setItem(i, k, v)} error={err(`items.${i}.${k}`)} hint={`Model: ${m.specs[k].join(" / ")} · ${k === "pulley" ? "any pulley can be chosen" : "can be changed"}`} />
                           ) : m.specs[k].length === 1 ? (
                             <Fixed key={k} label={fieldOf(k).label} value={m.specs[k][0]} error={err(`items.${i}.${k}`)} />

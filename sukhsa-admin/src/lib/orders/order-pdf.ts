@@ -87,12 +87,19 @@ const modelName = (it: PdfOrderItem) => it.modelCode || [it.size, it.plate.repla
 const statusOf = (it: PdfOrderItem, today: string) => (it.delivered ? "Delivered" : it.expectedDelivery < today ? "Overdue" : it.expectedDelivery === today ? "Due today" : "Pending");
 
 /** Build the PDF and download it as "<address>_<order date>.pdf". */
-export function downloadOrderPdf(o: PdfOrder, company: string) {
-  buildOrderPdf(o, company).save(orderPdfName(o));
+export function downloadOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | null) {
+  buildOrderPdf(o, company, logo).save(orderPdfName(o));
+}
+
+/** The company logo (PNG bytes and its pixel size), shown at the top left in place of the company name. */
+export interface PdfLogo {
+  data: Uint8Array;
+  width: number;
+  height: number;
 }
 
 /** Build the PDF document. */
-export function buildOrderPdf(o: PdfOrder, company: string) {
+export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | null) {
   const doc = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
   const W = doc.internal.pageSize.getWidth();
   const H = doc.internal.pageSize.getHeight();
@@ -105,14 +112,20 @@ export function buildOrderPdf(o: PdfOrder, company: string) {
   // ---- 1. Header
   doc.setFillColor(...BRAND);
   doc.rect(0, 0, W, 4, "F");
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(17);
-  doc.setTextColor(...INK);
-  doc.text(t(company), M, 17);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(9);
-  doc.setTextColor(...FAINT);
-  doc.text("Order sheet", M, 22.5);
+  if (logo) {
+    // The logo already carries the company name and tagline: 19 mm tall, width kept in proportion.
+    const h = 19;
+    doc.addImage(logo.data, "PNG", M, 6.5, (h * logo.width) / logo.height, h, "company-logo", "FAST");
+  } else {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(17);
+    doc.setTextColor(...INK);
+    doc.text(t(company), M, 17);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.setTextColor(...FAINT);
+    doc.text("Order sheet", M, 22.5);
+  }
   doc.setFont("helvetica", "bold");
   doc.setFontSize(9);
   doc.setTextColor(...BRAND);

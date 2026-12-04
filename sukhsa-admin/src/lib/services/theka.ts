@@ -312,6 +312,31 @@ export async function thekaTotals(f: { months?: string[]; employeeId?: string })
   return new Map<string, ThekaTotal>(rows.map((r) => [`${r._id.e}|${r._id.m}`, { minutes: r.minutes, amount: round2(r.amount), entries: r.n }]));
 }
 
+/** One month of Theka work for the overview: pieces, pay, people, and the biggest operations by pay. */
+export async function thekaMonthSummary(month: string) {
+  const { entries } = await cols();
+  const [r] = await entries
+    .aggregate<{ all: { pieces: number; amount: number; entries: number }[]; people: { n: number }[]; ops: { _id: string; pieces: number; amount: number }[] }>([
+      { $match: { month } },
+      {
+        $facet: {
+          all: [{ $group: { _id: null, pieces: { $sum: "$pieces" }, amount: { $sum: "$amount" }, entries: { $sum: 1 } } }],
+          people: [{ $group: { _id: "$employeeId" } }, { $count: "n" }],
+          ops: [{ $group: { _id: "$operationName", pieces: { $sum: "$pieces" }, amount: { $sum: "$amount" } } }, { $sort: { amount: -1 } }, { $limit: 4 }],
+        },
+      },
+    ])
+    .toArray();
+  const all = r?.all[0];
+  return {
+    pieces: all?.pieces ?? 0,
+    amount: round2(all?.amount ?? 0),
+    entries: all?.entries ?? 0,
+    employees: r?.people[0]?.n ?? 0,
+    topOperations: (r?.ops ?? []).map((o) => ({ name: o._id, pieces: o.pieces, amount: round2(o.amount) })),
+  };
+}
+
 /**
  * The month's Theka for payroll: the entries' total when the employee has any entries that month,
  * otherwise the older single "Theka hours" number. Never both, so Theka is never taken off twice.

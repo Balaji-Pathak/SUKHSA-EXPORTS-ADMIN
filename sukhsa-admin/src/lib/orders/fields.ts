@@ -26,12 +26,12 @@ export const CHOICE_FIELDS: ChoiceField[] = [
   { key: "size", label: "Size", options: ["14JT", "16JT", "18JT", "16BT", "18BT", "20BT", "24BT", "30BT"] },
   { key: "plate", label: "Plate", options: ["3 MM", "4 MM", "5 MM", "6 MM", "7 MM", "8 MM", "10 MM", "12 MM", "14 MM", "16 MM"] },
   { key: "angle", label: "Angle (Paya)", options: ["70-3 MM", "80-3 MM", "55-2 MM", "55-14 G", "60-4 MM", "50-4 MM", "50-5 MM", "75-5 MM", "75-6 MM", "90-6 MM", "N/A"] },
-  { key: "color", label: "Color", options: ["DARK BLUE", "LIGHT BLUE", "ANTIQ SILVER", "GREY", "IVORY", "GREY DUAL", "WHITE/YELLOW", "BLUE /ORANGE", "LIGHT GREY"] },
+  { key: "color", label: "Color", options: ["DARK BLUE", "LIGHT BLUE", "ANTIQ SILVER", "GREY", "IVORY", "GREY DUAL", "WHITE/YELLOW", "BLUE /ORANGE", "LIGHT GREY", "BROWN"] },
   { key: "khuta", label: "Khuta", options: ["GOL", "SQUARE", "HEX", "N/A"] },
   {
     key: "pulley",
     label: "Pulley",
-    options: ['8" 2-1 L', '8" 2-1 H', '10" 2-1 H', '10" 2-1 L', '10" 2 B', '10" 2 C', '12" 2 B', '12" 2 C', '12" 3 C', '14" 3 C', '10" PATTA PULLEY', '12" PATTA PULLEY', '14" PATTA PULLEY'],
+    options: ['8" 2-1 L', '8" 2-1 H', '9" L', '9" H', '10" 2-1 H', '10" 2-1 L', '10" 2 B', '10" 2 C', '12" 2 B', '12" 2 C', '12" 3 C', '14" 3 C', '10" PATTA PULLEY', '12" PATTA PULLEY', '14" PATTA PULLEY'],
   },
   { key: "stone", label: "Stone", options: ["RED", "BLACK", "NONE"] },
   { key: "belt", label: "Belt", options: [...BELTS.map((n) => `B${n} TIGER`), ...BELTS.map((n) => `B${n} FENNER`), "N/A"] },
@@ -64,8 +64,8 @@ export const fieldOf = (k: ChoiceKey) => CHOICE_FIELDS.find((f) => f.key === k)!
 export const SINGLE_VALUE_SPECS: ModelSpecKey[] = ["belt"];
 /** Specs prefilled from the model but still changeable in each order (any listed value). */
 export const EDITABLE_MODEL_SPECS: ModelSpecKey[] = ["belt"];
-/** 16JT: the model's pulley is filled in, but any pulley can be chosen in the order (14JT / 18JT keep the model's). */
-export const pulleyAnyInOrder = (size?: string | null) => (size ?? "").trim().toUpperCase() === "16JT";
+/** JT models (14JT, 16JT, 18JT): the model's pulley is filled in, but any pulley can be chosen in the order (by staff or the vendor). */
+export const pulleyAnyInOrder = (size?: string | null) => !!size?.trim() && !isBT(size);
 /** One value per model: Belt always; Shaft for JT models (it is part of the model's name). */
 export const singleValueSpec = (k: ModelSpecKey, size?: string | null) => SINGLE_VALUE_SPECS.includes(k) || (k === "shaft" && !!size && !isBT(size));
 /** Prefilled from the model but changeable in each order to any listed value. */

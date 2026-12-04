@@ -176,7 +176,7 @@ export async function checkAgainstModel(i: number, item: Record<string, unknown>
     if (wrong.length) throw new ApiError(400, `Product ${i + 1} doesn't match model ${m.code}`, wrong);
     return m.code;
   }
-  // Belt (and the 16JT pulley) come from the model but the customer may change them (any listed value is accepted).
+  // Belt and pulley (JT models) come from the model but the customer may change them (any listed value is accepted).
   for (const k of MODEL_SPEC_KEYS)
     if (!editableInOrder(k, m.size) && !(k === "pulley" && pulleyPerOrder(m.size)) && !m.specs[k].includes(String(item[k]))) wrong.push({ field: `items.${i}.${k}`, message: `For ${m.code}: ${m.specs[k].join(" or ")}` });
   if (wrong.length) throw new ApiError(400, `Product ${i + 1} doesn't match model ${m.code}`, wrong);

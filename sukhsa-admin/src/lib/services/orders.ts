@@ -277,6 +277,13 @@ export async function listOrders(f: OrderFilter = {}) {
 }
 
 
+/** Every order, with only what the overview cards and lists need (no search, no limit). */
+export async function orderFigures() {
+  return (await col())
+    .find({}, { projection: { orderNo: 1, address: 1, nextDelivery: 1, createdAt: 1, "items.quantity": 1, "items.delivered": 1, "items.deliveredAt": 1, "items.expectedDelivery": 1, "items.modelCode": 1, "items.size": 1, "items.plate": 1, "items.variant": 1 } })
+    .toArray();
+}
+
 /** One order by its number ("ORD-0007"). */
 export async function getOrder(orderNo: string) {
   const o = await (await col()).findOne({ orderNo: orderNo.toUpperCase() }, { projection: { ipHash: 0 } });

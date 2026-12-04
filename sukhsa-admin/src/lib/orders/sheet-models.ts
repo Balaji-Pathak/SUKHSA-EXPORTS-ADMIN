@@ -52,6 +52,9 @@ export const SHEET_MODELS: SheetModel[] = [
   m("14JT", "7 MM", "H", { angle: ["60-4 MM"], pulley: ['8" 2-1 H'], belt: B41, shaft: ["40MM"], hoper: ["NORMAL", "ANGLE", "WELDING"] }),
   m("16JT", "4 MM", "L", { pulley: ['10" 2-1 L'], belt: ["B46 TIGER"] }),
   m("16JT", "5 MM", "H", { pulley: P10, belt: ["B46 TIGER"] }),
+  // 6 MM: same specs as 16JT 5MM H. 7 MM: same specs as 16JT 8MM H. (Added later, not in the original sheet.)
+  m("16JT", "6 MM", "H", { pulley: P10, belt: ["B46 TIGER"] }),
+  m("16JT", "7 MM", "H", { angle: ["80-3 MM"], pulley: P10, belt: ["B46 TIGER"], handi: ["HEAVY"] }),
   m("16JT", "8 MM", "H", { angle: ["80-3 MM"], pulley: P10, belt: ["B46 TIGER"], handi: ["HEAVY"] }),
   m("18JT", "8 MM", "H", { pulley: P8, belt: ["B49 TIGER"], handi: ["HEAVY"] }),
   // Sheet pulley "10" 2IN1 OR 10*2B" (2IN1 = 2-1, confirmed): the customer picks 10" 2-1 H, 10" 2-1 L or 10" 2 B.
