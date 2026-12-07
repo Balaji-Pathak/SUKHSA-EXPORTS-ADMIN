@@ -327,6 +327,9 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
                       </td>
                       <td className="whitespace-nowrap px-2 py-2 text-right font-semibold tabular-nums text-ink">
                         {!r.present ? <span className="font-normal text-ink-faint">Off</span> : c ? `${minutesToHours(c.netMinutes).toFixed(2)}h` : <span className="text-red-600">check times</span>}
+                        {r.present && c?.inUsed && (c.inUsed !== r.inTime || c.outUsed !== r.outTime) && (
+                          <span className="block text-[11px] font-normal text-ink-faint" title="Counted times: In within 10 min of a slot goes back to it, later goes to the next slot; Out goes back to its slot">{c.inUsed}–{c.outUsed}</span>
+                        )}
                       </td>
                       <td className="px-2 py-2 text-right tabular-nums text-brand">{r.present && c ? c.presentDays : "—"}</td>
                       <td className={`whitespace-nowrap px-4 py-2 text-right tabular-nums ${c?.hMinutes ? "text-accent" : "text-ink-faint"}`}>

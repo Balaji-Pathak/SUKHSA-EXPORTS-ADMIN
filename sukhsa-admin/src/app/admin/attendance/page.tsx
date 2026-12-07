@@ -13,6 +13,7 @@ import { googleStatus } from "@/lib/services/google";
 import { monthSheets } from "@/lib/sheets/google-sync";
 import { pageTitle } from "@/lib/company";
 import { thekaByDay } from "@/lib/services/theka";
+import { dayPaidMinutes } from "@/lib/payroll";
 
 export const metadata: Metadata = { title: pageTitle("Attendance", " Admin") };
 
@@ -122,7 +123,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
                   <th className={table.thNum}>P</th>
                   <th className={table.thNum} title="Total Working Hours (H): overtime + short-day and Sunday hours">Total (H)</th>
                   <th className={table.thNum} title="Theka hours recorded for the day (Theka work page)">Theka</th>
-                  <th className={table.thNum} title="Net − Theka: paid by the hour">Normal hrs</th>
+                  <th className={table.thNum} title="Net − Theka (Theka comes off H only): paid by the hour">Normal hrs</th>
                   <th className={table.th}>Status</th>
                   <th className={table.th} />
                 </tr>
@@ -140,8 +141,8 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
                         <Link href={`/admin/employees/${r.employeeId}?month=${r.month}`} className="hover:text-brand">{name}</Link>
                         <span className="font-normal text-ink-faint"> · {r.empCode}</span>
                       </td>
-                      <td className={table.td}>{r.inTime}</td>
-                      <td className={table.td}>{r.outTime ?? <span className="text-red-600">missing</span>}</td>
+                      <td className={table.td}>{r.inTime}{r.calc?.inUsed && r.calc.inUsed !== r.inTime && <span className="block text-xs text-ink-faint" title="Counted time after the grace adjustment">counted {r.calc.inUsed}</span>}</td>
+                      <td className={table.td}>{r.outTime ?? <span className="text-red-600">missing</span>}{r.calc?.outUsed && r.calc.outUsed !== r.outTime && <span className="block text-xs text-ink-faint" title="Counted time after the grace adjustment">counted {r.calc.outUsed}</span>}</td>
                       <td className={table.num}>{r.pausedSeconds ? fmtMinutes(r.pausedSeconds / 60) : "—"}</td>
                       <td className={table.num}>{r.calc ? fmtMinutes(r.calc.grossMinutes) : "—"}</td>
                       <td className={table.num}>{r.calc?.breakMinutes ? `${r.calc.breakMinutes}m` : "—"}</td>
@@ -149,7 +150,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
                       <td className={table.num}>{r.calc?.presentDays ?? "—"}</td>
                       <td className={table.num}>{r.calc ? fmtMinutes(r.calc.hMinutes) : "—"}</td>
                       <td className={table.num}>{thekaOf(r) ? <span className="text-red-600">{fmtMinutes(thekaOf(r))}</span> : "—"}</td>
-                      <td className={table.num}>{r.calc ? fmtMinutes(Math.max(0, r.calc.netMinutes - thekaOf(r))) : "—"}</td>
+                      <td className={table.num}>{r.calc ? fmtMinutes(dayPaidMinutes(r.calc.netMinutes, r.calc.hMinutes, thekaOf(r))) : "—"}</td>
                       <td className={table.td}>
                         {r.status === "open" ? <Badge tone="blue">Open</Badge> : r.status === "completed" ? <Badge tone="green">Present</Badge> : <Badge tone="amber">Short</Badge>}
                       </td>

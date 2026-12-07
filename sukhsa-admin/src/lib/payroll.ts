@@ -2,7 +2,7 @@
  * Sukhsa Exports payroll rules (Business Logic Specification §1–3). Pure functions, no
  * database access, so the same code runs in API routes, the Gate Desk, scripts and tests.
  *
- * Daily
+ * Daily (from TIMING_ADJUST_FROM on, In and Out are first moved to the half-hour slots, see adjustInMinutes / adjustOutMinutes)
  *   span    = out - in   (if out < in the shift crossed midnight: out += 24 h)
  *   gross   = span - round(pausedSeconds / 60)
  *   break   = min(breakMinutes, gross) only if gross >= 4.5 h (270 min), else 0
@@ -24,6 +24,32 @@
 export const BREAK_THRESHOLD_MINUTES = 270; // 4.5 hours
 export const DEFAULT_BREAK_MINUTES = 30;
 export const FULL_DAY_MINUTES = 480; // 8 hours
+
+// ---------- In / Out timing adjustment ----------
+// General timings are every exact hour and half hour (7:00, 7:30, 8:00 ...).
+/** Days from this date on use the adjusted In / Out times. Earlier days keep the clocked times. */
+export const TIMING_ADJUST_FROM = "2026-11-01";
+export const SLOT_MINUTES = 30;
+/** In up to 10 min after a slot counts as that slot; later moves to the next slot:
+ *  9:05 / 9:10 -> 9:00, 9:11 / 9:15 -> 9:30, 8:45 -> 9:00, 9:40 -> 9:30. */
+export const IN_GRACE_MINUTES = 10;
+
+/** In time in minutes since midnight after the grace (can be 1440 when 23:41+ rounds up to midnight). */
+export const adjustInMinutes = (min: number) => {
+  const past = min % SLOT_MINUTES;
+  return past <= IN_GRACE_MINUTES ? min - past : min - past + SLOT_MINUTES;
+};
+/** Out time always counts back to the slot it is in: 5:30 to 5:59 -> 5:30, 6:00 -> 6:00. */
+export const adjustOutMinutes = (min: number) => min - (min % SLOT_MINUTES);
+
+/** Minutes since midnight -> "HH:MM". */
+export const minutesToTime = (m: number) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+/** The In time payroll uses ("HH:MM"). */
+export const adjustInTime = (t: string) => minutesToTime(adjustInMinutes(parseTime(t)));
+/** The Out time payroll uses ("HH:MM"). */
+export const adjustOutTime = (t: string) => minutesToTime(adjustOutMinutes(parseTime(t)));
+/** Whether a day uses the adjusted timings. */
+export const usesAdjustedTimings = (date: string) => date >= TIMING_ADJUST_FROM;
 
 export interface DayInput {
   /** "YYYY-MM-DD" (the day the shift started) */
@@ -51,6 +77,9 @@ export interface DayResult {
   /** Minutes counted as Normal Hours (H). */
   hMinutes: number;
   status: "completed" | "short_shift";
+  /** In / Out times the hours were worked out from (after the grace adjustment). Missing on days saved before it. */
+  inUsed?: string;
+  outUsed?: string;
 }
 
 export interface MonthResult {
@@ -97,10 +126,15 @@ export function isSundayDate(date: string): boolean {
 }
 
 export function calculateDay(input: DayInput): DayResult {
-  const inMin = parseTime(input.inTime);
-  let outMin = parseTime(input.outTime);
-  const isOvernight = outMin < inMin;
-  if (isOvernight) outMin += 1440;
+  const adjust = usesAdjustedTimings(input.date);
+  const rawIn = parseTime(input.inTime);
+  const rawOut = parseTime(input.outTime);
+  // Overnight is decided on the clocked times, so rounding can never turn a same-day shift into a 24 h one.
+  const isOvernight = rawOut < rawIn;
+  const inMin = adjust ? adjustInMinutes(rawIn) : rawIn;
+  const outMin = (adjust ? adjustOutMinutes(rawOut) : rawOut) + (isOvernight ? 1440 : 0);
+  const inUsed = minutesToTime(inMin);
+  const outUsed = minutesToTime(outMin);
 
   const spanMinutes = Math.max(0, outMin - inMin);
   const pausedMinutes = Math.round((input.pausedSeconds ?? 0) / 60);
@@ -124,7 +158,7 @@ export function calculateDay(input: DayInput): DayResult {
   } else {
     status = "short_shift";
   }
-  return { date: input.date, isSunday, isOvernight, pausedMinutes, grossMinutes, breakMinutes, netMinutes, presentDays, overtimeMinutes, hMinutes, status };
+  return { date: input.date, isSunday, isOvernight, pausedMinutes, grossMinutes, breakMinutes, netMinutes, presentDays, overtimeMinutes, hMinutes, status, inUsed, outUsed };
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { calculateDay, calculateMonth, calculateStatutory, countPayDays, dayPaidMinutes, dayPayable, inHandSalary, isSundayDate, PayrollInputError, PF_ESI_MIN_NET_MINUTES, TEA_RATE_PER_CUP, teaExpense } from "./payroll";
+import { adjustInTime, adjustOutTime, calculateDay, calculateMonth, calculateStatutory, countPayDays, dayPaidMinutes, dayPayable, inHandSalary, isSundayDate, PayrollInputError, PF_ESI_MIN_NET_MINUTES, TEA_RATE_PER_CUP, teaExpense } from "./payroll";
 
 // 2026-10-05 is a Monday, 2026-10-04 is a Sunday.
 const MON = "2026-10-05";
@@ -173,4 +173,44 @@ test("PF / ESI amount uses the counted days: basic x days / days in month withou
   // Nov 2026 has 25 days without Sundays; 20 counted days on ₹10,000 basic -> ₹8,000, ESI ₹60, PF ₹960
   const st = calculateStatutory("2026-11", 20, 10000);
   assert.deepEqual([st.daysInMonth, st.amount, st.esi, st.pf], [25, 8000, 60, 960]);
+});
+
+test("In time: up to 10 min after a slot counts as the slot, later goes to the next slot", () => {
+  assert.deepEqual(["09:00", "09:05", "09:10", "09:11", "09:15", "09:29", "08:45", "07:05", "07:10", "09:40", "09:30", "08:20", "23:45"].map(adjustInTime),
+    ["09:00", "09:00", "09:00", "09:30", "09:30", "09:30", "09:00", "07:00", "07:00", "09:30", "09:30", "08:30", "00:00"]);
+});
+
+test("Out time: always counts back to the slot it is in", () => {
+  assert.deepEqual(["17:30", "17:45", "17:46", "17:59", "18:00", "16:10", "16:20", "15:05"].map(adjustOutTime),
+    ["17:30", "17:30", "17:30", "17:30", "18:00", "16:00", "16:00", "15:00"]);
+});
+
+test("adjusted timings drive hours, Present and PF/ESI days from November 2026", () => {
+  // 9:05 -> 9:00, 17:30: 8 h net -> 1P (was 7.92 h, short)
+  const d = calculateDay({ date: "2026-11-02", inTime: "09:05", outTime: "17:30" });
+  assert.equal(d.inUsed, "09:00");
+  assert.equal(d.outUsed, "17:30");
+  assert.equal(d.netMinutes, 480);
+  assert.equal(d.presentDays, 1);
+  // 9:00 - 17:45 -> Out 17:30: 8 h, not 8.25 h
+  assert.equal(calculateDay({ date: "2026-11-02", inTime: "09:00", outTime: "17:45" }).netMinutes, 480);
+  // 9:15 -> 9:30 and 17:50 -> 17:30: 7.5 h net, short day
+  const late = calculateDay({ date: "2026-11-02", inTime: "09:15", outTime: "17:50" });
+  assert.deepEqual([late.inUsed, late.outUsed, late.netMinutes, late.presentDays], ["09:30", "17:30", 450, 0]);
+  // 8:45 -> 9:00, 17:30: 8 h -> 1P
+  assert.equal(calculateDay({ date: "2026-11-02", inTime: "08:45", outTime: "17:30" }).presentDays, 1);
+  // 23:45 in, 08:10 out next day -> 00:00 - 08:00
+  const nightLate = calculateDay({ date: "2026-11-02", inTime: "23:45", outTime: "08:10" });
+  assert.deepEqual([nightLate.inUsed, nightLate.outUsed, nightLate.netMinutes], ["00:00", "08:00", 450]);
+  // 9:10 - 15:10 -> 9:00 - 15:00 = 5.5 h net: a PF/ESI day
+  assert.equal(countPayDays([calculateDay({ date: "2026-11-02", inTime: "09:10", outTime: "15:10" })]), 1);
+  // Overnight still works: 21:05 - 05:40 -> 21:00 - 05:30
+  const night = calculateDay({ date: "2026-11-02", inTime: "21:05", outTime: "05:40" });
+  assert.equal(night.isOvernight, true);
+  assert.equal(night.netMinutes, 480);
+  // Days before November 2026 keep the clocked times
+  const old = calculateDay({ date: "2026-10-30", inTime: "09:05", outTime: "17:30" });
+  assert.equal(old.inUsed, "09:05");
+  assert.equal(old.netMinutes, 475);
+  assert.equal(old.presentDays, 0);
 });

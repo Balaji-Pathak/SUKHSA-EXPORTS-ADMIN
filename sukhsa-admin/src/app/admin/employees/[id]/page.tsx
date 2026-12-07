@@ -75,7 +75,7 @@ export default async function EmployeePage({ params, searchParams }: { params: P
               {e.empCode} · {e.department || "No department"} · Attendance hourly rate <b className="text-ink">₹{fmtRate(e.hourlyRate)}/hr</b> · {e.breakMinutes} min break
             </p>
             <p className="mt-2 text-xs text-ink-faint">
-              8h+ Mon–Sat = 1 Present (P) · Total Working Hours (H) = overtime beyond 8h + hours on short days and Sundays · Attendance pay = (Hours worked − Theka) × Attendance hourly rate · Net Payable = Attendance pay + Contract pay
+              8h+ Mon–Sat = 1 Present (P) · Total Working Hours (H) = overtime beyond 8h + hours on short days and Sundays · Attendance pay = (Hours worked − Theka, taken from H only) × Attendance hourly rate · Net Payable = Attendance pay + Contract pay
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -238,8 +238,8 @@ export default async function EmployeePage({ params, searchParams }: { params: P
                     <tr key={d._id} className={table.row}>
                       <td className={`${table.td} font-mono text-xs`}>{d.date}</td>
                       <td className={table.td}>{d.isSunday ? <Badge tone="blue">Sun</Badge> : d.day}</td>
-                      <td className={table.td}>{d.inTime}</td>
-                      <td className={table.td}>{d.outTime ?? <span className="text-red-600">—</span>}{d.isOvernight && <span className="ml-1 text-xs text-accent">+1d</span>}</td>
+                      <td className={table.td}>{d.inTime}{d.inUsed && <span className="block text-xs text-ink-faint" title="Counted time after the grace adjustment">counted {d.inUsed}</span>}</td>
+                      <td className={table.td}>{d.outTime ?? <span className="text-red-600">—</span>}{d.isOvernight && <span className="ml-1 text-xs text-accent">+1d</span>}{d.outUsed && <span className="block text-xs text-ink-faint" title="Counted time after the grace adjustment">counted {d.outUsed}</span>}</td>
                       <td className={table.num}>{d.awayMinutes}m</td>
                       <td className={table.num}><b>{h2(d.workingHours)}</b></td>
                       <td className={table.num}>{d.present ?? "—"}</td>

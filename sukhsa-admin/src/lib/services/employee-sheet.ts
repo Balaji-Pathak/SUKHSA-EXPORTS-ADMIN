@@ -81,6 +81,9 @@ export async function employeeSheet(employeeId: string, month?: string) {
         day: dayLabel(r.date).split(",")[0],
         inTime: r.inTime,
         outTime: r.outTime,
+        /** Times the hours were counted from (after the In / Out grace), when different */
+        inUsed: r.calc?.inUsed && r.calc.inUsed !== r.inTime ? r.calc.inUsed : null,
+        outUsed: r.calc?.outUsed && r.calc.outUsed !== r.outTime ? r.calc.outUsed : null,
         pausedSeconds: r.pausedSeconds ?? 0,
         awayMinutes: Math.round((r.pausedSeconds ?? 0) / 60),
         workingHours: r.calc ? minutesToHours(r.calc.netMinutes) : null,

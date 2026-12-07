@@ -3,6 +3,7 @@ import { CalendarCheck } from "lucide-react";
 import { listAttendance } from "@/lib/services/attendance";
 import { listEmployees } from "@/lib/services/employees";
 import { thekaByDay } from "@/lib/services/theka";
+import { dayPaidMinutes } from "@/lib/payroll";
 import { currentMonthIST, dayLabel, fmtMinutes, isValidMonth, monthLabel } from "@/lib/dates";
 import { Badge, Card, EmptyState, MonthPicker, PageHeader, table } from "@/components/ui/ui";
 import { pageTitle } from "@/lib/company";
@@ -44,12 +45,12 @@ export default async function TeamAttendance({ searchParams }: { searchParams: P
                   <tr key={r._id} className={table.row}>
                     <td className={table.td}>{dayLabel(r.date)}</td>
                     <td className={table.tdStrong}>{names.get(r.employeeId) ?? r.empCode} <span className="font-normal text-ink-faint">· {r.empCode}</span></td>
-                    <td className={table.td}>{r.inTime}</td>
-                    <td className={table.td}>{r.outTime ?? "—"}</td>
+                    <td className={table.td}>{r.inTime}{r.calc?.inUsed && r.calc.inUsed !== r.inTime && <span className="block text-xs text-ink-faint" title="Counted time after the grace adjustment">counted {r.calc.inUsed}</span>}</td>
+                    <td className={table.td}>{r.outTime ?? "—"}{r.calc?.outUsed && r.calc.outUsed !== r.outTime && <span className="block text-xs text-ink-faint" title="Counted time after the grace adjustment">counted {r.calc.outUsed}</span>}</td>
                     <td className={table.num}>{r.pausedSeconds ? fmtMinutes(Math.round(r.pausedSeconds / 60)) : "—"}</td>
                     <td className={table.num}>{r.calc ? fmtMinutes(r.calc.netMinutes) : "—"}</td>
                     <td className={table.num}>{dayTheka.get(`${r.employeeId}|${r.date}`) ? <span className="text-red-600">{fmtMinutes(dayTheka.get(`${r.employeeId}|${r.date}`)!)}</span> : "—"}</td>
-                    <td className={table.num}>{r.calc ? fmtMinutes(Math.max(0, r.calc.netMinutes - (dayTheka.get(`${r.employeeId}|${r.date}`) ?? 0))) : "—"}</td>
+                    <td className={table.num}>{r.calc ? fmtMinutes(dayPaidMinutes(r.calc.netMinutes, r.calc.hMinutes, dayTheka.get(`${r.employeeId}|${r.date}`) ?? 0)) : "—"}</td>
                     <td className={table.num}>{r.calc?.presentDays ?? "—"}</td>
                     <td className={table.td}>
                       {!r.outTime ? <Badge tone="blue">Inside</Badge> : r.calc?.presentDays ? <Badge tone="green">Present</Badge> : <Badge tone="amber">Short</Badge>}
