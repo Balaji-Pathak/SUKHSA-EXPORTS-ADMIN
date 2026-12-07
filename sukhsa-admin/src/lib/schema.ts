@@ -221,6 +221,11 @@ export interface PayrollRun {
   rates?: Record<string, number> | null;
   /** employeeId -> monthly basic pay (PF / ESI), frozen together with the rates. */
   basics?: Record<string, number> | null;
+  /**
+   * Minimum net minutes a day needed to count for PF / ESI, frozen with the rates (330 = 5.5 h).
+   * Missing on a month frozen before that rule existed: those months keep counting every completed shift (0).
+   */
+  pfEsiMinMinutes?: number | null;
   events: { action: string; by: string; role: string; at: Date; note?: string | null; total?: number }[];
   updatedAt: Date;
 }

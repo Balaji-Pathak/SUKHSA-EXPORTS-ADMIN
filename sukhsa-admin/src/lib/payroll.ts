@@ -14,7 +14,8 @@
  * Monthly
  *   Working Hours      = sum of net
  *   Normal Hours (H)   = max(0, sum of H - Theka)
- *   Payable minutes    = max(0, Working - Theka)
+ *   Theka deducted     = min(Theka, sum of H)   (only from H; the 8 h of a Present day is never cut)
+ *   Payable minutes    = Working - Theka deducted   (= 8 h x P + Normal Hours)
  *   Hourly Pay         = Payable hours x hourly rate
  *   Contract Pay       = sum of the month's Theka entries (pieces x per-piece rate)
  *   Net Payable        = Hourly Pay + Contract Pay
@@ -68,7 +69,7 @@ export interface MonthResult {
   hourlyRate: number;
   grossPayable: number;
   thekaDeductionAmount: number;
-  /** (Working - Theka) hours x rate: the hourly-paid part */
+  /** (Working - Theka taken from H) hours x rate: the hourly-paid part */
   hourlyPayable: number;
   /** Theka (contract) pay: pieces x per-piece rate */
   contractPay: number;
@@ -140,8 +141,10 @@ export function calculateMonth(
   const totalHMinutes = days.reduce((s, d) => s + d.hMinutes, 0);
   const overtimeMinutes = days.reduce((s, d) => s + (d.overtimeMinutes ?? 0), 0);
   const presentDays = days.reduce((s, d) => s + d.presentDays, 0);
-  const normalHMinutes = Math.max(0, totalHMinutes - thekaMinutes);
-  const netPayableMinutes = Math.max(0, workingMinutes - thekaMinutes);
+  // Theka comes off H (overtime + short-day + Sunday hours) only, never off a Present day's 8 hours.
+  const thekaDeductedMinutes = Math.min(thekaMinutes, totalHMinutes);
+  const normalHMinutes = totalHMinutes - thekaDeductedMinutes;
+  const netPayableMinutes = Math.max(0, workingMinutes - thekaDeductedMinutes);
   // From exact minutes, so rounding the hours never shifts the rupee value.
   const hourlyPayable = round2((netPayableMinutes / 60) * hourlyRate);
   return {
@@ -157,14 +160,17 @@ export function calculateMonth(
     netPayableHours: round2(netPayableMinutes / 60),
     hourlyRate,
     grossPayable: round2((workingMinutes / 60) * hourlyRate),
-    thekaDeductionAmount: round2((Math.min(workingMinutes, thekaMinutes) / 60) * hourlyRate),
+    thekaDeductionAmount: round2((thekaDeductedMinutes / 60) * hourlyRate),
     hourlyPayable,
     contractPay: round2(contractPay),
     payableAmount: round2(hourlyPayable + contractPay),
   };
 }
 
-/** One day's hourly pay: the minutes paid by the hour (worked minus that day's Theka) x rate. */
+/** A day's minutes paid by the hour: worked minus that day's Theka, taken from the day's H only. */
+export const dayPaidMinutes = (netMinutes: number, hMinutes: number, thekaMinutes: number) => Math.max(0, netMinutes - Math.min(thekaMinutes, hMinutes));
+
+/** One day's hourly pay: the minutes paid by the hour (see dayPaidMinutes) x rate. */
 export const dayPayable = (netMinutes: number, hourlyRate: number) => round2(round2(netMinutes / 60) * hourlyRate);
 
 export const minutesToHours = (m: number) => round2(m / 60);
@@ -173,6 +179,14 @@ export const minutesToHours = (m: number) => round2(m / 60);
 
 export const ESI_RATE = 0.0075; // 0.75 %
 export const PF_RATE = 0.12; // 12 %
+/**
+ * A Mon-Sat day counts for PF / ESI only when the employee actually worked at least 5.5 hours: net minutes, i.e.
+ * after paused (Away) time and the break are taken off. Clock times don't matter, only the hours worked:
+ *   9:00-13:00 = 4 h (no break under 4.5 h)  -> not counted
+ *   9:00-14:00 = 5 h - 30 min break = 4.5 h  -> not counted
+ *   9:00-15:00 = 6 h - 30 min break = 5.5 h  -> counted
+ */
+export const PF_ESI_MIN_NET_MINUTES = 330; // 5.5 hours
 
 /** Days in the month without Sundays (Nov 2026: 30 - 5 = 25). Holidays are not removed. */
 export function daysExcludingSundays(month: string): number {
@@ -185,7 +199,7 @@ export function daysExcludingSundays(month: string): number {
 
 export interface Statutory {
   basicPay: number;
-  /** Days worked: every Mon-Sat day with a completed shift, full or short (Sundays are not counted). */
+  /** Days worked: Mon-Sat days with at least PF_ESI_MIN_NET_MINUTES of net work (Sundays are not counted). */
   payDays: number;
   daysInMonth: number;
   /** Basic x P / days in month: the wage PF and ESI are calculated on. */
@@ -196,8 +210,13 @@ export interface Statutory {
   netAmount: number;
 }
 
-/** Days that count for PF / ESI: completed Mon-Sat shifts of any length (full days and short days). */
-export const countPayDays = (days: { isSunday?: boolean }[]) => days.filter((d) => !d.isSunday).length;
+/**
+ * Days that count for PF / ESI: completed Mon-Sat shifts with at least `minNetMinutes` of net work (5.5 h by default).
+ * minNetMinutes = 0 is the older rule (every completed Mon-Sat shift, any length), still used for months that were
+ * submitted before the 5.5-hour rule, so their PF / ESI never change by themselves.
+ */
+export const countPayDays = (days: { isSunday?: boolean; netMinutes: number }[], minNetMinutes: number = PF_ESI_MIN_NET_MINUTES) =>
+  days.filter((d) => !d.isSunday && d.netMinutes >= minNetMinutes).length;
 
 /**
  * Statutory statement for one employee and month. Each value is rounded to the nearest rupee, like the

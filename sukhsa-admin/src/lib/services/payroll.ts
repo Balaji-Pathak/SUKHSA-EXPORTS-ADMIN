@@ -1,7 +1,7 @@
 import "server-only";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type AttendanceRecord, type Employee, type MonthlyTheka, type PayrollRun } from "@/lib/schema";
-import { calculateMonth, calculateStatutory, countPayDays, inHandSalary, minutesToHours } from "@/lib/payroll";
+import { PF_ESI_MIN_NET_MINUTES, calculateMonth, calculateStatutory, countPayDays, inHandSalary, minutesToHours } from "@/lib/payroll";
 import { monthLabel } from "@/lib/dates";
 import { getRun, STATUS_LABEL } from "./locks";
 import { effectiveTheka, thekaTotals, type ThekaTotal } from "./theka";
@@ -24,7 +24,7 @@ export interface PayrollRow {
   grossPayable: number;
   thekaDeductionAmount: number;
   netPayableHours: number;
-  /** (Working - Theka) hours x rate */
+  /** (Working - Theka taken from H) hours x rate */
   hourlyPayable: number;
   /** Theka (contract) work: pieces x per-piece rate */
   contractPay: number;
@@ -101,6 +101,8 @@ function buildPayroll(month: string, category: "permanent" | "temporary" | undef
   const frozen = run && ["submitted", "approved", "paid"].includes(run.status);
   const frozenRates = frozen ? (run.rates ?? null) : null;
   const frozenBasics = frozen ? (run.basics ?? null) : null;
+  // PF / ESI days: the 5.5-hour rule, or the rule the month was frozen with (months frozen before it: any length).
+  const pfEsiMin = frozen ? (run.pfEsiMinMinutes ?? 0) : PF_ESI_MIN_NET_MINUTES;
   const rows: PayrollRow[] = employees.map((e) => {
     const recs = byEmp.get(e._id) ?? [];
     const done = recs.filter((r) => r.calc).map((r) => r.calc!);
@@ -109,7 +111,7 @@ function buildPayroll(month: string, category: "permanent" | "temporary" | undef
     const th = effectiveTheka(entryTotals.get(`${e._id}|${month}`), thekaBy.get(e._id));
     const m = calculateMonth(month, done, th.minutes, rate, th.contractPay);
     const basic = e.category === "permanent" ? (frozenBasics?.[e._id] ?? e.basicPay ?? 0) : 0;
-    const payDays = countPayDays(done);
+    const payDays = countPayDays(done, pfEsiMin);
     const st = calculateStatutory(month, payDays, basic);
     const t = tea.get(`${e._id}|${month}`);
     return {

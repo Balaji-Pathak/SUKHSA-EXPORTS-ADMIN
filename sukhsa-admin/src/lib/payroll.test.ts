@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { calculateDay, calculateMonth, dayPayable, inHandSalary, isSundayDate, PayrollInputError, TEA_RATE_PER_CUP, teaExpense } from "./payroll";
+import { calculateDay, calculateMonth, calculateStatutory, countPayDays, dayPaidMinutes, dayPayable, inHandSalary, isSundayDate, PayrollInputError, PF_ESI_MIN_NET_MINUTES, TEA_RATE_PER_CUP, teaExpense } from "./payroll";
 
 // 2026-10-05 is a Monday, 2026-10-04 is a Sunday.
 const MON = "2026-10-05";
@@ -67,7 +67,7 @@ test("invalid time is rejected", () => {
   assert.throws(() => calculateDay({ date: MON, inTime: "25:00", outTime: "09:00" }), PayrollInputError);
 });
 
-test("month: payable = (Working - Theka) x rate, never below zero; gross and Theka amounts", () => {
+test("month: payable = (Working - Theka from H) x rate; gross and Theka amounts", () => {
   const days = [
     { presentDays: 1 as const, netMinutes: 570, hMinutes: 90, overtimeMinutes: 90 },
     { presentDays: 0 as const, netMinutes: 390, hMinutes: 390, overtimeMinutes: 0 },
@@ -79,7 +79,11 @@ test("month: payable = (Working - Theka) x rate, never below zero; gross and The
   );
   assert.equal(m.grossPayable, 1350.08);
   assert.equal(m.thekaDeductionAmount, 84.38);
-  assert.equal(calculateMonth("2026-10", days, 10_000, 84.38).payableAmount, 0);
+  // Theka larger than H only wipes out H: the Present day's 8 h stays paid (8h x 84.38)
+  const big = calculateMonth("2026-10", days, 10_000, 84.38);
+  assert.equal(big.netPayableMinutes, 480);
+  assert.equal(big.payableAmount, 675.04);
+  assert.equal(big.thekaDeductionAmount, 675.04); // 480 min of H x rate
 });
 
 test("matches October 2026 master sheet for EMP-001", () => {
@@ -102,17 +106,29 @@ test("2-decimal hourly rate: 8h x 75.13 = 601.04", () => {
   assert.equal(m.payableAmount, 601.04);
 });
 
-test("Theka entries: hours come off once, contract pay is added on top", () => {
-  // 8h day, 5h of it Theka work, rate ₹100/h, contract pay ₹500 (pieces x per-piece rate)
-  const day = calculateDay({ date: "2026-10-05", inTime: "09:00", outTime: "17:30", breakMinutes: 30 });
+test("Theka entries: hours come off H once, contract pay is added on top", () => {
+  // 11h day (P = 1, H = 3h), 5h of Theka work, rate ₹100/h, contract pay ₹500 (pieces x per-piece rate)
+  const day = calculateDay({ date: "2026-10-05", inTime: "08:00", outTime: "19:30", breakMinutes: 30 });
+  assert.equal(day.hMinutes, 180);
   const m = calculateMonth("2026-10", [day], 300, 100, 500);
-  assert.equal(m.workingMinutes, 480);
-  assert.equal(m.netPayableMinutes, 180); // 8h - 5h Theka = 3h paid by the hour
-  assert.equal(m.hourlyPayable, 300);
+  assert.equal(m.workingMinutes, 660);
+  assert.equal(m.normalHMinutes, 0);
+  assert.equal(m.netPayableMinutes, 480); // only the 3h of H is cut; the 8h day stays paid
+  assert.equal(m.thekaDeductionAmount, 300);
+  assert.equal(m.hourlyPayable, 800);
   assert.equal(m.contractPay, 500);
-  assert.equal(m.payableAmount, 800);
+  assert.equal(m.payableAmount, 1300);
   // No contract pay: same as before
-  assert.equal(calculateMonth("2026-10", [day], 300, 100).payableAmount, 300);
+  assert.equal(calculateMonth("2026-10", [day], 300, 100).payableAmount, 800);
+  // Theka within H: 2h off 3h of H -> 9h paid
+  assert.equal(calculateMonth("2026-10", [day], 120, 100).netPayableMinutes, 540);
+});
+
+test("day paid minutes: Theka comes off that day's H only", () => {
+  assert.equal(dayPaidMinutes(660, 180, 300), 480); // 11h day, H 3h, 5h Theka
+  assert.equal(dayPaidMinutes(660, 180, 60), 600); // 1h Theka out of 3h H
+  assert.equal(dayPaidMinutes(480, 0, 300), 480); // exact 8h day: no H, nothing cut
+  assert.equal(dayPaidMinutes(390, 390, 300), 90); // short day: H = whole day
 });
 
 test("Tea: cups x ₹2.50, taken off the in-hand salary once", () => {
@@ -124,4 +140,37 @@ test("Tea: cups x ₹2.50, taken off the in-hand salary once", () => {
   // Net payable 12,000 - PF 1,200 - ESI 75 - tea 155 = 10,570
   assert.equal(inHandSalary(12000, 1200, 75, 155), 10570);
   assert.equal(inHandSalary(601.04, 0, 0, 7.5), 593.54);
+});
+
+test("PF / ESI days: only Mon-Sat days with 5.5 h+ net work (after break) count", () => {
+  assert.equal(PF_ESI_MIN_NET_MINUTES, 330);
+  const day = (outTime: string, date = "2026-11-02") => calculateDay({ date, inTime: "09:00", outTime }); // 2 Nov 2026 = Monday
+  // The three examples: 9-13 = 4 h, 9-14 = 5 h - 30 min break = 4.5 h, 9-15 = 6 h - 30 min = 5.5 h
+  assert.equal(day("13:00").netMinutes, 240);
+  assert.equal(day("14:00").netMinutes, 270);
+  assert.equal(day("15:00").netMinutes, 330);
+  assert.equal(countPayDays([day("13:00")]), 0);
+  assert.equal(countPayDays([day("14:00")]), 0);
+  assert.equal(countPayDays([day("15:00")]), 1);
+  // one minute short of 5.5 h does not count; a full day does
+  assert.equal(countPayDays([day("14:59")]), 0);
+  assert.equal(countPayDays([day("17:30")]), 1);
+  // Away (paused) time comes off too: 9-15 with 10 min away = 5 h 20 min -> not counted
+  assert.equal(countPayDays([calculateDay({ date: "2026-11-02", inTime: "09:00", outTime: "15:00", pausedSeconds: 600 })]), 0);
+  // Sundays never count, however long (8 Nov 2026 = Sunday)
+  assert.equal(countPayDays([day("18:00", "2026-11-08")]), 0);
+  // a month: 2 counted days of 4
+  assert.equal(countPayDays([day("13:00"), day("15:00", "2026-11-03"), day("14:00", "2026-11-04"), day("17:30", "2026-11-05")]), 2);
+});
+
+test("PF / ESI days: the older rule (0) still counts every completed Mon-Sat shift, for months frozen before 5.5 h", () => {
+  const short = calculateDay({ date: "2026-11-02", inTime: "09:00", outTime: "13:00" });
+  assert.equal(countPayDays([short], 0), 1);
+  assert.equal(countPayDays([short]), 0);
+});
+
+test("PF / ESI amount uses the counted days: basic x days / days in month without Sundays", () => {
+  // Nov 2026 has 25 days without Sundays; 20 counted days on ₹10,000 basic -> ₹8,000, ESI ₹60, PF ₹960
+  const st = calculateStatutory("2026-11", 20, 10000);
+  assert.deepEqual([st.daysInMonth, st.amount, st.esi, st.pf], [25, 8000, 60, 960]);
 });

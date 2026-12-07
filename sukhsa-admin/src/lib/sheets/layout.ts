@@ -2,7 +2,7 @@ import "server-only";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type AttendanceRecord, type Employee } from "@/lib/schema";
 import { monthlyPayroll } from "@/lib/services/payroll";
-import { calculateStatutory, dayPayable } from "@/lib/payroll";
+import { calculateStatutory, dayPaidMinutes, dayPayable } from "@/lib/payroll";
 import { employeeSheet } from "@/lib/services/employee-sheet";
 import { STATUS_LABEL } from "@/lib/services/locks";
 import { thekaByDay } from "@/lib/services/theka";
@@ -120,7 +120,7 @@ export async function megaMonthTab(month: string, category?: "permanent" | "temp
     name: month,
     title: [
       `${COMPANY.name} · ${category ? CATEGORY[category] : "All employees"} · ${p.label}`,
-      `Payroll status: ${STATUS_LABEL[p.run.status]} · Hourly Pay = (Hours Worked − Theka) × Attendance Hourly Rate · Total Working Hours (H) = overtime + short-day and Sunday hours, after Theka · Net Payable = Hourly Pay + Contract Pay (Theka pieces × rate) · Tea Expense = Tea Cups × Rate per Cup · PF, ESI, tea deduction and in-hand salary are on the payroll sheet`,
+      `Payroll status: ${STATUS_LABEL[p.run.status]} · Hourly Pay = (Hours Worked − Theka, taken from H only) × Attendance Hourly Rate · Total Working Hours (H) = overtime + short-day and Sunday hours, after Theka · Net Payable = Hourly Pay + Contract Pay (Theka pieces × rate) · Tea Expense = Tea Cups × Rate per Cup · PF, ESI, tea deduction and in-hand salary are on the payroll sheet`,
       generated(),
     ],
     columns: [...MEGA_COLUMNS, ...TEA_COLUMNS],
@@ -213,7 +213,7 @@ export async function pfEsiTab(month: string, category?: "permanent" | "temporar
     name: `Payroll ${month}`,
     title: [
       `${COMPANY.name} · Payroll of ${p.label} · ${category ? CATEGORY[category] : "All employees"}`,
-      `Total Days = days worked Mon–Sat (full or short) · Amount = Minimum Wages × Total Days ÷ ${dim} (month without Sundays) · ESI 0.75% · PF 12% · Net Payable = Hourly Pay + Contract Pay · Tea Expense = Tea Cups × Rate per Cup · In-hand = Net Payable − PF − ESI − Tea Expense · Payroll ${STATUS_LABEL[p.run.status]}`,
+      `Total Days = Mon–Sat days with 5.5 h+ worked (after break) · Amount = Minimum Wages × Total Days ÷ ${dim} (month without Sundays) · ESI 0.75% · PF 12% · Net Payable = Hourly Pay + Contract Pay · Tea Expense = Tea Cups × Rate per Cup · In-hand = Net Payable − PF − ESI − Tea Expense · Payroll ${STATUS_LABEL[p.run.status]}`,
       generated(),
     ],
     columns: PF_ESI_COLUMNS,
@@ -384,7 +384,7 @@ export async function monthDaysTab(month: string, category: "permanent" | "tempo
     const e = emp.get(r.employeeId)!;
     const c = r.calc;
     const th = dayTheka.get(`${r.employeeId}|${r.date}`) ?? 0;
-    const paid = c ? Math.max(0, c.netMinutes - th) : 0;
+    const paid = c ? dayPaidMinutes(c.netMinutes, c.hMinutes, th) : 0;
     return [
       e.empCode,
       e.name,

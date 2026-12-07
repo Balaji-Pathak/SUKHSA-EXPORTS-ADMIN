@@ -153,7 +153,7 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
                   <th className={table.th}>Worker name</th>
                   <th className={table.th}>Father&apos;s name</th>
                   <th className={table.thNum}>Minimum wages</th>
-                  <th className={table.thNum} title="Days worked Mon–Sat, full or short (Sundays not counted)">Total days</th>
+                  <th className={table.thNum} title="Mon–Sat days with at least 5.5 hours worked, after the break (Sundays not counted)">Total days</th>
                   <th className={table.thNum} title="Minimum wages × Total days ÷ Days in month">Amount</th>
                   <th className={table.thNum} title="0.75% of Amount">ESI</th>
                   <th className={table.thNum} title="12% of Amount">PF</th>

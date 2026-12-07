@@ -5,6 +5,7 @@ import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type Employee, type PayrollRemark, type PayrollRun, type PayrollRunStatus } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { fmtRupees, monthLabel } from "@/lib/dates";
+import { PF_ESI_MIN_NET_MINUTES } from "@/lib/payroll";
 import { monthlyPayroll } from "./payroll";
 import { logChange } from "./audit";
 import { notifyRoles } from "./notifications";
@@ -61,8 +62,10 @@ export async function transitionRun(month: string, action: RunAction, note: stri
   const rates = Object.fromEntries(p.rows.map((r) => [r.employeeId, r.hourlyRate]));
   // Basic pay (PF / ESI) is frozen the same way.
   const basics = Object.fromEntries(p.rows.filter((r) => r.basicPay > 0).map((r) => [r.employeeId, r.basicPay]));
+  // So is the PF / ESI day rule (5.5 h of net work), so a later change to it never alters this month either.
+  const pfEsiMinMinutes = PF_ESI_MIN_NET_MINUTES;
   const set: Partial<PayrollRun> = { status: rule.to, updatedAt: new Date(), note: note ?? null };
-  if (action === "submit") Object.assign(set, { submitted: stamp, approved: null, paid: null, rates, basics });
+  if (action === "submit") Object.assign(set, { submitted: stamp, approved: null, paid: null, rates, basics, pfEsiMinMinutes });
   if (action === "approve") {
     if (current === "submitted") {
       const submittedTotal = (await col.findOne({ _id: month }))?.submitted?.total;
@@ -70,12 +73,12 @@ export async function transitionRun(month: string, action: RunAction, note: stri
         throw new ApiError(409, "The totals changed after submission. Request changes so Accounts can re-check and submit again.");
       }
     } else {
-      Object.assign(set, { rates, basics });
+      Object.assign(set, { rates, basics, pfEsiMinMinutes });
     }
     set.approved = stamp;
   }
   if (action === "mark_paid") set.paid = stamp;
-  if (action === "reopen") Object.assign(set, { approved: null, paid: null, rates: null, basics: null });
+  if (action === "reopen") Object.assign(set, { approved: null, paid: null, rates: null, basics: null, pfEsiMinMinutes: null });
 
   // "Request changes" with a written note also files it as an open month-level note for Accounts.
   const push: Record<string, unknown> = { events: { action, by: actor.email, role: actor.role, at: new Date(), note: note ?? null, total: p.totals.payableAmount } };

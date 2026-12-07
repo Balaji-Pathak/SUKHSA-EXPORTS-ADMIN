@@ -1,7 +1,7 @@
 import "server-only";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type AttendanceRecord, type Employee, type MonthlyTheka, type PayrollRun } from "@/lib/schema";
-import { calculateMonth, dayPayable, minutesToHours } from "@/lib/payroll";
+import { calculateMonth, dayPaidMinutes, dayPayable, minutesToHours } from "@/lib/payroll";
 import { dayLabel, monthLabel } from "@/lib/dates";
 import { notFound } from "@/lib/api/errors";
 import { COMPANY } from "@/lib/company";
@@ -89,9 +89,9 @@ export async function employeeSheet(employeeId: string, month?: string) {
         normalHours: r.calc ? minutesToHours(r.calc.hMinutes) : null,
         /** Theka hours recorded for this day (day entries; whole-month entries show only in the month total) */
         thekaHours: minutesToHours(dayTheka.get(`${employeeId}|${r.date}`) ?? 0),
-        /** Worked hours minus that day's Theka: the hours paid by the hour (e.g. 8h - 5h Theka = 3h) */
-        paidHours: r.calc ? minutesToHours(Math.max(0, r.calc.netMinutes - (dayTheka.get(`${employeeId}|${r.date}`) ?? 0))) : null,
-        payable: r.calc ? dayPayable(Math.max(0, r.calc.netMinutes - (dayTheka.get(`${employeeId}|${r.date}`) ?? 0)), rateFor(selected)) : null,
+        /** Worked hours minus that day's Theka, taken from the day's H only (e.g. 10h day, H 2h, 5h Theka = 8h paid) */
+        paidHours: r.calc ? minutesToHours(dayPaidMinutes(r.calc.netMinutes, r.calc.hMinutes, dayTheka.get(`${employeeId}|${r.date}`) ?? 0)) : null,
+        payable: r.calc ? dayPayable(dayPaidMinutes(r.calc.netMinutes, r.calc.hMinutes, dayTheka.get(`${employeeId}|${r.date}`) ?? 0), rateFor(selected)) : null,
         status: r.status,
         isSunday: r.calc?.isSunday ?? false,
         isOvernight: r.calc?.isOvernight ?? false,

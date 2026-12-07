@@ -57,7 +57,7 @@ export async function thekaWorkbook(month: string): Promise<Workbook> {
 
   const summary: SheetTab = {
     name: `Contract ${month}`,
-    title: [`${COMPANY.name} · CONTRACT ${label.toUpperCase()}`, "Contract Pay = No. of Pieces × Per Piece Rate · Theka hours are deducted once from the hourly-paid hours in payroll", `${emps.length} employees · ${entries.length} entries`],
+    title: [`${COMPANY.name} · CONTRACT ${label.toUpperCase()}`, "Contract Pay = No. of Pieces × Per Piece Rate · Theka hours are deducted once in payroll, from Total Working Hours (H) only", `${emps.length} employees · ${entries.length} entries`],
     columns,
     rows,
     footer: [{ style: "net", cells: ["TOTAL", "", `${emps.length} employees`, "", null, null, grand, r2(grandMin / 60)] }],
