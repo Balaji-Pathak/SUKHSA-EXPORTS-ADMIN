@@ -6,7 +6,7 @@ import { requireRole } from "@/lib/session";
 import { INVENTORY_MANAGE_ROLES, INVENTORY_ROLES } from "@/lib/access";
 import { ApiError } from "@/lib/api/errors";
 import { getProduct, listCategories, listMovements, productView } from "@/lib/services/inventory";
-import { MOVEMENT_LABEL, TYPE_LABEL, TYPE_TONE, fmtQty, isStocked } from "@/lib/inventory/catalog";
+import { MOVEMENT_LABEL, fmtQty } from "@/lib/inventory/catalog";
 import { Badge, Card, CardHeader, EmptyState, PageHeader, StatCard, table } from "@/components/ui/ui";
 import { EditProductButton } from "@/components/inventory/ProductForm";
 import { ProductStatusActions, StockDialog } from "@/components/inventory/InventoryActions";
@@ -29,7 +29,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
     throw e;
   }
   const p = productView(doc);
-  const stocked = isStocked(p.type);
+  const stocked = p.tracksStock;
   const [categories, moves] = await Promise.all([listCategories(), stocked ? listMovements({ productId: id, perPage: 20 }) : null]);
   const low = stocked && p.reorderLevel !== null && p.stockQty <= p.reorderLevel;
 
@@ -48,7 +48,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
         subtitle={
           <span className="flex flex-wrap items-center gap-2">
             <span className="tabular-nums">{p.code}</span>·<span>{p.categoryName}</span>
-            <Badge tone={TYPE_TONE[p.type]}>{TYPE_LABEL[p.type]}</Badge>
+            {!stocked && <Badge>No stock</Badge>}
             {p.active ? <Badge tone="green">Active</Badge> : <Badge>Switched off</Badge>}
           </span>
         }
@@ -56,7 +56,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
           canManage ? (
             <>
               {stocked && p.active && <StockDialog product={p} hasHistory={(moves?.total ?? 0) > 0} />}
-              <EditProductButton categories={categories.map((c) => ({ _id: c._id, name: c.name, defaultType: c.defaultType, active: c.active }))} product={p} />
+              <EditProductButton categories={categories.map((c) => ({ _id: c._id, name: c.name, tracksStock: c.tracksStock, active: c.active }))} product={p} />
               <ProductStatusActions id={p._id} name={p.name} active={p.active} canDelete={!moves?.total} />
             </>
           ) : undefined

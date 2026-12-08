@@ -1,32 +1,32 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { Boxes, Factory, Search, TriangleAlert, Warehouse } from "lucide-react";
+import { Boxes, CircleSlash, PackageCheck, Search, TriangleAlert, Warehouse } from "lucide-react";
 import { requireRole } from "@/lib/session";
 import { INVENTORY_MANAGE_ROLES, INVENTORY_ROLES } from "@/lib/access";
-import { listProducts, productsWithHistory, stockSummary, type ProductQuery } from "@/lib/services/inventory";
-import { STOCKED_TYPES, TYPE_LABEL, TYPE_TAB, TYPE_TONE, fmtQty, type ProductType } from "@/lib/inventory/catalog";
+import { listCategories, listProducts, productsWithHistory, stockSummary, type ProductQuery } from "@/lib/services/inventory";
+import { fmtQty } from "@/lib/inventory/catalog";
 import { Badge, Card, EmptyState, PageHeader, Pagination, StatCard, field, table } from "@/components/ui/ui";
 import { StockDialog } from "@/components/inventory/InventoryActions";
 import { pageTitle } from "@/lib/company";
 
 export const metadata: Metadata = { title: pageTitle("Stock Levels") };
 
-type SP = { q?: string; type?: string; low?: string; sort?: string; page?: string };
-const ICON: Record<string, typeof Boxes> = { raw_material: Factory, semi_finished: Boxes, finished_good: Warehouse };
+type SP = { q?: string; category?: string; low?: string; sort?: string; page?: string };
 
 export default async function StockPage({ searchParams }: { searchParams: Promise<SP> }) {
   const user = await requireRole(INVENTORY_ROLES);
   const canManage = INVENTORY_MANAGE_ROLES.includes(user.role);
   const sp = await searchParams;
-  const type = STOCKED_TYPES.includes(sp.type as ProductType) ? (sp.type as ProductType) : undefined;
   const low = sp.low === "1";
   const sort: ProductQuery["sort"] = sp.sort === "stock" ? "stock" : "name";
-  const [list, summary] = await Promise.all([
-    listProducts({ q: sp.q, type: type ?? "stocked", low, sort, dir: "asc", page: Number(sp.page) || 1 }),
+  const [list, summary, categories] = await Promise.all([
+    listProducts({ q: sp.q, stocked: true, categoryIds: sp.category ? [sp.category] : undefined, stocks: low ? ["low"] : undefined, sort, dir: "asc", page: Number(sp.page) || 1 }),
     stockSummary(),
+    listCategories(),
   ]);
   const withHistory = await productsWithHistory(list.rows.map((r) => r._id));
-  const lowTotal = STOCKED_TYPES.reduce((s, t) => s + summary[t].low, 0);
+  const lowTotal = summary.low;
+  const stockCats = categories.filter((c) => c.tracksStock && c.active);
 
   const href = (patch: Partial<SP>) => {
     const q = new URLSearchParams(Object.entries({ ...sp, page: undefined, ...patch }).filter(([, v]) => v) as [string, string][]);
@@ -40,12 +40,12 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
 
   return (
     <div className="animate-rise">
-      <PageHeader title="Stock Levels" subtitle="Raw materials, semi-finished and finished goods. Services and non-inventory items keep no stock." />
+      <PageHeader title="Stock Levels" subtitle="Products in categories that keep stock. Categories set to No stock (services, charges) aren't listed." />
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {STOCKED_TYPES.map((t) => (
-          <StatCard key={t} icon={ICON[t] ?? Boxes} label={TYPE_TAB[t]} tone={t === "finished_good" ? "brand" : t === "semi_finished" ? "accent" : "ink"} value={`${summary[t].inStock} / ${summary[t].items}`} hint="items in stock / active items" />
-        ))}
+        <StatCard icon={Boxes} label="Stock items" tone="ink" value={summary.items} hint="active products that keep stock" />
+        <StatCard icon={PackageCheck} label="In stock" tone="brand" value={summary.inStock} hint="above 0" />
+        <StatCard icon={CircleSlash} label="Out of stock" tone="accent" value={summary.items - summary.inStock} hint="at 0" />
         <StatCard icon={TriangleAlert} label="Low stock" tone={lowTotal ? "red" : "ink"} value={lowTotal} hint="at or below the reorder level" />
       </div>
 
@@ -53,13 +53,13 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
         <div className="flex flex-col gap-3 border-b border-line p-4 lg:flex-row lg:items-center lg:justify-between">
           <form className="relative w-full lg:max-w-sm" action="/inventory/stock">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-faint" />
-            {type && <input type="hidden" name="type" value={type} />}
+            {sp.category && <input type="hidden" name="category" value={sp.category} />}
             {low && <input type="hidden" name="low" value="1" />}
             <input name="q" defaultValue={sp.q} placeholder="Search name, code or category" className={`${field.input} pl-9`} />
           </form>
           <div className="flex flex-wrap gap-1.5">
-            {chip("All stocked", { type: "" }, !type)}
-            {STOCKED_TYPES.map((t) => chip(TYPE_TAB[t], { type: t }, type === t))}
+            {chip("All", { category: "" }, !sp.category)}
+            {stockCats.map((c) => chip(c.name, { category: c._id }, sp.category === c._id))}
             <span className="mx-1 w-px self-stretch bg-line" />
             {chip(`Low stock${lowTotal ? ` (${lowTotal})` : ""}`, { low: low ? "" : "1" }, low)}
             {chip(sort === "stock" ? "Sorted: lowest first" : "Sort: lowest first", { sort: sort === "stock" ? "" : "stock" }, sort === "stock")}
@@ -76,7 +76,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
                 <tr>
                   <th className={table.th}>Code</th>
                   <th className={table.th}>Product</th>
-                  <th className={table.th}>Type</th>
+                  <th className={table.th}>Category</th>
                   <th className={table.thNum}>In stock</th>
                   <th className={table.th}>UOM</th>
                   <th className={table.thNum}>Reorder at</th>
@@ -93,11 +93,8 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
                         <Link href={`/inventory/products/${p._id}`} className="hover:text-brand">
                           {p.name}
                         </Link>
-                        <div className="text-xs font-normal text-ink-faint">{p.categoryName}</div>
                       </td>
-                      <td className={table.td}>
-                        <Badge tone={TYPE_TONE[p.type]}>{TYPE_LABEL[p.type]}</Badge>
-                      </td>
+                      <td className={table.td}>{p.categoryName}</td>
                       <td className={`${table.num} font-semibold ${isLow ? "text-red-600!" : p.stockQty ? "" : "text-ink-faint!"}`}>
                         {fmtQty(p.stockQty)}
                         {isLow && <span className="ml-1.5"><Badge tone="red">Low</Badge></span>}

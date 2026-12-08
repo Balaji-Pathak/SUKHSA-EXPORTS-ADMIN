@@ -7,27 +7,33 @@ import { Modal, FormError } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
-import { PRODUCT_TYPES, TYPE_LABEL, WHOLE_UOMS, fmtQty, type ProductType, type Uom } from "@/lib/inventory/catalog";
+import { WHOLE_UOMS, fmtQty, type Uom } from "@/lib/inventory/catalog";
 
 // ---------- list filters ----------
 
-/** A select that updates one query parameter (and goes back to page 1). */
-export function FilterSelect({ name, value, options, label }: { name: string; value: string; options: { value: string; label: string }[]; label: string }) {
+/** Set one query parameter (empty = remove it) and go back to page 1. */
+function useSetParam() {
   const router = useRouter();
   const path = usePathname();
   const sp = useSearchParams();
+  return (name: string, value: string) => {
+    const q = new URLSearchParams(sp.toString());
+    if (value) q.set(name, value);
+    else q.delete(name);
+    q.delete("page");
+    router.replace(q.size ? `${path}?${q}` : path, { scroll: false });
+  };
+}
+
+/** A select that updates one query parameter. `compact` = small, for a table's filter row. */
+export function FilterSelect({ name, value, options, label, compact = false }: { name: string; value: string; options: { value: string; label: string }[]; label: string; compact?: boolean }) {
+  const setParam = useSetParam();
   return (
     <select
       aria-label={label}
       value={value}
-      onChange={(e) => {
-        const q = new URLSearchParams(sp.toString());
-        if (e.target.value) q.set(name, e.target.value);
-        else q.delete(name);
-        q.delete("page");
-        router.push(`${path}?${q}`);
-      }}
-      className={`${field.input} w-auto py-2`}
+      onChange={(e) => setParam(name, e.target.value)}
+      className={compact ? `${field.input} w-full min-w-0 px-2 py-1.5 text-xs font-normal ${value ? "border-brand" : ""}` : `${field.input} w-auto py-2`}
     >
       {options.map((o) => (
         <option key={o.value} value={o.value}>
@@ -43,7 +49,7 @@ export function FilterSelect({ name, value, options, label }: { name: string; va
 export interface CategoryRow {
   _id: string;
   name: string;
-  defaultType: ProductType;
+  tracksStock: boolean;
   description: string;
   active: boolean;
   products: number;
@@ -59,7 +65,7 @@ export function CategoryDialog({ category }: { category?: CategoryRow }) {
 
   const submit = (fd: FormData) => {
     setError(null);
-    const body = { name: String(fd.get("name") ?? ""), defaultType: String(fd.get("defaultType") ?? ""), description: String(fd.get("description") ?? "") };
+    const body = { name: String(fd.get("name") ?? ""), tracksStock: fd.get("tracksStock") === "1", description: String(fd.get("description") ?? "") };
     start(async () => {
       try {
         if (editing) await api(`/api/v1/inventory/categories/${category!._id}`, { method: "PATCH", body });
@@ -78,22 +84,19 @@ export function CategoryDialog({ category }: { category?: CategoryRow }) {
       <button type="button" onClick={() => { setError(null); setOpen(true); }} className={editing ? btn.ghost : btn.primary}>
         {editing ? <Pencil className="size-3.5" /> : <Plus className="size-4" />} {editing ? "Edit" : "Add category"}
       </button>
-      <Modal open={open} onClose={() => setOpen(false)} title={editing ? `Edit ${category!.name}` : "Add category"} subtitle="The type is filled in for new products in this category (it can be changed per product).">
+      <Modal open={open} onClose={() => setOpen(false)} title={editing ? `Edit ${category!.name}` : "Add category"} subtitle="Products are grouped, filtered and shown in tabs by category.">
         <form action={submit} className="space-y-4">
           <label className="block">
             <span className={field.label}>Category name</span>
             <input name="name" required minLength={2} maxLength={80} defaultValue={category?.name} placeholder="e.g. Bearings, Castings, Paint" className={field.input} data-autofocus />
           </label>
           <label className="block">
-            <span className={field.label}>Default product type</span>
-            <select name="defaultType" required defaultValue={category?.defaultType ?? "raw_material"} className={field.input}>
-              {PRODUCT_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {TYPE_LABEL[t]}
-                </option>
-              ))}
+            <span className={field.label}>Stock</span>
+            <select name="tracksStock" required defaultValue={category && !category.tracksStock ? "0" : "1"} className={field.input}>
+              <option value="1">Keeps stock (goods: raw material, paint, finished goods …)</option>
+              <option value="0">No stock (services, charges, deposits …)</option>
             </select>
-            {editing && category!.products > 0 && <span className={field.hint}>Changing it doesn&apos;t change the {category!.products} product(s) already in it.</span>}
+            {editing && category!.products > 0 && <span className={field.hint}>Applies to all {category!.products} product(s) in it. Switching to No stock needs their stock at 0.</span>}
           </label>
           <label className="block">
             <span className={field.label}>Description (optional)</span>

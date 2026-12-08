@@ -4,7 +4,7 @@ import { categoryPatch, deleteCategory, updateCategory } from "@/lib/services/in
 
 export const dynamic = "force-dynamic";
 
-/** PATCH /api/v1/inventory/categories/:id  { name?, defaultType?, description?, active? } */
+/** PATCH /api/v1/inventory/categories/:id  { name?, tracksStock?, description?, active? } */
 export const PATCH = withAuth<{ id: string }>(INVENTORY_MANAGE_ROLES, async (req, { params }, actor) => ({
   category: await updateCategory(params.id, parse(categoryPatch, await readJson(req)), actor),
 }));

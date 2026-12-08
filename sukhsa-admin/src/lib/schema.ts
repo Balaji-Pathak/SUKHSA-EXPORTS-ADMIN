@@ -35,7 +35,8 @@ export interface ProductCategory {
   name: string;
   /** Upper-case name with single spaces: unique */
   nameKey: string;
-  defaultType: import("@/lib/inventory/catalog").ProductType;
+  /** Its products keep a stock quantity (goods). false = services, charges and other non-inventory lines. */
+  tracksStock: boolean;
   description?: string | null;
   active: boolean;
   createdBy: string;
@@ -45,7 +46,7 @@ export interface ProductCategory {
 
 /**
  * A product or item. stockQty is changed only together with a stock movement (the movements are the record);
- * services and non-inventory items always have stockQty 0.
+ * products in a category that keeps no stock (services, non-inventory) always have stockQty 0.
  */
 export interface Product {
   _id?: import("mongodb").ObjectId;
@@ -54,14 +55,15 @@ export interface Product {
   name: string;
   /** Duplicate check: productKey(name), unique */
   nameKey: string;
-  type: import("@/lib/inventory/catalog").ProductType;
   categoryId: import("mongodb").ObjectId;
   /** Copy of the category name for lists and search (kept in step when a category is renamed) */
   categoryName: string;
+  /** Copy of the category's tracksStock (kept in step when the category changes) */
+  tracksStock: boolean;
   uom: import("@/lib/inventory/catalog").Uom;
   /** Sale price per unit in ₹ (0 = not set yet) */
   salePrice: number;
-  /** Stocked types only: warn when stock falls to this level */
+  /** Stock-keeping products only: warn when stock falls to this level */
   reorderLevel?: number | null;
   stockQty: number;
   description?: string | null;
@@ -549,8 +551,8 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
   [COLLECTIONS.products]: [
     [{ nameKey: 1 }, { unique: true, name: "name_unique" }],
     [{ code: 1 }, { unique: true, name: "code_unique" }],
-    [{ type: 1, active: 1, name: 1 }, { name: "type_list" }],
-    [{ categoryId: 1 }, { name: "category" }],
+    [{ categoryId: 1, active: 1, name: 1 }, { name: "category_list" }],
+    [{ tracksStock: 1, active: 1, name: 1 }, { name: "stock_list" }],
   ],
   [COLLECTIONS.stockMovements]: [
     [{ productId: 1, at: -1 }, { name: "product_history" }],

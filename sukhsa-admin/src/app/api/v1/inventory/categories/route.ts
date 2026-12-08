@@ -7,5 +7,5 @@ export const dynamic = "force-dynamic";
 /** GET /api/v1/inventory/categories  -> every category with its product counts */
 export const GET = withAuth(INVENTORY_ROLES, async () => ({ categories: await listCategories() }));
 
-/** POST /api/v1/inventory/categories  { name, defaultType, description? } */
+/** POST /api/v1/inventory/categories  { name, tracksStock, description? } */
 export const POST = withAuth(INVENTORY_MANAGE_ROLES, async (req, _ctx, actor) => ({ category: await createCategory(parse(categoryInput, await readJson(req)), actor) }));

@@ -4,7 +4,6 @@ import { Layers } from "lucide-react";
 import { requireRole } from "@/lib/session";
 import { INVENTORY_MANAGE_ROLES, INVENTORY_ROLES } from "@/lib/access";
 import { listCategories } from "@/lib/services/inventory";
-import { TYPE_LABEL, TYPE_TONE } from "@/lib/inventory/catalog";
 import { Badge, Card, EmptyState, PageHeader, table } from "@/components/ui/ui";
 import { CategoryActions, CategoryDialog } from "@/components/inventory/InventoryActions";
 import { pageTitle } from "@/lib/company";
@@ -19,7 +18,7 @@ export default async function CategoriesPage() {
     <div className="animate-rise">
       <PageHeader
         title="Categories"
-        subtitle="Groups of products. Each has a default type, filled in when you add a product to it."
+        subtitle="Each product belongs to one category. Categories are the tabs on All Products, and each one says whether its products keep stock."
         actions={canManage ? <CategoryDialog /> : undefined}
       />
       <Card>
@@ -33,7 +32,7 @@ export default async function CategoriesPage() {
               <thead>
                 <tr>
                   <th className={table.th}>Category</th>
-                  <th className={table.th}>Default type</th>
+                  <th className={table.th}>Stock</th>
                   <th className={table.thNum}>Products</th>
                   <th className={table.th}>Status</th>
                   {canManage && <th className={table.th} aria-label="Actions" />}
@@ -49,7 +48,7 @@ export default async function CategoriesPage() {
                       {c.description && <div className="max-w-md truncate text-xs font-normal text-ink-faint">{c.description}</div>}
                     </td>
                     <td className={table.td}>
-                      <Badge tone={TYPE_TONE[c.defaultType]}>{TYPE_LABEL[c.defaultType]}</Badge>
+                      {c.tracksStock ? <Badge tone="green">Keeps stock</Badge> : <Badge>No stock</Badge>}
                     </td>
                     <td className={table.num}>
                       {c.activeProducts}

@@ -1,41 +1,10 @@
 /**
  * Products & Inventory: the fixed lists and rules shared by the server and the browser.
  *
- * Every product has a TYPE (fixed list below) and a CATEGORY (managed on the Categories page, e.g. "Paint").
- *   The type decides how stock works: raw materials, semi-finished and finished goods keep a stock quantity;
- *   services and non-inventory items never do.
- *   The category is for grouping and reports. Each category has a default type for new products in it.
+ * Every product belongs to one CATEGORY (managed on the Categories page: Raw Material, Paint, Finished Goods …).
+ * The category decides whether its products keep stock ("Keeps stock" on the category): goods do; services and
+ * other non-inventory lines (delivery fee, deposit …) never do.
  */
-
-export const PRODUCT_TYPES = ["raw_material", "semi_finished", "finished_good", "service", "non_inventory"] as const;
-export type ProductType = (typeof PRODUCT_TYPES)[number];
-
-export const TYPE_LABEL: Record<ProductType, string> = {
-  raw_material: "Raw Material",
-  semi_finished: "Semi-Finished",
-  finished_good: "Finished Goods",
-  service: "Service",
-  non_inventory: "Non-Inventory",
-};
-/** Tab names on the product list (plural where it reads better). */
-export const TYPE_TAB: Record<ProductType, string> = {
-  raw_material: "Raw Material",
-  semi_finished: "Semi-Finished Goods",
-  finished_good: "Finished Goods",
-  service: "Services",
-  non_inventory: "Non-Inventory Items",
-};
-export const TYPE_TONE: Record<ProductType, "blue" | "amber" | "green" | "gray"> = {
-  raw_material: "blue",
-  semi_finished: "amber",
-  finished_good: "green",
-  service: "gray",
-  non_inventory: "gray",
-};
-
-/** Types that keep a stock quantity. Services and non-inventory items never affect stock. */
-export const STOCKED_TYPES: ProductType[] = ["raw_material", "semi_finished", "finished_good"];
-export const isStocked = (t: ProductType) => STOCKED_TYPES.includes(t);
 
 /** Units of measurement. Whole-number units can't take fractions in stock quantities. */
 export const UOMS = ["PCS", "KGS", "PRS", "UNITS", "NOS", "SET", "MTR", "LTR", "BOX", "ROLL"] as const;
@@ -83,24 +52,11 @@ export const productKey = (name: string) => name.toUpperCase().replace(/[×*]/g,
 export const categoryKey = (name: string) => cleanName(name).toUpperCase();
 
 /**
- * The default type for a category name from the product sheet ("Mapped Category").
- * Paint (powder coating) is a raw material used in production.
+ * Whether a category from the product sheet ("Mapped Category") keeps stock.
+ * "Services & Non-Inventory" (delivery fee, deposit, settle due …) doesn't; every goods category does.
  */
-export function typeForCategoryName(name: string): ProductType {
-  const k = categoryKey(name);
-  if (/SEMI/.test(k)) return "semi_finished";
-  if (/FINISHED/.test(k)) return "finished_good";
-  if (/SERVICE|NON[- ]?INVENTORY/.test(k)) return "non_inventory";
-  return "raw_material";
-}
-
-/**
- * Within a "Services & Non-Inventory" category: names that are a service we provide (delivery, labour, repair,
- * installation) are services; payment lines (deposit, settle due, tips, others) are non-inventory items.
- */
-export function typeForProduct(categoryType: ProductType, productName: string): ProductType {
-  if (categoryType !== "non_inventory" && categoryType !== "service") return categoryType;
-  return /DELIVERY|SERVICE|LABOU?R|REPAIR|INSTALL|FITTING|TRANSPORT|FREIGHT/i.test(productName) ? "service" : "non_inventory";
+export function stockForCategoryName(name: string): boolean {
+  return !/SERVICE|NON[- ]?INVENTORY|NON[- ]?STOCK/.test(categoryKey(name));
 }
 
 /** Stock movement kinds. Today: opening stock and manual adjustments; the rest are for Purchase / Production / Sales. */

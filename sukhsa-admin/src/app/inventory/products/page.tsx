@@ -1,68 +1,78 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { ArrowDown, ArrowUp, ChevronRight, Download, FileUp, PackageSearch, Plus, Search } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, Download, FileUp, PackageSearch, Plus, Search, X } from "lucide-react";
 import { requireRole } from "@/lib/session";
 import { INVENTORY_MANAGE_ROLES, INVENTORY_ROLES } from "@/lib/access";
-import { listCategories, listProducts, type ProductQuery } from "@/lib/services/inventory";
-import { PRODUCT_TYPES, TYPE_LABEL, TYPE_TAB, TYPE_TONE, fmtQty, isStocked, type ProductType } from "@/lib/inventory/catalog";
+import { listCategories, listProducts, productQueryFrom } from "@/lib/services/inventory";
+import { UOMS, fmtQty } from "@/lib/inventory/catalog";
 import { Badge, Card, EmptyState, PageHeader, Pagination, btn, field, table } from "@/components/ui/ui";
+import type { ReactNode } from "react";
 import { EditProductButton } from "@/components/inventory/ProductForm";
-import { FilterSelect } from "@/components/inventory/InventoryActions";
+import { ColumnFilter } from "@/components/inventory/ColumnFilter";
 import { pageTitle } from "@/lib/company";
 
 export const metadata: Metadata = { title: pageTitle("Products") };
 
-type SP = { q?: string; type?: string; category?: string; status?: string; sort?: string; dir?: string; page?: string };
-const SORTS = ["name", "code", "category", "price", "stock", "updated"] as const;
+type SP = Record<string, string | undefined>;
+type SortKey = "name" | "code" | "category" | "uom" | "price" | "stock";
+/** Column filters (all work together, with the search box and the category tab). */
+const FILTERS = ["code", "name", "category", "uom", "price", "priceMin", "priceMax", "stock", "status"] as const;
 
 export default async function ProductsPage({ searchParams }: { searchParams: Promise<SP> }) {
   const user = await requireRole(INVENTORY_ROLES);
   const canManage = INVENTORY_MANAGE_ROLES.includes(user.role);
   const sp = await searchParams;
-  const type = (PRODUCT_TYPES as readonly string[]).includes(sp.type ?? "") ? (sp.type as ProductType) : undefined;
-  const status = sp.status === "inactive" || sp.status === "all" ? sp.status : "active";
-  const sort = (SORTS as readonly string[]).includes(sp.sort ?? "") ? (sp.sort as ProductQuery["sort"]) : "name";
-  const dir = sp.dir === "desc" ? "desc" : "asc";
-  const [list, categories] = await Promise.all([
-    listProducts({ q: sp.q, type, categoryId: sp.category, status, sort, dir, page: Number(sp.page) || 1 }),
-    listCategories(),
-  ]);
-  const catOptions = categories.map((c) => ({ _id: c._id, name: c.name, defaultType: c.defaultType, active: c.active }));
+  const query = productQueryFrom(sp);
+  const { sort, dir } = query;
+  const onlyActive = !query.statuses?.length || (query.statuses.length === 1 && query.statuses[0] === "active");
+  const [list, categories] = await Promise.all([listProducts(query), listCategories()]);
+  const catOptions = categories.map((c) => ({ _id: c._id, name: c.name, tracksStock: c.tracksStock, active: c.active }));
+  const active = FILTERS.filter((k) => sp[k]).length + (sp.q ? 1 : 0);
 
-  const href = (patch: Partial<SP>) => {
-    const q = new URLSearchParams(Object.entries({ ...sp, page: undefined, ...patch }).filter(([, v]) => v) as [string, string][]);
+  const href = (patch: SP) => {
+    const q = new URLSearchParams(Object.entries({ ...sp, page: undefined, ...patch } as SP).filter((e): e is [string, string] => !!e[1]));
     return `/inventory/products${q.size ? `?${q}` : ""}`;
   };
-  const tab = (label: string, t: ProductType | undefined, n: number) => {
-    const on = type === t;
+  const tab = (label: string, id: string | undefined, n: number) => {
+    const on = (sp.category ?? undefined) === id;
     return (
       <Link
         key={label}
-        href={href({ type: t ?? "" })}
+        href={href({ category: id ?? "" })}
         className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition ${on ? "bg-ink text-bg" : "bg-surface-2 text-ink-soft hover:text-ink"}`}
       >
         {label} <span className={`tabular-nums ${on ? "opacity-70" : "text-ink-faint"}`}>{n}</span>
       </Link>
     );
   };
-  const sortHead = (label: string, key: (typeof SORTS)[number], num = false) => {
-    const on = sort === key;
+  /** Column heading: click the name to sort, the funnel to filter. */
+  const head = (label: string, key: SortKey | null, filter: ReactNode, num = false) => {
+    const on = key !== null && sort === key;
     const Icon = dir === "desc" ? ArrowDown : ArrowUp;
     return (
       <th className={num ? table.thNum : table.th} aria-sort={on ? (dir === "desc" ? "descending" : "ascending") : undefined}>
-        <Link href={href({ sort: key, dir: on && dir === "asc" ? "desc" : "asc" })} className={`inline-flex items-center gap-1 hover:text-ink ${on ? "text-ink" : ""}`}>
-          {label}
-          {on && <Icon className="size-3" />}
-        </Link>
+        <span className={`inline-flex items-center gap-1 ${num ? "flex-row-reverse" : ""}`}>
+          {key ? (
+            <Link href={href({ sort: key, dir: on && dir === "asc" ? "desc" : "asc" })} className={`inline-flex items-center gap-1 hover:text-ink ${on ? "text-ink" : ""}`}>
+              {label}
+              {on && <Icon className="size-3" />}
+            </Link>
+          ) : (
+            label
+          )}
+          {filter}
+        </span>
       </th>
     );
   };
+  // Tabs: every active category, plus switched-off ones that still match something.
+  const tabs = categories.filter((c) => c.active || list.counts[c._id]);
 
   return (
     <div className="animate-rise">
       <PageHeader
         title="All Products"
-        subtitle={`${list.total} ${status === "active" ? "active " : ""}product${list.total === 1 ? "" : "s"}${sp.q ? ` matching "${sp.q}"` : ""}`}
+        subtitle={`${list.total} ${onlyActive ? "active " : ""}product${list.total === 1 ? "" : "s"}${active ? " matching the filters" : ""}`}
         actions={
           <>
             <a href="/api/v1/inventory/export" className={btn.secondary}>
@@ -85,7 +95,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
       <Card>
         <div className="no-scrollbar flex gap-1.5 overflow-x-auto border-b border-line px-4 pt-4 pb-3">
           {tab("All", undefined, list.all)}
-          {PRODUCT_TYPES.map((t) => tab(TYPE_TAB[t], t, list.counts[t]))}
+          {tabs.map((c) => tab(c.name, c._id, list.counts[c._id] ?? 0))}
         </div>
         <div className="flex flex-col gap-3 border-b border-line p-4 lg:flex-row lg:items-center lg:justify-between">
           <form className="relative w-full lg:max-w-sm" action="/inventory/products">
@@ -95,31 +105,18 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
               .map(([k, v]) => (
                 <input key={k} type="hidden" name={k} value={v} />
               ))}
-            <input name="q" defaultValue={sp.q} placeholder="Search name, code or category" className={`${field.input} pl-9`} />
+            <input name="q" defaultValue={sp.q} placeholder="Search everything (name, code, category)" className={`${field.input} pl-9`} />
           </form>
-          <div className="flex flex-wrap items-center gap-2">
-            <FilterSelect
-              name="category"
-              label="Category"
-              value={sp.category ?? ""}
-              options={[{ value: "", label: "All categories" }, ...categories.map((c) => ({ value: c._id, label: `${c.name} (${c.products})` }))]}
-            />
-            <FilterSelect
-              name="status"
-              label="Status"
-              value={status === "active" ? "" : status}
-              options={[
-                { value: "", label: "Active" },
-                { value: "inactive", label: "Switched off" },
-                { value: "all", label: "All statuses" },
-              ]}
-            />
-          </div>
+          {active > 0 && (
+            <Link href={sp.category ? `/inventory/products?category=${sp.category}` : "/inventory/products"} className={btn.ghost}>
+              <X className="size-3.5" /> Clear {active} filter{active === 1 ? "" : "s"}
+            </Link>
+          )}
         </div>
 
-        {list.rows.length === 0 ? (
-          <EmptyState icon={PackageSearch} title={list.all === 0 && !sp.q ? "No products yet" : "No products match"}>
-            {list.all === 0 && !sp.q && canManage ? (
+        {list.all === 0 && !active && !sp.category ? (
+          <EmptyState icon={PackageSearch} title="No products yet">
+            {canManage ? (
               <>
                 <Link href="/inventory/import" className="font-semibold text-brand hover:underline">
                   Import your product sheet
@@ -127,7 +124,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
                 or add products one by one.
               </>
             ) : (
-              "Try a different search, tab or filter."
+              "Products show here once they are added."
             )}
           </EmptyState>
         ) : (
@@ -135,20 +132,68 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
             <table className={table.table}>
               <thead>
                 <tr>
-                  {sortHead("Code", "code")}
-                  {sortHead("Product", "name")}
-                  {sortHead("Category", "category")}
-                  <th className={table.th}>Type</th>
-                  <th className={table.th}>UOM</th>
-                  {sortHead("Sale price", "price", true)}
-                  {sortHead("Stock", "stock", true)}
-                  <th className={table.th}>Status</th>
+                  {head("Code", "code", <ColumnFilter title="Code" boxes={[{ param: "code", label: "Code contains", placeholder: "e.g. PRD-01" }]} />)}
+                  {head("Product", "name", <ColumnFilter title="Product" boxes={[{ param: "name", label: "Name contains", placeholder: "e.g. pulley or 32x14" }]} />)}
+                  {head("Category", "category", <ColumnFilter title="Category" param="category" options={categories.map((c) => ({ value: c._id, label: c.active ? c.name : `${c.name} (off)` }))} />)}
+                  {head("UOM", "uom", <ColumnFilter title="UOM" param="uom" options={UOMS.map((u) => ({ value: u, label: u }))} />)}
+                  {head(
+                    "Sale price",
+                    "price",
+                    <ColumnFilter
+                      title="Sale price"
+                      param="price"
+                      options={[
+                        { value: "set", label: "Price set" },
+                        { value: "unset", label: "₹0 (not set yet)" },
+                      ]}
+                      boxes={[
+                        { param: "priceMin", label: "From ₹", type: "number", placeholder: "0" },
+                        { param: "priceMax", label: "Up to ₹", type: "number", placeholder: "any" },
+                      ]}
+                    />,
+                    true,
+                  )}
+                  {head(
+                    "Stock",
+                    "stock",
+                    <ColumnFilter
+                      title="Stock"
+                      param="stock"
+                      options={[
+                        { value: "in", label: "In stock" },
+                        { value: "zero", label: "Zero stock" },
+                        { value: "low", label: "Low stock" },
+                        { value: "none", label: "No stock kept" },
+                      ]}
+                    />,
+                    true,
+                  )}
+                  {head(
+                    "Status",
+                    null,
+                    <ColumnFilter
+                      title="Status"
+                      param="status"
+                      defaults={["active"]}
+                      options={[
+                        { value: "active", label: "Active" },
+                        { value: "inactive", label: "Switched off" },
+                      ]}
+                    />,
+                  )}
                   <th className={table.th} aria-label="Actions" />
                 </tr>
               </thead>
               <tbody>
+                {list.rows.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="px-4 py-12 text-center text-sm text-ink-faint">
+                      No products match these filters.
+                    </td>
+                  </tr>
+                )}
                 {list.rows.map((p) => {
-                  const low = isStocked(p.type) && p.reorderLevel !== null && p.stockQty <= p.reorderLevel;
+                  const low = p.tracksStock && p.reorderLevel !== null && p.stockQty <= p.reorderLevel;
                   return (
                     <tr key={p._id} className={table.row}>
                       <td className={`${table.td} tabular-nums`}>{p.code}</td>
@@ -158,18 +203,15 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
                         </Link>
                       </td>
                       <td className={table.td}>{p.categoryName}</td>
-                      <td className={table.td}>
-                        <Badge tone={TYPE_TONE[p.type]}>{TYPE_LABEL[p.type]}</Badge>
-                      </td>
                       <td className={table.td}>{p.uom}</td>
                       <td className={table.num}>{p.salePrice ? `₹${p.salePrice.toLocaleString("en-IN", { maximumFractionDigits: 2 })}` : <span className="text-ink-faint">₹0</span>}</td>
                       <td className={table.num}>
-                        {isStocked(p.type) ? (
+                        {p.tracksStock ? (
                           <span className={low ? "font-semibold text-red-600" : p.stockQty ? "" : "text-ink-faint"} title={low ? `At or below the reorder level (${p.reorderLevel})` : undefined}>
                             {fmtQty(p.stockQty)}
                           </span>
                         ) : (
-                          <span className="text-ink-faint" title="Services and non-inventory items keep no stock">
+                          <span className="text-ink-faint" title={`${p.categoryName} keeps no stock`}>
                             —
                           </span>
                         )}

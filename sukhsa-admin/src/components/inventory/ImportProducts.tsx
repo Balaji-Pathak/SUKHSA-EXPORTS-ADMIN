@@ -5,18 +5,17 @@ import { useRouter } from "next/navigation";
 import { CheckCircle2, FileSpreadsheet, Upload } from "lucide-react";
 import { Badge, Card, btn, field, table } from "@/components/ui/ui";
 import { FormError } from "@/components/ui/Modal";
-import { PRODUCT_TYPES, TYPE_LABEL, TYPE_TONE, type ProductType } from "@/lib/inventory/catalog";
 
 interface Preview {
   file: string;
   sheet: string;
   rowsRead: number;
-  rows: { row: number; name: string; code: string | null; action: "new" | "update"; category: string; type: ProductType; uom: string; price: number; changes: { field: string; from: string | number | null; to: string | number }[] }[];
+  rows: { row: number; name: string; code: string | null; action: "new" | "update"; category: string; tracksStock: boolean; uom: string; price: number; changes: { field: string; from: string | number | null; to: string | number }[] }[];
   unchanged: number;
-  newCategories: { name: string; type: ProductType }[];
+  newCategories: { name: string; tracksStock: boolean }[];
   duplicates: { row: number; name: string; sameAs: string }[];
   issues: { row: number; name: string; message: string }[];
-  counts: Record<ProductType, number>;
+  counts: Record<string, number>;
 }
 interface Result {
   created: number;
@@ -75,7 +74,7 @@ export function ImportProducts() {
       <Card className="p-5">
         <ol className="mb-4 list-decimal space-y-1 pl-5 text-sm text-ink-soft">
           <li>
-            Use the master product sheet, or <b>Download list</b> on All Products, edit it and upload it back. Columns: <b>Product Name</b> (required), <b>Category</b> / Mapped Category, <b>UOM</b>, <b>Sale Price</b>; optional <b>Code</b> and <b>Type</b>.
+            Use the master product sheet, or <b>Download list</b> on All Products, edit it and upload it back. Columns: <b>Product Name</b> (required), <b>Category</b> / Mapped Category, <b>UOM</b>, <b>Sale Price</b>; optional <b>Code</b>.
           </li>
           <li>Products are matched by Code, otherwise by name (case, spaces and * / x are ignored). New names are added; for existing ones only filled-in cells change. A blank price never clears a saved price.</li>
           <li>Check the preview, then save. Nothing is deleted.</li>
@@ -141,9 +140,9 @@ export function ImportProducts() {
               </div>
               {fresh.length > 0 && (
                 <div className="mt-2 flex flex-wrap gap-1.5">
-                  {PRODUCT_TYPES.filter((t) => preview.counts[t]).map((t) => (
-                    <Badge key={t} tone={TYPE_TONE[t]}>
-                      {TYPE_LABEL[t]}: {preview.counts[t]}
+                  {Object.entries(preview.counts).map(([cat, n]) => (
+                    <Badge key={cat} tone="blue">
+                      {cat}: {n}
                     </Badge>
                   ))}
                 </div>
@@ -159,7 +158,7 @@ export function ImportProducts() {
               New categories to add:{" "}
               {preview.newCategories.map((c) => (
                 <span key={c.name} className="mr-2 inline-flex items-center gap-1">
-                  <b className="text-ink">{c.name}</b> <Badge tone={TYPE_TONE[c.type]}>{TYPE_LABEL[c.type]}</Badge>
+                  <b className="text-ink">{c.name}</b> {c.tracksStock ? <Badge tone="green">Keeps stock</Badge> : <Badge>No stock</Badge>}
                 </span>
               ))}
             </div>
@@ -201,7 +200,6 @@ export function ImportProducts() {
                       <th className={table.thNum}>Row</th>
                       <th className={table.th}>Product</th>
                       <th className={table.th}>Category</th>
-                      <th className={table.th}>Type</th>
                       <th className={table.th}>UOM</th>
                       <th className={table.thNum}>Sale price</th>
                       {tab === "update" && <th className={table.th}>Changes</th>}
@@ -216,9 +214,6 @@ export function ImportProducts() {
                           {r.code && <span className="font-normal text-ink-faint"> · {r.code}</span>}
                         </td>
                         <td className={table.td}>{r.category}</td>
-                        <td className={table.td}>
-                          <Badge tone={TYPE_TONE[r.type]}>{TYPE_LABEL[r.type]}</Badge>
-                        </td>
                         <td className={table.td}>{r.uom}</td>
                         <td className={table.num}>{money(r.price)}</td>
                         {tab === "update" && (

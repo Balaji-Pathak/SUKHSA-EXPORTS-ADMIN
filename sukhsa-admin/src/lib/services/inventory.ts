@@ -5,27 +5,14 @@ import { getClient, getDb } from "@/lib/mongodb";
 import { COLLECTIONS, INDEXES, type Product, type ProductCategory, type StockMovement } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { logChange } from "./audit";
-import {
-  PRODUCT_TYPES,
-  STOCKED_TYPES,
-  UOMS,
-  categoryKey,
-  cleanName,
-  isStocked,
-  productKey,
-  qtyProblem,
-  roundQty,
-  type MovementKind,
-  type ProductType,
-  type Uom,
-} from "@/lib/inventory/catalog";
+import { UOMS, categoryKey, cleanName, productKey, qtyProblem, roundQty, type MovementKind, type Uom } from "@/lib/inventory/catalog";
 
 /**
  * Products & Inventory.
- *   Categories: grouping, each with a default product type.
- *   Products:   one per name (productKey), with type, category, unit and sale price.
- *   Stock:      only raw materials, semi-finished and finished goods. stockQty changes only together with a
- *               stock movement, in one database transaction, so the movements always add up to the stock.
+ *   Categories: the only grouping. Each says whether its products keep stock (goods) or not (services, charges).
+ *   Products:   one per name (productKey), with category, unit and sale price.
+ *   Stock:      only products whose category keeps stock. stockQty changes only together with a stock
+ *               movement, in one database transaction, so the movements always add up to the stock.
  */
 
 // ---------- collections ----------
@@ -70,7 +57,7 @@ async function nextCodes(count = 1) {
 export const categoryView = (c: ProductCategory) => ({
   _id: String(c._id),
   name: c.name,
-  defaultType: c.defaultType,
+  tracksStock: c.tracksStock,
   description: c.description ?? "",
   active: c.active,
 });
@@ -80,9 +67,9 @@ export const productView = (p: Product) => ({
   _id: String(p._id),
   code: p.code,
   name: p.name,
-  type: p.type,
   categoryId: String(p.categoryId),
   categoryName: p.categoryName,
+  tracksStock: p.tracksStock,
   uom: p.uom,
   salePrice: p.salePrice,
   reorderLevel: p.reorderLevel ?? null,
@@ -114,7 +101,7 @@ export type MovementView = ReturnType<typeof movementView>;
 
 export const categoryInput = z.object({
   name: z.string({ error: "Enter a category name" }).transform(cleanName).pipe(z.string().min(2, "Category name is too short").max(80, "Category name is too long")),
-  defaultType: z.enum(PRODUCT_TYPES, { error: "Choose a product type" }),
+  tracksStock: z.boolean({ error: "Say whether this category keeps stock" }),
   description: z.string().trim().max(300).nullable().optional(),
 });
 export const categoryPatch = categoryInput.partial().extend({ active: z.boolean().optional() });
@@ -133,7 +120,7 @@ export async function listCategories() {
 export async function createCategory(input: z.infer<typeof categoryInput>, actor: Actor) {
   const { categories } = await cols();
   const now = new Date();
-  const doc: ProductCategory = { name: input.name, nameKey: categoryKey(input.name), defaultType: input.defaultType, description: input.description || null, active: true, createdBy: actor.email, createdAt: now, updatedAt: now };
+  const doc: ProductCategory = { name: input.name, nameKey: categoryKey(input.name), tracksStock: input.tracksStock, description: input.description || null, active: true, createdBy: actor.email, createdAt: now, updatedAt: now };
   try {
     doc._id = (await categories.insertOne(doc)).insertedId;
   } catch (e) {
@@ -151,7 +138,14 @@ export async function updateCategory(id: string, patch: z.infer<typeof categoryP
   if (!before) throw notFound("Category");
   const set: Partial<ProductCategory> = { updatedAt: new Date() };
   if (patch.name !== undefined) Object.assign(set, { name: patch.name, nameKey: categoryKey(patch.name) });
-  if (patch.defaultType !== undefined) set.defaultType = patch.defaultType;
+  if (patch.tracksStock !== undefined && patch.tracksStock !== before.tracksStock) {
+    if (!patch.tracksStock) {
+      const withStock = await products.findOne({ categoryId: _id, stockQty: { $ne: 0 } });
+      if (withStock)
+        throw new ApiError(400, `${withStock.name} has ${withStock.stockQty} ${withStock.uom} in stock. Bring the stock of every product in "${before.name}" to 0 first.`);
+    }
+    set.tracksStock = patch.tracksStock;
+  }
   if (patch.description !== undefined) set.description = patch.description || null;
   if (patch.active !== undefined) set.active = patch.active;
   try {
@@ -160,9 +154,12 @@ export async function updateCategory(id: string, patch: z.infer<typeof categoryP
     if (dup(e)) throw new ApiError(409, `A category named "${patch.name}" already exists`);
     throw e;
   }
-  if (set.name && set.name !== before.name) await products.updateMany({ categoryId: _id }, { $set: { categoryName: set.name } });
+  const sync: Partial<Product> = {};
+  if (set.name && set.name !== before.name) sync.categoryName = set.name;
+  if (set.tracksStock !== undefined) Object.assign(sync, { tracksStock: set.tracksStock }, set.tracksStock ? {} : { reorderLevel: null });
+  if (Object.keys(sync).length) await products.updateMany({ categoryId: _id }, { $set: sync });
   const changes: Record<string, { from: unknown; to: unknown }> = {};
-  for (const k of ["name", "defaultType", "description", "active"] as const) if (set[k] !== undefined && set[k] !== before[k]) changes[k] = { from: before[k] ?? null, to: set[k] };
+  for (const k of ["name", "tracksStock", "description", "active"] as const) if (set[k] !== undefined && set[k] !== before[k]) changes[k] = { from: before[k] ?? null, to: set[k] };
   if (Object.keys(changes).length) await logChange(actor, { action: "category.update", entity: "category", entityId: id, changes });
   return categoryView({ ...before, ...set });
 }
@@ -185,7 +182,6 @@ const price = z.coerce.number({ error: "Enter the sale price" }).min(0, "Sale pr
 export const productInput = z.object({
   name: z.string({ error: "Enter the product name" }).transform(cleanName).pipe(z.string().min(2, "Product name is too short").max(160, "Product name is too long")),
   categoryId: z.string({ error: "Choose a category" }).min(1, "Choose a category"),
-  type: z.enum(PRODUCT_TYPES, { error: "Choose a product type" }),
   uom: z.enum(UOMS, { error: "Choose a unit" }),
   salePrice: price.default(0),
   reorderLevel: z.coerce.number().min(0, "Reorder level can't be negative").max(100_000_000).nullable().optional(),
@@ -193,39 +189,96 @@ export const productInput = z.object({
 });
 export const productPatch = productInput.partial().extend({ active: z.boolean().optional() });
 
+export const STOCK_FILTERS = ["in", "zero", "low", "none"] as const;
+export const PRICE_FILTERS = ["set", "unset"] as const;
+export const STATUS_FILTERS = ["active", "inactive"] as const;
+
+/** Column filters: each list = "any of these" (ticked values); different columns apply together. */
 export interface ProductQuery {
+  /** Search box: words in any order across name, code and category */
   q?: string;
-  type?: ProductType | "stocked";
-  categoryId?: string;
-  status?: "active" | "inactive" | "all";
-  low?: boolean;
-  sort?: "name" | "code" | "category" | "price" | "stock" | "updated";
+  code?: string;
+  name?: string;
+  categoryIds?: string[];
+  uoms?: string[];
+  /** set = has a sale price, unset = ₹0 */
+  prices?: (typeof PRICE_FILTERS)[number][];
+  priceMin?: number;
+  priceMax?: number;
+  /** in = above 0, zero = 0, low = at or below reorder level, none = category keeps no stock */
+  stocks?: (typeof STOCK_FILTERS)[number][];
+  /** Only products that keep stock (Stock Levels page) */
+  stocked?: boolean;
+  /** Default: active only. Both = everything. */
+  statuses?: (typeof STATUS_FILTERS)[number][];
+  sort?: "name" | "code" | "category" | "uom" | "price" | "stock" | "updated";
   dir?: "asc" | "desc";
   page?: number;
   perPage?: number;
 }
 
 const escapeRx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** "*" / "×" typed as "x" (and the other way round) match too. */
+const looseRx = (w: string) => escapeRx(w.replace(/[×*]/g, "x")).replace(/x/gi, "[x×*]");
 
-function productFilter(q: Omit<ProductQuery, "type"> & { type?: ProductQuery["type"] }): Filter<Product> {
-  const f: Filter<Product> = {};
-  if (q.type === "stocked") f.type = { $in: STOCKED_TYPES };
-  else if (q.type) f.type = q.type;
-  if (q.categoryId && ObjectId.isValid(q.categoryId)) f.categoryId = new ObjectId(q.categoryId);
-  if ((q.status ?? "active") !== "all") f.active = (q.status ?? "active") === "active";
-  if (q.low) Object.assign(f, { reorderLevel: { $type: "number" }, $expr: { $lte: ["$stockQty", "$reorderLevel"] } });
+function productFilter(q: ProductQuery): Filter<Product> {
+  const and: Filter<Product>[] = [];
+  if (q.stocked) and.push({ tracksStock: true });
+  const cats = (q.categoryIds ?? []).filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id));
+  if (cats.length) and.push({ categoryId: { $in: cats } });
+  const statuses = q.statuses?.length ? q.statuses : ["active"];
+  if (statuses.length === 1) and.push({ active: statuses[0] === "active" });
+  if (q.code?.trim()) and.push({ code: { $regex: escapeRx(q.code.trim()), $options: "i" } });
+  if (q.name?.trim()) for (const w of q.name.trim().split(/\s+/)) and.push({ name: { $regex: looseRx(w), $options: "i" } });
+  const uoms = (q.uoms ?? []).filter((u) => (UOMS as readonly string[]).includes(u)) as Uom[];
+  if (uoms.length) and.push({ uom: { $in: uoms } });
+  const prices = new Set(q.prices ?? []);
+  if (prices.size === 1) and.push(prices.has("set") ? { salePrice: { $gt: 0 } } : { salePrice: 0 });
+  if (q.priceMin != null && Number.isFinite(q.priceMin)) and.push({ salePrice: { $gte: q.priceMin } });
+  if (q.priceMax != null && Number.isFinite(q.priceMax)) and.push({ salePrice: { $lte: q.priceMax } });
+  const stockOr: Filter<Product>[] = (q.stocks ?? []).map((k) =>
+    k === "in"
+      ? { tracksStock: true, stockQty: { $gt: 0 } }
+      : k === "zero"
+        ? { tracksStock: true, stockQty: 0 }
+        : k === "none"
+          ? { tracksStock: false }
+          : { tracksStock: true, reorderLevel: { $ne: null }, $expr: { $lte: ["$stockQty", "$reorderLevel"] } },
+  );
+  if (stockOr.length) and.push(stockOr.length === 1 ? stockOr[0]! : { $or: stockOr });
   const text = q.q?.trim();
-  if (text) {
-    // Words in any order; "*" / "×" typed as "x" match too.
-    const words = text.split(/\s+/).map((w) => escapeRx(w.replace(/[×*]/g, "x")).replace(/x/gi, "[x×*]"));
-    f.$and = words.map((w) => ({ $or: [{ name: { $regex: w, $options: "i" } }, { code: { $regex: w, $options: "i" } }, { categoryName: { $regex: w, $options: "i" } }] }));
-  }
-  return f;
+  if (text)
+    for (const w of text.split(/\s+/).map(looseRx))
+      and.push({ $or: [{ name: { $regex: w, $options: "i" } }, { code: { $regex: w, $options: "i" } }, { categoryName: { $regex: w, $options: "i" } }] });
+  return and.length ? { $and: and } : {};
 }
 
-const SORTS: Record<NonNullable<ProductQuery["sort"]>, string> = { name: "name", code: "code", category: "categoryName", price: "salePrice", stock: "stockQty", updated: "updatedAt" };
+/** URL parameters (page and API) -> a product query. Unknown values are ignored. */
+export function productQueryFrom(p: Record<string, string | undefined>): ProductQuery {
+  const num = (v?: string) => (v != null && v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : undefined);
+  const pick = <T extends string>(v: string | undefined, ok: readonly T[]) => (ok.includes(v as T) ? (v as T) : undefined);
+  const list = (v?: string) => (v ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  const listOf = <T extends string>(v: string | undefined, ok: readonly T[]) => list(v).filter((x): x is T => ok.includes(x as T));
+  return {
+    q: p.q,
+    code: p.code,
+    name: p.name,
+    categoryIds: list(p.category ?? p.categoryId),
+    uoms: list(p.uom).map((u) => u.toUpperCase()),
+    prices: listOf(p.price, PRICE_FILTERS),
+    priceMin: num(p.priceMin),
+    priceMax: num(p.priceMax),
+    stocks: listOf(p.stock, STOCK_FILTERS),
+    statuses: p.status === "all" ? ["active", "inactive"] : listOf(p.status, STATUS_FILTERS),
+    sort: pick(p.sort, ["name", "code", "category", "uom", "price", "stock", "updated"] as const) ?? "name",
+    dir: p.dir === "desc" ? "desc" : "asc",
+    page: Number(p.page) || 1,
+  };
+}
 
-/** One page of products, plus counts per type for the tabs (same search, category and status). */
+const SORTS: Record<NonNullable<ProductQuery["sort"]>, string> = { name: "name", code: "code", category: "categoryName", uom: "uom", price: "salePrice", stock: "stockQty", updated: "updatedAt" };
+
+/** One page of products, plus counts per category for the tabs (same search and column filters, any category). */
 export async function listProducts(q: ProductQuery) {
   const { products } = await cols();
   const perPage = Math.min(Math.max(q.perPage ?? 50, 10), 200);
@@ -233,7 +286,7 @@ export async function listProducts(q: ProductQuery) {
   const sortKey = SORTS[q.sort ?? "name"] ?? "name";
   const dir = q.dir === "desc" ? -1 : 1;
   const filter = productFilter(q);
-  const [rows, total, byType] = await Promise.all([
+  const [rows, total, byCat] = await Promise.all([
     products
       .find(filter)
       .sort({ [sortKey]: dir, name: 1 })
@@ -242,10 +295,10 @@ export async function listProducts(q: ProductQuery) {
       .limit(perPage)
       .toArray(),
     products.countDocuments(filter),
-    products.aggregate<{ _id: ProductType; n: number }>([{ $match: productFilter({ ...q, type: undefined }) }, { $group: { _id: "$type", n: { $sum: 1 } } }]).toArray(),
+    products.aggregate<{ _id: ObjectId; n: number }>([{ $match: productFilter({ ...q, categoryIds: undefined }) }, { $group: { _id: "$categoryId", n: { $sum: 1 } } }]).toArray(),
   ]);
-  const counts = Object.fromEntries(PRODUCT_TYPES.map((t) => [t, byType.find((b) => b._id === t)?.n ?? 0])) as Record<ProductType, number>;
-  return { rows: rows.map(productView), total, page, pages: Math.max(1, Math.ceil(total / perPage)), counts, all: Object.values(counts).reduce((s, n) => s + n, 0) };
+  const counts = Object.fromEntries(byCat.map((b) => [String(b._id), b.n])) as Record<string, number>;
+  return { rows: rows.map(productView), total, page, pages: Math.max(1, Math.ceil(total / perPage)), counts, all: byCat.reduce((s, b) => s + b.n, 0) };
 }
 
 export async function getProduct(id: string) {
@@ -268,7 +321,7 @@ async function assertNameFree(name: string, exceptId?: ObjectId) {
   if (other) throw new ApiError(409, `"${other.name}" (${other.code}) already exists. Edit that product instead of adding it again.`);
 }
 
-const reorderFor = (type: ProductType, v: number | null | undefined) => (isStocked(type) && v != null ? roundQty(v) : null);
+const reorderFor = (tracksStock: boolean, v: number | null | undefined) => (tracksStock && v != null ? roundQty(v) : null);
 
 export async function createProduct(input: z.infer<typeof productInput>, actor: Actor) {
   const { products } = await cols();
@@ -281,12 +334,12 @@ export async function createProduct(input: z.infer<typeof productInput>, actor: 
     code: code!,
     name: input.name,
     nameKey: productKey(input.name),
-    type: input.type,
     categoryId: cat._id!,
     categoryName: cat.name,
+    tracksStock: cat.tracksStock,
     uom: input.uom,
     salePrice: input.salePrice,
-    reorderLevel: reorderFor(input.type, input.reorderLevel),
+    reorderLevel: reorderFor(cat.tracksStock, input.reorderLevel),
     stockQty: 0,
     description: input.description || null,
     active: true,
@@ -315,25 +368,22 @@ export async function updateProduct(id: string, patch: z.infer<typeof productPat
   }
   if (patch.categoryId !== undefined && patch.categoryId !== String(before.categoryId)) {
     const cat = await categoryFor(patch.categoryId);
-    Object.assign(set, { categoryId: cat._id, categoryName: cat.name });
+    if (!cat.tracksStock && before.stockQty !== 0)
+      throw new ApiError(400, `${before.name} has ${before.stockQty} ${before.uom} in stock, and "${cat.name}" keeps no stock. Bring the stock to 0 first.`);
+    Object.assign(set, { categoryId: cat._id, categoryName: cat.name, tracksStock: cat.tracksStock });
   }
-  const type = patch.type ?? before.type;
-  if (patch.type !== undefined && patch.type !== before.type) {
-    if (!isStocked(patch.type) && before.stockQty !== 0)
-      throw new ApiError(400, `${before.name} has ${before.stockQty} ${before.uom} in stock. Services and non-inventory items keep no stock: adjust the stock to 0 first.`);
-    set.type = patch.type;
-  }
+  const tracksStock = set.tracksStock ?? before.tracksStock;
   if (patch.uom !== undefined && patch.uom !== before.uom) {
     if (before.stockQty !== 0) throw new ApiError(400, `Change the unit only when the stock is 0 (now ${before.stockQty} ${before.uom}), or the quantities would mean something else.`);
     set.uom = patch.uom;
   }
   if (patch.salePrice !== undefined) set.salePrice = patch.salePrice;
-  if (patch.reorderLevel !== undefined || set.type) set.reorderLevel = reorderFor(type, patch.reorderLevel !== undefined ? patch.reorderLevel : before.reorderLevel);
+  if (patch.reorderLevel !== undefined || set.tracksStock !== undefined) set.reorderLevel = reorderFor(tracksStock, patch.reorderLevel !== undefined ? patch.reorderLevel : before.reorderLevel);
   if (patch.description !== undefined) set.description = patch.description || null;
   if (patch.active !== undefined) set.active = patch.active;
 
   const changes: Record<string, { from: unknown; to: unknown }> = {};
-  for (const k of ["name", "type", "categoryName", "uom", "salePrice", "reorderLevel", "description", "active"] as const)
+  for (const k of ["name", "categoryName", "uom", "salePrice", "reorderLevel", "description", "active"] as const)
     if (k in set && (set[k] ?? null) !== (before[k] ?? null)) changes[k] = { from: before[k] ?? null, to: set[k] ?? null };
   if (!Object.keys(changes).length) return productView(before);
   set.updatedAt = new Date();
@@ -373,7 +423,7 @@ export const stockInput = z.object({
 export async function adjustStock(id: string, input: z.infer<typeof stockInput>, actor: Actor) {
   const { products, movements } = await cols();
   const p = await getProduct(id);
-  if (!isStocked(p.type)) throw new ApiError(400, `${p.name} is a ${p.type === "service" ? "service" : "non-inventory item"}: it has no stock.`);
+  if (!p.tracksStock) throw new ApiError(400, `${p.name} is in "${p.categoryName}", which keeps no stock.`);
   if (!p.active) throw new ApiError(400, `${p.name} is switched off. Switch it on to change its stock.`);
   const bad = qtyProblem(input.qty, p.uom);
   if (bad) throw new ApiError(400, `Quantity: ${bad}`);
@@ -460,15 +510,15 @@ export async function productsWithHistory(ids: string[]) {
   return new Set((await movements.distinct("productId", { productId: { $in: valid } })).map(String));
 }
 
-/** Stock summary for the Stock page header. */
+/** Stock summary for the Stock page header (active products that keep stock). */
 export async function stockSummary() {
   const { products } = await cols();
-  const r = await products
-    .aggregate<{ _id: ProductType; items: number; inStock: number; low: number; value: number }>([
-      { $match: { type: { $in: STOCKED_TYPES }, active: true } },
+  const [r] = await products
+    .aggregate<{ items: number; inStock: number; low: number; value: number }>([
+      { $match: { tracksStock: true, active: true } },
       {
         $group: {
-          _id: "$type",
+          _id: null,
           items: { $sum: 1 },
           inStock: { $sum: { $cond: [{ $gt: ["$stockQty", 0] }, 1, 0] } },
           low: { $sum: { $cond: [{ $and: [{ $isNumber: "$reorderLevel" }, { $lte: ["$stockQty", "$reorderLevel"] }] }, 1, 0] } },
@@ -477,7 +527,7 @@ export async function stockSummary() {
       },
     ])
     .toArray();
-  return Object.fromEntries(STOCKED_TYPES.map((t) => [t, r.find((x) => x._id === t) ?? { items: 0, inStock: 0, low: 0, value: 0 }])) as Record<ProductType, { items: number; inStock: number; low: number; value: number }>;
+  return r ?? { items: 0, inStock: 0, low: 0, value: 0 };
 }
 
 export type { Uom };

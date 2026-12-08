@@ -28,7 +28,7 @@ export default async function NewProductPage() {
         }
       />
       <Card className="p-5 sm:p-6">
-        <NewProductForm categories={categories.map((c) => ({ _id: c._id, name: c.name, defaultType: c.defaultType, active: c.active }))} />
+        <NewProductForm categories={categories.map((c) => ({ _id: c._id, name: c.name, tracksStock: c.tracksStock, active: c.active }))} />
       </Card>
     </div>
   );
