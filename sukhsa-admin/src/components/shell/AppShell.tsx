@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { getDb } from "@/lib/mongodb";
-import { COLLECTIONS, type Order, type PayrollRun } from "@/lib/schema";
+import { COLLECTIONS, type Order, type PayrollRun, type Product } from "@/lib/schema";
 import { todayIST } from "@/lib/dates";
 import type { AppRole } from "@/lib/access";
 import { AppFrame } from "./AppFrame";
@@ -28,7 +28,7 @@ async function loadBadges(role: AppRole) {
     // The menu badges, counted in parallel (one round trip instead of two in a row).
     const db = await getDb();
     const runs = db.collection<PayrollRun>(COLLECTIONS.payrollRuns);
-    const [payroll, orders] = await Promise.all([
+    const [payroll, orders, lowStock] = await Promise.all([
       user.role === "super_admin"
         ? runs.countDocuments({ status: "submitted" })
         : user.role === "admin"
@@ -37,10 +37,13 @@ async function loadBadges(role: AppRole) {
           : Promise.resolve(0),
       // Orders with a product past its expected delivery date (its earliest pending date is before today).
       db.collection<Order>(COLLECTIONS.orders).countDocuments({ nextDelivery: { $lt: todayIST() } }),
+      // Stocked products at or below their reorder level.
+      db.collection<Product>(COLLECTIONS.products).countDocuments({ active: true, reorderLevel: { $ne: null }, $expr: { $lte: ["$stockQty", "$reorderLevel"] } }),
     ]);
     if (user.role === "super_admin") badges.approvals = payroll;
     if (user.role === "admin") badges.payroll = payroll;
     badges.orders = orders;
+    badges.lowStock = lowStock;
   }
   return badges;
 }

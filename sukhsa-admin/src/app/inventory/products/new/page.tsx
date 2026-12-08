@@ -1,0 +1,35 @@
+import Link from "next/link";
+import type { Metadata } from "next";
+import { ArrowLeft, FileUp } from "lucide-react";
+import { requireRole } from "@/lib/session";
+import { INVENTORY_MANAGE_ROLES } from "@/lib/access";
+import { listCategories } from "@/lib/services/inventory";
+import { Card, PageHeader, btn } from "@/components/ui/ui";
+import { NewProductForm } from "@/components/inventory/ProductForm";
+import { pageTitle } from "@/lib/company";
+
+export const metadata: Metadata = { title: pageTitle("Add Product") };
+
+export default async function NewProductPage() {
+  await requireRole(INVENTORY_MANAGE_ROLES);
+  const categories = await listCategories();
+  return (
+    <div className="animate-rise mx-auto max-w-2xl">
+      <Link href="/inventory/products" className="mb-3 inline-flex items-center gap-1.5 text-sm font-semibold text-ink-soft hover:text-ink">
+        <ArrowLeft className="size-4" /> All Products
+      </Link>
+      <PageHeader
+        title="Add Product"
+        subtitle="One product at a time. For many at once, use Import."
+        actions={
+          <Link href="/inventory/import" className={btn.secondary}>
+            <FileUp className="size-4" /> Import from Excel
+          </Link>
+        }
+      />
+      <Card className="p-5 sm:p-6">
+        <NewProductForm categories={categories.map((c) => ({ _id: c._id, name: c.name, defaultType: c.defaultType, active: c.active }))} />
+      </Card>
+    </div>
+  );
+}

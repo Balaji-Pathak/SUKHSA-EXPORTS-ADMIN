@@ -21,6 +21,10 @@ export const SUPERVISOR_ROLES: AppRole[] = ["super_admin", "supervisor"];
 export const STAFF_READ_ROLES: AppRole[] = ["super_admin", "admin", "supervisor"];
 /** Orders (/orders): view orders and the delivery summary. Guards have no access. */
 export const ORDER_ROLES: AppRole[] = ["super_admin", "admin", "supervisor"];
+/** Products & Inventory (/inventory): everyone on the panel sees products and stock. */
+export const INVENTORY_ROLES: AppRole[] = ["super_admin", "admin", "supervisor"];
+/** Add / edit / import products and categories, and change stock. */
+export const INVENTORY_MANAGE_ROLES: AppRole[] = ["super_admin", "admin"];
 /** Who may use the Gate Desk (supervisors for every worker). */
 export const GATE_ROLES: AppRole[] = ["super_admin", "admin", "supervisor", "guard"];
 

@@ -4,7 +4,9 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Suspense, use, useEffect, useState, type ReactNode } from "react";
 import {
+  ArrowLeftRight,
   BadgeCheck,
+  Boxes,
   CalendarCheck,
   ChevronDown,
   ClipboardCheck,
@@ -13,15 +15,20 @@ import {
   DoorOpen,
   Factory,
   FileSpreadsheet,
+  FileUp,
   Hammer,
   History,
   IdCard,
   IndianRupee,
   LayoutDashboard,
+  Layers,
   LogOut,
   Menu,
   Package,
+  PackagePlus,
+  PackageSearch,
   Settings,
+  Warehouse,
   ShieldCheck,
   UserCog,
   Users,
@@ -38,7 +45,7 @@ import { countPage } from "@/lib/client/nav-history";
 import type { AppRole } from "@/lib/access";
 import { COMPANY, OTHER_COMPANIES } from "@/lib/company";
 
-type Item = { href: string; label: string; short?: string; icon: LucideIcon; exact?: boolean; badge?: string };
+type Item = { href: string; label: string; short?: string; icon: LucideIcon; exact?: boolean; badge?: string; /** sub-pages that have their own menu item */ except?: string[] };
 /** A menu group with sub-items (opens and closes with the chevron). */
 type Group = { id: string; label: string; short?: string; icon: LucideIcon; items: Item[] };
 type Entry = Item | Group;
@@ -73,6 +80,21 @@ function navFor(role: AppRole): Section[] {
     ],
   };
   const orders: Item = { href: "/orders", label: "Orders", icon: Package, badge: "orders" };
+  /** Products & Inventory: the product master first, then stock. Admin / CEO also add, import and adjust. */
+  const inventory = (manage: boolean): Group => ({
+    id: "inventory",
+    label: "Products & Inventory",
+    short: "Products",
+    icon: Boxes,
+    items: [
+      { href: "/inventory/products", label: "All Products", short: "Products", icon: PackageSearch, except: ["/inventory/products/new"] },
+      ...(manage ? [{ href: "/inventory/products/new", label: "Add Product", short: "Add", icon: PackagePlus }] : []),
+      { href: "/inventory/categories", label: "Categories", icon: Layers },
+      ...(manage ? [{ href: "/inventory/import", label: "Import Products", short: "Import", icon: FileUp }] : []),
+      { href: "/inventory/stock", label: "Stock Levels", short: "Stock", icon: Warehouse, badge: "lowStock" },
+      { href: "/inventory/movements", label: "Stock Movements", short: "Moves", icon: ArrowLeftRight },
+    ],
+  });
   const accounts: Group = {
     id: "accounts",
     label: "Accounts",
@@ -94,13 +116,13 @@ function navFor(role: AppRole): Section[] {
           { href: "/ceo/approvals", label: "Approvals", icon: BadgeCheck, badge: "approvals" },
         ],
       },
-      { title: "Operations", items: [hr, production, orders, accounts] },
+      { title: "Operations", items: [hr, production, orders, inventory(true), accounts] },
       { items: [system([{ href: "/ceo/users", label: "Users & roles", short: "Users", icon: UserCog }, guards, activity])] },
     ];
   if (role === "admin")
     return [
       { items: [{ href: "/admin", label: "Overview", icon: LayoutDashboard, exact: true }] },
-      { title: "Operations", items: [hr, production, orders, accounts] },
+      { title: "Operations", items: [hr, production, orders, inventory(true), accounts] },
       { items: [system([guards, activity])] },
     ];
   return [
@@ -109,6 +131,8 @@ function navFor(role: AppRole): Section[] {
         { href: "/supervisor", label: "Work allotment", short: "Work", icon: ClipboardCheck, exact: true },
         { href: "/supervisor/theka", label: "Theka work", short: "Theka", icon: Hammer },
         { href: "/orders", label: "Orders", icon: Package, badge: "orders" },
+        { href: "/inventory/products", label: "Products", icon: PackageSearch },
+        { href: "/inventory/stock", label: "Stock Levels", short: "Stock", icon: Warehouse, badge: "lowStock" },
         { href: "/supervisor/attendance", label: "Attendance", short: "Attend.", icon: ClipboardList },
       ],
     },
@@ -186,7 +210,8 @@ export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUs
     };
   }, [open]);
 
-  const isActive = (i: Item) => (i.exact ? path === i.href : path === i.href || path.startsWith(i.href + "/"));
+  const isActive = (i: Item) =>
+    !i.except?.some((x) => path === x || path.startsWith(x + "/")) && (i.exact ? path === i.href : path === i.href || path.startsWith(i.href + "/"));
   const groupActive = (g: Group) => g.items.some(isActive);
   const groups = sections.flatMap((s) => s.items.filter(isGroup));
 

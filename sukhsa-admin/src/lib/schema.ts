@@ -22,7 +22,72 @@ export const COLLECTIONS = {
   thekaEntries: "theka_entries",
   teaExpenses: "tea_expenses",
   teaExpenseLog: "tea_expense_log",
+  productCategories: "product_categories",
+  products: "products",
+  stockMovements: "stock_movements",
 } as const;
+
+// ---------- Products & Inventory (rules and fixed lists: src/lib/inventory/catalog.ts) ----------
+
+/** A product category, e.g. "Raw Material", "Paint". Its type is the default for new products in it. */
+export interface ProductCategory {
+  _id?: import("mongodb").ObjectId;
+  name: string;
+  /** Upper-case name with single spaces: unique */
+  nameKey: string;
+  defaultType: import("@/lib/inventory/catalog").ProductType;
+  description?: string | null;
+  active: boolean;
+  createdBy: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/**
+ * A product or item. stockQty is changed only together with a stock movement (the movements are the record);
+ * services and non-inventory items always have stockQty 0.
+ */
+export interface Product {
+  _id?: import("mongodb").ObjectId;
+  /** "PRD-0001": short, unique, never reused */
+  code: string;
+  name: string;
+  /** Duplicate check: productKey(name), unique */
+  nameKey: string;
+  type: import("@/lib/inventory/catalog").ProductType;
+  categoryId: import("mongodb").ObjectId;
+  /** Copy of the category name for lists and search (kept in step when a category is renamed) */
+  categoryName: string;
+  uom: import("@/lib/inventory/catalog").Uom;
+  /** Sale price per unit in ₹ (0 = not set yet) */
+  salePrice: number;
+  /** Stocked types only: warn when stock falls to this level */
+  reorderLevel?: number | null;
+  stockQty: number;
+  description?: string | null;
+  active: boolean;
+  source: "import" | "manual";
+  createdBy: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** One change to a product's stock. qty is signed (+ in, − out); balance is the stock after it. */
+export interface StockMovement {
+  _id?: import("mongodb").ObjectId;
+  productId: import("mongodb").ObjectId;
+  productCode: string;
+  productName: string;
+  uom: string;
+  kind: import("@/lib/inventory/catalog").MovementKind;
+  qty: number;
+  balance: number;
+  note?: string | null;
+  /** Future: the purchase / production / sale document that made this movement */
+  ref?: { kind: string; id: string; label?: string } | null;
+  at: Date;
+  by: { email: string; name?: string | null };
+}
 
 /**
  * A reusable product model (template), e.g. "14JT 3MM E" = Size + Plate + Variant.
@@ -170,7 +235,7 @@ export interface AuditEntry {
   at: Date;
   actor: { id: string; email: string; role: string };
   action: string; // e.g. "employee.update"
-  entity: "employee" | "attendance" | "theka" | "tea" | "user" | "payroll" | "guard" | "work" | "order" | "model";
+  entity: "employee" | "attendance" | "theka" | "tea" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock";
   entityId: string;
   reason?: string;
   changes?: Record<string, { from: unknown; to: unknown }>;
@@ -479,6 +544,17 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
     [{ userId: 1, createdAt: -1 }, { name: "inbox" }],
     [{ userId: 1, readAt: 1 }, { name: "unread" }],
     [{ createdAt: 1 }, { name: "expire_90d", expireAfterSeconds: 60 * 60 * 24 * 90 }],
+  ],
+  [COLLECTIONS.productCategories]: [[{ nameKey: 1 }, { unique: true, name: "name_unique" }]],
+  [COLLECTIONS.products]: [
+    [{ nameKey: 1 }, { unique: true, name: "name_unique" }],
+    [{ code: 1 }, { unique: true, name: "code_unique" }],
+    [{ type: 1, active: 1, name: 1 }, { name: "type_list" }],
+    [{ categoryId: 1 }, { name: "category" }],
+  ],
+  [COLLECTIONS.stockMovements]: [
+    [{ productId: 1, at: -1 }, { name: "product_history" }],
+    [{ at: -1 }, { name: "recent" }],
   ],
   [COLLECTIONS.productModels]: [[{ code: 1 }, { unique: true, name: "code_unique" }], [{ size: 1, plate: 1 }, { name: "size_plate" }]],
   [COLLECTIONS.orders]: [

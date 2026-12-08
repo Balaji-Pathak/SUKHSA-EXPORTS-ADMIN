@@ -9,7 +9,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/lib/payroll.test.ts src/lib/work-progress.test.ts",
+    "test": "tsx --test src/lib/payroll.test.ts src/lib/work-progress.test.ts src/lib/inventory/catalog.test.ts",
     "sync": "npm run migrate && npm run central:build",
     "central:build": "tsx scripts/build-central.ts",
     "central:lock": "tsx scripts/lock-central.ts",
