@@ -7,6 +7,7 @@ import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { DATE_RE, MONTH_RE, currentMonthIST, dayLabel, monthLabel, todayIST } from "@/lib/dates";
 import { assertMonthOpen } from "./locks";
 import { diff, logChange } from "./audit";
+import { rateChoices } from "@/lib/theka-rates";
 
 /**
  * Theka (contract) work.
@@ -117,6 +118,8 @@ export const entryInput = z
     pieces: z.coerce.number({ message: "Enter the number of pieces" }).positive("Pieces must be more than 0").max(10_000_000).transform(round2),
     /** Theka hours (0 if the pieces were made outside working hours) */
     hours: z.coerce.number({ message: "Enter the Theka hours" }).min(0).max(744).transform(round2),
+    /** Price per piece picked in the form, for operations with more than one rate (see theka-rates.ts). */
+    rate: z.coerce.number().positive().max(100000).transform(round2).optional(),
     note: z.string().trim().max(300).nullable().optional(),
   })
   .superRefine((v, ctx) => {
@@ -192,6 +195,14 @@ async function resolve(input: EntryInput) {
   return { emp, op, date, month };
 }
 
+/** The rate to save: the one picked (it must be one of the operation's choices), else the default. */
+function pickRate(op: ThekaOperation, picked: number | undefined, fallback: number, alsoAllowed?: number) {
+  if (picked === undefined) return fallback;
+  const ok = [...rateChoices(op.name, op.rate), ...(alsoAllowed !== undefined ? [alsoAllowed] : [])];
+  if (!ok.includes(picked)) throw new ApiError(400, `${op.name} can be paid at ${ok.map((r) => `₹${r}`).join(" or ")} a piece.`);
+  return picked;
+}
+
 export async function createEntry(input: EntryInput, actor: Actor) {
   requireStaff(actor);
   const { db, entries } = await cols();
@@ -200,6 +211,7 @@ export async function createEntry(input: EntryInput, actor: Actor) {
   await assertMonthOpen(month);
   const thekaMinutes = Math.round(input.hours * 60);
   await checkHours(db, entries, emp, month, date, thekaMinutes);
+  const rate = pickRate(op, input.rate, op.rate);
   const now = new Date();
   const doc: ThekaEntry = {
     employeeId: emp._id,
@@ -209,9 +221,9 @@ export async function createEntry(input: EntryInput, actor: Actor) {
     date,
     operationId: String(op._id),
     operationName: op.name,
-    rate: op.rate,
+    rate,
     pieces: input.pieces,
-    amount: round2(input.pieces * op.rate),
+    amount: round2(input.pieces * rate),
     thekaMinutes,
     note: input.note || null,
     createdBy: actor.email,
@@ -238,10 +250,10 @@ export async function updateEntry(id: string, input: EntryInput, actor: Actor) {
   await assertMonthOpen(before.month);
   const { emp, op, date, month } = await resolve(input);
   if (month !== before.month) await assertMonthOpen(month);
-  // Same operation keeps the rate it was saved with; a different operation takes that operation's current rate.
+  // Same operation keeps the rate it was saved with (unless another choice is picked); a different operation takes its current rate.
   const sameOp = String(op._id) === before.operationId;
   if (!sameOp && !op.active) throw new ApiError(400, `"${op.name}" is no longer in use. Choose another operation.`);
-  const rate = sameOp ? before.rate : op.rate;
+  const rate = pickRate(op, input.rate, sameOp ? before.rate : op.rate, sameOp ? before.rate : undefined);
   const thekaMinutes = Math.round(input.hours * 60);
   await checkHours(db, entries, emp, month, date, thekaMinutes, before._id);
   const set: Partial<ThekaEntry> = {

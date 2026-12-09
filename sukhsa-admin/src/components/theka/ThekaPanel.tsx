@@ -8,6 +8,7 @@ import { Badge, Card, EmptyState, MonthPicker, StatCard, btn, field, table } fro
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
 import { currentMonthIST, dayLabel, fmtRupees, monthLabel, todayIST } from "@/lib/dates";
+import { rateChoices } from "@/lib/theka-rates";
 
 /** Same shapes as entryView() / operationView() on the server. */
 export interface ThekaEntryItem {
@@ -247,12 +248,12 @@ export function ThekaPanel({
 
 // ---------- add / edit an entry ----------
 
-type Form = { kind: "day" | "month"; employeeId: string; date: string; month: string; operationId: string; pieces: string; hours: string; note: string };
+type Form = { kind: "day" | "month"; employeeId: string; date: string; month: string; operationId: string; rate: string; pieces: string; hours: string; note: string };
 
 function EntryButton({ month, operations, employees, entry, defaultEmployee = "" }: { month: string; operations: ThekaOperationItem[]; employees: PersonOption[]; entry?: ThekaEntryItem; defaultEmployee?: string }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [f, setF] = useState<Form>({ kind: "day", employeeId: "", date: "", month: "", operationId: "", pieces: "", hours: "", note: "" });
+  const [f, setF] = useState<Form>({ kind: "day", employeeId: "", date: "", month: "", operationId: "", rate: "", pieces: "", hours: "", note: "" });
   const [error, setError] = useState<string | null>(null);
   const [pending, run] = useTransition();
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
@@ -263,8 +264,8 @@ function EntryButton({ month, operations, employees, entry, defaultEmployee = ""
     const isCurrent = month === currentMonthIST();
     setF(
       entry
-        ? { kind: entry.date ? "day" : "month", employeeId: entry.employeeId, date: entry.date ?? "", month: entry.month, operationId: entry.operationId, pieces: String(entry.pieces), hours: entry.hours ? String(entry.hours) : "", note: entry.note ?? "" }
-        : { kind: isCurrent ? "day" : "month", employeeId: defaultEmployee, date: isCurrent ? today : `${month}-01`, month, operationId: "", pieces: "", hours: "", note: "" },
+        ? { kind: entry.date ? "day" : "month", employeeId: entry.employeeId, date: entry.date ?? "", month: entry.month, operationId: entry.operationId, rate: String(entry.rate), pieces: String(entry.pieces), hours: entry.hours ? String(entry.hours) : "", note: entry.note ?? "" }
+        : { kind: isCurrent ? "day" : "month", employeeId: defaultEmployee, date: isCurrent ? today : `${month}-01`, month, operationId: "", rate: "", pieces: "", hours: "", note: "" },
     );
     setError(null);
     setOpen(true);
@@ -273,7 +274,10 @@ function EntryButton({ month, operations, employees, entry, defaultEmployee = ""
   const activeOps = operations.filter((o) => o.active || o.id === entry?.operationId);
   const pickedOp = operations.find((o) => o.id === f.operationId);
   // Editing the same operation keeps the entry's saved rate; another operation takes its current rate.
-  const effRate = entry && f.operationId === entry.operationId ? entry.rate : (pickedOp?.rate ?? 0);
+  const baseRate = entry && f.operationId === entry.operationId ? entry.rate : (pickedOp?.rate ?? 0);
+  // Some operations (e.g. Loading Unloading ₹80 / ₹70) offer more than one rate to pick from.
+  const choices = pickedOp ? [...new Set([...rateChoices(pickedOp.name, pickedOp.rate), baseRate])].sort((a, b) => b - a) : [];
+  const effRate = f.rate && choices.includes(Number(f.rate)) ? Number(f.rate) : baseRate;
   const pieces = Number(f.pieces) || 0;
   const pay = r2(pieces * effRate);
   const people = entry && !employees.some((e) => e.id === entry.employeeId) ? [{ id: entry.employeeId, name: entry.employeeName, empCode: entry.empCode }, ...employees] : employees;
@@ -283,13 +287,13 @@ function EntryButton({ month, operations, employees, entry, defaultEmployee = ""
     run(async () => {
       setError(null);
       try {
-        const body = { employeeId: f.employeeId, kind: f.kind, ...(f.kind === "day" ? { date: f.date } : { month: f.month }), operationId: f.operationId, pieces, hours: Number(f.hours) || 0, note: f.note.trim() || null };
+        const body = { employeeId: f.employeeId, kind: f.kind, ...(f.kind === "day" ? { date: f.date } : { month: f.month }), operationId: f.operationId, rate: effRate, pieces, hours: Number(f.hours) || 0, note: f.note.trim() || null };
         await api(entry ? `/api/v1/theka/entries/${entry.id}` : "/api/v1/theka/entries", { method: entry ? "PUT" : "POST", body });
         const who = people.find((p) => p.id === f.employeeId)?.name ?? "";
         toast(entry ? "Theka work updated" : `Saved: ${who} · ${pickedOp?.name ?? ""} · ${fmtRupees(pay)}`);
         router.refresh();
         // "Save & add another": keep the employee and the day / month, clear the work
-        if (again) setF((x) => ({ ...x, operationId: "", pieces: "", hours: "", note: "" }));
+        if (again) setF((x) => ({ ...x, operationId: "", rate: "", pieces: "", hours: "", note: "" }));
         else setOpen(false);
       } catch (e) {
         setError((e as Error).message);
@@ -334,17 +338,28 @@ function EntryButton({ month, operations, employees, entry, defaultEmployee = ""
           <div className="grid gap-4 sm:grid-cols-[1fr_160px]">
             <label className="block">
               <span className={field.label}>Operation</span>
-              <select value={f.operationId} onChange={(e) => set("operationId", e.target.value)} className={field.input} required>
+              <select value={f.operationId} onChange={(e) => setF((x) => ({ ...x, operationId: e.target.value, rate: "" }))} className={field.input} required>
                 <option value="">Choose an operation…</option>
                 {activeOps.map((o) => <option key={o.id} value={o.id}>{o.name}{o.active ? "" : " (no longer in use)"}</option>)}
               </select>
               <span className={field.hint}>Not in the list? Add it under “Operations &amp; rates”.</span>
             </label>
-            {/* Filled in from the selected operation; not typed */}
+            {/* From the selected operation; a choice only for operations with more than one rate */}
             <label className="block">
               <span className={field.label}>Price per piece</span>
-              <input value={f.operationId ? rate(effRate) : ""} placeholder="—" readOnly tabIndex={-1} className={`${field.input} cursor-default bg-surface-2 font-semibold tabular-nums`} aria-readonly="true" />
-              <span className={field.hint}>{f.operationId ? "From the operation" : "Choose an operation"}</span>
+              {choices.length > 1 ? (
+                <>
+                  <select value={String(effRate)} onChange={(e) => set("rate", e.target.value)} className={`${field.input} font-semibold tabular-nums`}>
+                    {choices.map((c) => <option key={c} value={String(c)}>{rate(c)}</option>)}
+                  </select>
+                  <span className={field.hint}>Choose the rate</span>
+                </>
+              ) : (
+                <>
+                  <input value={f.operationId ? rate(effRate) : ""} placeholder="—" readOnly tabIndex={-1} className={`${field.input} cursor-default bg-surface-2 font-semibold tabular-nums`} aria-readonly="true" />
+                  <span className={field.hint}>{f.operationId ? "From the operation" : "Choose an operation"}</span>
+                </>
+              )}
             </label>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
