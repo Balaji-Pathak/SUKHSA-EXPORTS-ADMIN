@@ -5,9 +5,10 @@ import { GATE_ROLES } from "@/lib/access";
 import { signOutAction } from "@/app/actions";
 import { Logo } from "@/components/Logo";
 import { AppShell } from "@/components/shell/AppShell";
+import { GuardNav } from "@/components/gate/GuardNav";
 
 /**
- * Gate Desk layout. Guards get a focused screen with no menu (they can only use the Gate Desk).
+ * Gate Desk layout. Guards get a focused screen with just two links: Gate Desk and Stock IN / OUT.
  * Admins, the CEO and supervisors keep their normal sidebar, so they never lose their navigation.
  */
 export default async function GateLayout({ children }: { children: ReactNode }) {
@@ -18,9 +19,12 @@ export default async function GateLayout({ children }: { children: ReactNode }) 
     <div className="bg-mesh min-h-dvh">
       <header className="sticky top-0 z-30 h-16 border-b border-line bg-bg/85 backdrop-blur-lg">
         <div className="mx-auto flex h-full max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
-          <Logo priority />
+          <div className="flex min-w-0 items-center gap-3 sm:gap-5">
+            <Logo priority />
+            <GuardNav />
+          </div>
           <div className="flex items-center gap-3">
-            <div className="text-right leading-tight">
+            <div className="hidden text-right leading-tight md:block">
               <div className="text-sm font-semibold text-ink">{user.name ?? user.username}</div>
               <div className="text-xs text-ink-faint">Guard</div>
             </div>

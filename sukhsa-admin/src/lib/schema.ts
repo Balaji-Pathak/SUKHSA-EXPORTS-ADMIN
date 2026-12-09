@@ -74,21 +74,24 @@ export interface Product {
   updatedAt: Date;
 }
 
-/** One change to a product's stock. qty is signed (+ in, − out); balance is the stock after it. */
+/**
+ * One IN or OUT of a product's stock. qty is always positive; kind says the direction.
+ * Product.stockQty is the running total: it changes in the same transaction as every movement
+ * (create, edit, delete), so the two always agree.
+ */
 export interface StockMovement {
   _id?: import("mongodb").ObjectId;
   productId: import("mongodb").ObjectId;
+  /** Copies for lists (the product can be renamed later) */
   productCode: string;
   productName: string;
   uom: string;
   kind: import("@/lib/inventory/catalog").MovementKind;
   qty: number;
-  balance: number;
-  note?: string | null;
-  /** Future: the purchase / production / sale document that made this movement */
-  ref?: { kind: string; id: string; label?: string } | null;
   at: Date;
-  by: { email: string; name?: string | null };
+  by: { id: string; email: string; name?: string | null; role: string };
+  updatedAt?: Date | null;
+  updatedBy?: { id: string; email: string; name?: string | null } | null;
 }
 
 /**
@@ -557,6 +560,7 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
   [COLLECTIONS.stockMovements]: [
     [{ productId: 1, at: -1 }, { name: "product_history" }],
     [{ at: -1 }, { name: "recent" }],
+    [{ "by.id": 1, at: -1 }, { name: "by_person" }],
   ],
   [COLLECTIONS.productModels]: [[{ code: 1 }, { unique: true, name: "code_unique" }], [{ size: 1, plate: 1 }, { name: "size_plate" }]],
   [COLLECTIONS.orders]: [

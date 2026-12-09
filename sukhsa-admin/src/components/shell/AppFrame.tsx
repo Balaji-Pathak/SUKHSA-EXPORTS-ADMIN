@@ -133,6 +133,7 @@ function navFor(role: AppRole): Section[] {
         { href: "/orders", label: "Orders", icon: Package, badge: "orders" },
         { href: "/inventory/products", label: "Products", icon: PackageSearch },
         { href: "/inventory/stock", label: "Stock Levels", short: "Stock", icon: Warehouse, badge: "lowStock" },
+        { href: "/inventory/movements", label: "Stock IN / OUT", short: "IN/OUT", icon: ArrowLeftRight },
         { href: "/supervisor/attendance", label: "Attendance", short: "Attend.", icon: ClipboardList },
       ],
     },

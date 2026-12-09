@@ -21,7 +21,6 @@ export const UOM_LABEL: Record<Uom, string> = {
   BOX: "BOX · boxes",
   ROLL: "ROLL · rolls",
 };
-export const WHOLE_UOMS: Uom[] = ["PCS", "PRS", "UNITS", "NOS", "SET", "BOX", "ROLL"];
 
 /** "Units", "kg", "Pcs.", "pairs" -> a listed unit, or null. */
 export function parseUom(raw: string): Uom | null {
@@ -59,27 +58,23 @@ export function stockForCategoryName(name: string): boolean {
   return !/SERVICE|NON[- ]?INVENTORY|NON[- ]?STOCK/.test(categoryKey(name));
 }
 
-/** Stock movement kinds. Today: opening stock and manual adjustments; the rest are for Purchase / Production / Sales. */
-export const MOVEMENT_KINDS = ["opening", "adjust_in", "adjust_out", "count", "purchase", "production_in", "production_out", "sale", "sale_return"] as const;
+/**
+ * Stock movements: IN adds to a product's stock (received, produced), OUT takes it away (dispatched, used).
+ * Plain quantities; the product's UOM is only shown as a label. (Purchase / production / BOM entries can be
+ * added later as their own documents that post IN / OUT movements.)
+ */
+export const MOVEMENT_KINDS = ["in", "out"] as const;
 export type MovementKind = (typeof MOVEMENT_KINDS)[number];
-export const MOVEMENT_LABEL: Record<MovementKind, string> = {
-  opening: "Opening stock",
-  adjust_in: "Added (adjustment)",
-  adjust_out: "Removed (adjustment)",
-  count: "Stock count",
-  purchase: "Purchase",
-  production_in: "Produced",
-  production_out: "Used in production",
-  sale: "Sale",
-  sale_return: "Sales return",
-};
+export const MOVEMENT_LABEL: Record<MovementKind, string> = { in: "IN", out: "OUT" };
 
-/** Quantities: up to 3 decimals (kilograms), whole numbers for piece-like units. */
+/** Quantities: up to 3 decimals. */
 export const roundQty = (n: number) => Math.round(n * 1000) / 1000;
-export function qtyProblem(qty: number, uom: Uom): string | null {
+export function qtyProblem(qty: number): string | null {
   if (!Number.isFinite(qty)) return "Enter a number";
-  if (WHOLE_UOMS.includes(uom) && !Number.isInteger(qty)) return `${uom} is counted in whole numbers`;
+  if (qty <= 0) return "Enter a quantity above 0";
   if (roundQty(qty) !== qty) return "Use at most 3 decimal places";
   return null;
 }
 export const fmtQty = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 3 });
+/** The message for an OUT bigger than the stock (the same words in the form and from the server). */
+export const INSUFFICIENT = "Insufficient stock. Requested quantity exceeds available stock.";

@@ -5,14 +5,16 @@ import { getClient, getDb } from "@/lib/mongodb";
 import { COLLECTIONS, INDEXES, type Product, type ProductCategory, type StockMovement } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { logChange } from "./audit";
-import { UOMS, categoryKey, cleanName, productKey, qtyProblem, roundQty, type MovementKind, type Uom } from "@/lib/inventory/catalog";
+import { INSUFFICIENT, MOVEMENT_KINDS, UOMS, categoryKey, cleanName, fmtQty, productKey, qtyProblem, roundQty, type MovementKind, type Uom } from "@/lib/inventory/catalog";
+import type { ClientSession } from "mongodb";
 
 /**
  * Products & Inventory.
  *   Categories: the only grouping. Each says whether its products keep stock (goods) or not (services, charges).
  *   Products:   one per name (productKey), with category, unit and sale price.
- *   Stock:      only products whose category keeps stock. stockQty changes only together with a stock
- *               movement, in one database transaction, so the movements always add up to the stock.
+ *   Stock:      only products whose category keeps stock. Simple IN / OUT movements; product.stockQty is the
+ *               running total and changes in the same transaction as every movement (create, edit, delete),
+ *               so the movements always add up to the stock. Stock never goes below 0 (checked by the database).
  */
 
 // ---------- collections ----------
@@ -89,11 +91,9 @@ export const movementView = (m: StockMovement) => ({
   uom: m.uom,
   kind: m.kind,
   qty: m.qty,
-  balance: m.balance,
-  note: m.note ?? "",
-  ref: m.ref ?? null,
   at: m.at.toISOString(),
-  by: m.by.name || m.by.email,
+  by: m.by.name || m.by.email.replace(/^guard:/, ""),
+  edited: m.updatedAt ? { at: m.updatedAt.toISOString(), by: m.updatedBy?.name || m.updatedBy?.email || "" } : null,
 });
 export type MovementView = ReturnType<typeof movementView>;
 
@@ -407,83 +407,157 @@ export async function deleteProduct(id: string, actor: Actor) {
   await logChange(actor, { action: "product.delete", entity: "product", entityId: id, changes: { product: { from: `${p.code} ${p.name}`, to: null } } });
 }
 
-// ---------- stock ----------
+// ---------- stock: IN / OUT ----------
 
-export const stockInput = z.object({
-  /** add = goods in, remove = goods out, count = set to the counted quantity, opening = first stock (only while there's no history) */
-  mode: z.enum(["add", "remove", "count", "opening"]),
-  qty: z.coerce.number({ error: "Enter the quantity" }).min(0, "Quantity can't be negative").max(100_000_000),
-  note: z.string().trim().max(300).nullable().optional(),
+const qtyField = z.coerce
+  .number({ error: "Enter the quantity" })
+  .max(100_000_000, "Quantity is too large")
+  .superRefine((n, ctx) => {
+    const bad = qtyProblem(n);
+    if (bad) ctx.addIssue({ code: "custom", message: bad });
+  });
+export const movementInput = z.object({
+  productId: z.string({ error: "Choose a product" }).min(1, "Choose a product"),
+  kind: z.enum(MOVEMENT_KINDS, { error: "Choose IN or OUT" }),
+  qty: qtyField,
 });
+export const movementPatch = z.object({ kind: z.enum(MOVEMENT_KINDS).optional(), qty: qtyField.optional() });
+
+const signed = (kind: MovementKind, qty: number) => (kind === "in" ? qty : -qty);
 
 /**
- * Change one product's stock: the product's quantity and its movement are saved together (one transaction).
- * Stock never goes below 0.
+ * Add `delta` to a product's stock inside the transaction. A decrease only matches while the stock is at least
+ * that much, so the check and the change are one atomic database step (two OUTs at the same moment can't both pass).
  */
-export async function adjustStock(id: string, input: z.infer<typeof stockInput>, actor: Actor) {
-  const { products, movements } = await cols();
-  const p = await getProduct(id);
+async function moveStock(productId: ObjectId, delta: number, session: ClientSession, what: "out" | "edit" | "delete") {
+  const { products } = await cols();
+  if (delta === 0) return;
+  const r = await products.updateOne(
+    { _id: productId, tracksStock: true, ...(delta < 0 ? { stockQty: { $gte: roundQty(-delta) } } : {}) },
+    [{ $set: { stockQty: { $round: [{ $add: ["$stockQty", roundQty(delta)] }, 3] }, updatedAt: "$$NOW" } }],
+    { session },
+  );
+  if (r.matchedCount) return;
+  const p = await products.findOne({ _id: productId }, { session });
+  if (!p) throw notFound("Product");
   if (!p.tracksStock) throw new ApiError(400, `${p.name} is in "${p.categoryName}", which keeps no stock.`);
-  if (!p.active) throw new ApiError(400, `${p.name} is switched off. Switch it on to change its stock.`);
-  const bad = qtyProblem(input.qty, p.uom);
-  if (bad) throw new ApiError(400, `Quantity: ${bad}`);
-  const note = input.note || null;
-  if ((input.mode === "remove" || input.mode === "count") && !note) throw new ApiError(400, "Give a reason (e.g. damaged, used in job work, physical count)");
+  const have = `Available stock: ${fmtQty(p.stockQty)} ${p.uom}.`;
+  if (what === "out") throw new ApiError(409, `${INSUFFICIENT} ${have}`);
+  throw new ApiError(409, `Not enough stock: this change would take ${p.name} below 0. Stock now: ${fmtQty(p.stockQty)} ${p.uom}.`);
+}
 
-  const client = await getClient();
-  const session = client.startSession();
-  let saved: StockMovement | null = null;
+/** Run `fn` in one database transaction (retried by the driver on a write conflict). */
+async function inTransaction<T>(fn: (session: ClientSession) => Promise<T>): Promise<T> {
+  const session = (await getClient()).startSession();
   try {
+    let out: T | undefined;
     await session.withTransaction(async () => {
-      const cur = await products.findOne({ _id: p._id }, { session });
-      if (!cur) throw notFound("Product");
-      let delta: number;
-      let kind: MovementKind;
-      if (input.mode === "opening") {
-        if (await movements.countDocuments({ productId: p._id }, { session, limit: 1 })) throw new ApiError(400, "Opening stock can only be set once, before any other stock change. Use Add or Count instead.");
-        delta = input.qty;
-        kind = "opening";
-      } else if (input.mode === "count") {
-        delta = roundQty(input.qty - cur.stockQty);
-        if (delta === 0) throw new ApiError(400, `Stock is already ${cur.stockQty} ${cur.uom}: nothing to change.`);
-        kind = "count";
-      } else {
-        if (input.qty === 0) throw new ApiError(400, "Enter a quantity above 0");
-        delta = input.mode === "add" ? input.qty : -input.qty;
-        kind = input.mode === "add" ? "adjust_in" : "adjust_out";
-      }
-      const balance = roundQty(cur.stockQty + delta);
-      if (balance < 0) throw new ApiError(400, `Only ${cur.stockQty} ${cur.uom} in stock: you can't remove ${input.qty}.`);
-      const r = await products.updateOne({ _id: p._id, stockQty: cur.stockQty }, { $set: { stockQty: balance, updatedAt: new Date() } }, { session });
-      if (!r.modifiedCount) throw new ApiError(409, "The stock changed while you were saving. Reload and try again.");
-      saved = {
-        productId: p._id!,
-        productCode: p.code,
-        productName: p.name,
-        uom: p.uom,
-        kind,
-        qty: roundQty(delta),
-        balance,
-        note,
-        ref: null,
-        at: new Date(),
-        by: { email: actor.email, name: actor.name ?? null },
-      };
-      saved._id = (await movements.insertOne(saved, { session })).insertedId;
+      out = await fn(session);
     });
+    return out as T;
   } finally {
     await session.endSession();
   }
-  const m = saved as StockMovement | null;
-  if (!m) throw new ApiError(500, "The stock change wasn't saved. Try again.");
-  await logChange(actor, { action: "stock.adjust", entity: "stock", entityId: id, reason: note ?? undefined, changes: { [`stock (${p.uom})`]: { from: roundQty(m.balance - m.qty), to: m.balance } } });
-  return movementView(m);
+}
+
+const MOVEMENT_KIND_TEXT: Record<MovementKind, string> = { in: "IN", out: "OUT" };
+const person = (a: Actor) => ({ id: a.id, email: a.email, name: a.name ?? null });
+
+/** Record IN or OUT for one product: the movement and the new stock are saved together. */
+export async function recordMovement(input: z.infer<typeof movementInput>, actor: Actor) {
+  const { movements } = await cols();
+  const p = await getProduct(input.productId);
+  if (!p.tracksStock) throw new ApiError(400, `${p.name} is in "${p.categoryName}", which keeps no stock.`);
+  if (!p.active) throw new ApiError(400, `${p.name} is switched off. Switch it on to record stock.`);
+  const qty = roundQty(input.qty);
+  const doc: StockMovement = {
+    productId: p._id!,
+    productCode: p.code,
+    productName: p.name,
+    uom: p.uom,
+    kind: input.kind,
+    qty,
+    at: new Date(),
+    by: { ...person(actor), role: actor.role },
+  };
+  await inTransaction(async (session) => {
+    await moveStock(p._id!, signed(input.kind, qty), session, input.kind === "out" ? "out" : "edit");
+    doc._id = (await movements.insertOne({ ...doc }, { session })).insertedId;
+  });
+  await logChange(actor, {
+    action: `stock.${input.kind}`,
+    entity: "stock",
+    entityId: String(p._id),
+    changes: { [`${p.code} ${p.name}`]: { from: null, to: `${input.kind === "in" ? "IN" : "OUT"} ${fmtQty(qty)} ${p.uom}` } },
+  });
+  return movementView(doc);
+}
+
+/** Change the direction or quantity of a movement; the product's stock moves by the difference. */
+export async function updateMovement(id: string, patch: z.infer<typeof movementPatch>, actor: Actor) {
+  const { movements } = await cols();
+  const _id = oid(id, "Stock movement");
+  let before: StockMovement | null = null;
+  let after: StockMovement | null = null;
+  await inTransaction(async (session) => {
+    const m = await movements.findOne({ _id }, { session });
+    if (!m) throw notFound("Stock movement");
+    before = m;
+    const kind = patch.kind ?? m.kind;
+    const qty = patch.qty !== undefined ? roundQty(patch.qty) : m.qty;
+    if (kind === m.kind && qty === m.qty) {
+      after = m;
+      return;
+    }
+    const delta = roundQty(signed(kind, qty) - signed(m.kind, m.qty));
+    await moveStock(m.productId, delta, session, "edit");
+    const set = { kind, qty, updatedAt: new Date(), updatedBy: person(actor) };
+    const r = await movements.updateOne({ _id, kind: m.kind, qty: m.qty }, { $set: set }, { session });
+    if (!r.matchedCount) throw new ApiError(409, "This entry was changed by someone else just now. Reload and try again.");
+    after = { ...m, ...set };
+  });
+  const b = before as StockMovement | null;
+  const a = after as StockMovement | null;
+  if (!b || !a) throw notFound("Stock movement");
+  if (a !== b)
+    await logChange(actor, {
+      action: "stock.update",
+      entity: "stock",
+      entityId: String(b.productId),
+      changes: { [`${b.productCode} ${b.productName}`]: { from: `${MOVEMENT_KIND_TEXT[b.kind]} ${fmtQty(b.qty)} ${b.uom}`, to: `${MOVEMENT_KIND_TEXT[a.kind]} ${fmtQty(a.qty)} ${a.uom}` } },
+    });
+  return movementView(a);
+}
+
+/** Delete a movement and undo its effect on the stock (an IN can't be removed if that stock is already gone). */
+export async function deleteMovement(id: string, actor: Actor) {
+  const { movements } = await cols();
+  const _id = oid(id, "Stock movement");
+  let gone: StockMovement | null = null;
+  await inTransaction(async (session) => {
+    const m = await movements.findOne({ _id }, { session });
+    if (!m) throw notFound("Stock movement");
+    await moveStock(m.productId, -signed(m.kind, m.qty), session, "delete");
+    const r = await movements.deleteOne({ _id, kind: m.kind, qty: m.qty }, { session });
+    if (!r.deletedCount) throw new ApiError(409, "This entry was changed by someone else just now. Reload and try again.");
+    gone = m;
+  });
+  const m = gone as StockMovement | null;
+  if (!m) throw notFound("Stock movement");
+  await logChange(actor, {
+    action: "stock.delete",
+    entity: "stock",
+    entityId: String(m.productId),
+    changes: { [`${m.productCode} ${m.productName}`]: { from: `${MOVEMENT_KIND_TEXT[m.kind]} ${fmtQty(m.qty)} ${m.uom}`, to: null } },
+  });
 }
 
 export interface MovementQuery {
   productId?: string;
   kind?: MovementKind;
   q?: string;
+  /** Only entries made by this person (the guard's own list) */
+  byId?: string;
   page?: number;
   perPage?: number;
 }
@@ -492,23 +566,28 @@ export async function listMovements(q: MovementQuery) {
   const f: Filter<StockMovement> = {};
   if (q.productId && ObjectId.isValid(q.productId)) f.productId = new ObjectId(q.productId);
   if (q.kind) f.kind = q.kind;
+  if (q.byId) f["by.id"] = q.byId;
   if (q.q?.trim()) {
-    const rx = { $regex: escapeRx(q.q.trim()), $options: "i" };
-    f.$or = [{ productName: rx }, { productCode: rx }, { note: rx }];
+    const rx = { $regex: looseRx(q.q.trim()), $options: "i" };
+    f.$or = [{ productName: rx }, { productCode: rx }];
   }
-  const perPage = Math.min(Math.max(q.perPage ?? 50, 10), 200);
+  const perPage = Math.min(Math.max(q.perPage ?? 50, 5), 200);
   const page = Math.max(q.page ?? 1, 1);
-  const [rows, total] = await Promise.all([movements.find(f).sort({ at: -1 }).skip((page - 1) * perPage).limit(perPage).toArray(), movements.countDocuments(f)]);
+  const [rows, total] = await Promise.all([movements.find(f).sort({ at: -1, _id: -1 }).skip((page - 1) * perPage).limit(perPage).toArray(), movements.countDocuments(f)]);
   return { rows: rows.map(movementView), total, page, pages: Math.max(1, Math.ceil(total / perPage)) };
 }
 
-/** Which of these products already have stock history (their first change may be "Opening stock" only if not). */
-export async function productsWithHistory(ids: string[]) {
-  const { movements } = await cols();
-  const valid = ids.filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id));
-  if (!valid.length) return new Set<string>();
-  return new Set((await movements.distinct("productId", { productId: { $in: valid } })).map(String));
+/** Products you can record IN / OUT for (active, in a category that keeps stock): for the product picker. */
+export async function stockProducts() {
+  const { products } = await cols();
+  const rows = await products
+    .find({ tracksStock: true, active: true }, { projection: { code: 1, name: 1, uom: 1, stockQty: 1, categoryName: 1 } })
+    .collation({ locale: "en", numericOrdering: true, strength: 2 })
+    .sort({ name: 1 })
+    .toArray();
+  return rows.map((p) => ({ _id: String(p._id), code: p.code, name: p.name, uom: p.uom, stockQty: p.stockQty, categoryName: p.categoryName }));
 }
+export type StockProduct = Awaited<ReturnType<typeof stockProducts>>[number];
 
 /** Stock summary for the Stock page header (active products that keep stock). */
 export async function stockSummary() {

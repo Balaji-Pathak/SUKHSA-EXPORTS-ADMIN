@@ -2,11 +2,11 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { Boxes, CircleSlash, PackageCheck, Search, TriangleAlert, Warehouse } from "lucide-react";
 import { requireRole } from "@/lib/session";
-import { INVENTORY_MANAGE_ROLES, INVENTORY_ROLES } from "@/lib/access";
-import { listCategories, listProducts, productsWithHistory, stockSummary, type ProductQuery } from "@/lib/services/inventory";
+import { INVENTORY_ROLES, STOCK_EDIT_ROLES } from "@/lib/access";
+import { listCategories, listProducts, stockProducts, stockSummary, type ProductQuery } from "@/lib/services/inventory";
 import { fmtQty } from "@/lib/inventory/catalog";
 import { Badge, Card, EmptyState, PageHeader, Pagination, StatCard, field, table } from "@/components/ui/ui";
-import { StockDialog } from "@/components/inventory/InventoryActions";
+import { StockEntryButton } from "@/components/inventory/StockEntry";
 import { pageTitle } from "@/lib/company";
 
 export const metadata: Metadata = { title: pageTitle("Stock Levels") };
@@ -15,16 +15,16 @@ type SP = { q?: string; category?: string; low?: string; sort?: string; page?: s
 
 export default async function StockPage({ searchParams }: { searchParams: Promise<SP> }) {
   const user = await requireRole(INVENTORY_ROLES);
-  const canManage = INVENTORY_MANAGE_ROLES.includes(user.role);
+  const canManage = STOCK_EDIT_ROLES.includes(user.role);
   const sp = await searchParams;
   const low = sp.low === "1";
   const sort: ProductQuery["sort"] = sp.sort === "stock" ? "stock" : "name";
-  const [list, summary, categories] = await Promise.all([
+  const [list, summary, categories, pickable] = await Promise.all([
     listProducts({ q: sp.q, stocked: true, categoryIds: sp.category ? [sp.category] : undefined, stocks: low ? ["low"] : undefined, sort, dir: "asc", page: Number(sp.page) || 1 }),
     stockSummary(),
     listCategories(),
+    canManage ? stockProducts() : [],
   ]);
-  const withHistory = await productsWithHistory(list.rows.map((r) => r._id));
   const lowTotal = summary.low;
   const stockCats = categories.filter((c) => c.tracksStock && c.active);
 
@@ -40,7 +40,11 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
 
   return (
     <div className="animate-rise">
-      <PageHeader title="Stock Levels" subtitle="Products in categories that keep stock. Categories set to No stock (services, charges) aren't listed." />
+      <PageHeader
+        title="Stock Levels"
+        subtitle="Products in categories that keep stock. Categories set to No stock (services, charges) aren't listed."
+        actions={canManage ? <StockEntryButton products={pickable} /> : undefined}
+      />
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard icon={Boxes} label="Stock items" tone="ink" value={summary.items} hint="active products that keep stock" />
@@ -103,7 +107,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
                       <td className={table.num}>{p.reorderLevel !== null ? fmtQty(p.reorderLevel) : <span className="text-ink-faint">—</span>}</td>
                       {canManage && (
                         <td className={`${table.td} text-right`}>
-                          {p.active && <StockDialog compact product={p} hasHistory={withHistory.has(p._id)} />}
+                          {p.active && <StockEntryButton compact product={p} />}
                         </td>
                       )}
                     </tr>
@@ -120,7 +124,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
         )}
       </Card>
       <p className="mt-4 text-xs text-ink-faint">
-        Stock changes only through Change stock (opening, add, remove, count) for now; purchase, production and sales entries will post here automatically when those modules are added.{" "}
+        Stock changes only through IN / OUT entries. Guards record them at the gate (Gate Desk → Stock IN / OUT).{" "}
         <Link href="/inventory/movements" className="font-semibold text-brand hover:underline">
           See all movements
         </Link>

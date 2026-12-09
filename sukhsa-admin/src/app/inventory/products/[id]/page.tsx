@@ -3,13 +3,14 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowLeftRight, Boxes, CheckCircle2, IndianRupee, Warehouse } from "lucide-react";
 import { requireRole } from "@/lib/session";
-import { INVENTORY_MANAGE_ROLES, INVENTORY_ROLES } from "@/lib/access";
+import { INVENTORY_MANAGE_ROLES, INVENTORY_ROLES, STOCK_EDIT_ROLES } from "@/lib/access";
 import { ApiError } from "@/lib/api/errors";
 import { getProduct, listCategories, listMovements, productView } from "@/lib/services/inventory";
-import { MOVEMENT_LABEL, fmtQty } from "@/lib/inventory/catalog";
+import { fmtQty } from "@/lib/inventory/catalog";
 import { Badge, Card, CardHeader, EmptyState, PageHeader, StatCard, table } from "@/components/ui/ui";
 import { EditProductButton } from "@/components/inventory/ProductForm";
-import { ProductStatusActions, StockDialog } from "@/components/inventory/InventoryActions";
+import { ProductStatusActions } from "@/components/inventory/InventoryActions";
+import { MovementActions, StockEntryButton } from "@/components/inventory/StockEntry";
 import { pageTitle } from "@/lib/company";
 
 export const metadata: Metadata = { title: pageTitle("Product") };
@@ -20,6 +21,7 @@ const rupees = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionD
 export default async function ProductPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ added?: string }> }) {
   const user = await requireRole(INVENTORY_ROLES);
   const canManage = INVENTORY_MANAGE_ROLES.includes(user.role);
+  const canStock = STOCK_EDIT_ROLES.includes(user.role);
   const [{ id }, sp] = await Promise.all([params, searchParams]);
   let doc;
   try {
@@ -40,7 +42,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
       </Link>
       {sp.added && (
         <div className="mb-4 flex items-center gap-2 rounded-xl bg-brand-soft px-4 py-3 text-sm font-semibold text-brand">
-          <CheckCircle2 className="size-4" /> Product added as {p.code}.{stocked && canManage ? " Set its opening stock with Change stock." : ""}
+          <CheckCircle2 className="size-4" /> Product added as {p.code}.{stocked && canStock ? " Record its stock with IN / OUT." : ""}
         </div>
       )}
       <PageHeader
@@ -53,11 +55,11 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
           </span>
         }
         actions={
-          canManage ? (
+          canManage || canStock ? (
             <>
-              {stocked && p.active && <StockDialog product={p} hasHistory={(moves?.total ?? 0) > 0} />}
-              <EditProductButton categories={categories.map((c) => ({ _id: c._id, name: c.name, tracksStock: c.tracksStock, active: c.active }))} product={p} />
-              <ProductStatusActions id={p._id} name={p.name} active={p.active} canDelete={!moves?.total} />
+              {canStock && stocked && p.active && <StockEntryButton product={p} />}
+              {canManage && <EditProductButton categories={categories.map((c) => ({ _id: c._id, name: c.name, tracksStock: c.tracksStock, active: c.active }))} product={p} />}
+              {canManage && <ProductStatusActions id={p._id} name={p.name} active={p.active} canDelete={!moves?.total} />}
             </>
           ) : undefined
         }
@@ -96,7 +98,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
           />
           {!moves?.rows.length ? (
             <EmptyState icon={ArrowLeftRight} title="No stock changes yet">
-              {canManage ? "Use Change stock to enter the opening stock." : "The stock is 0 until Admin enters it."}
+              {canStock ? "Use Record IN / OUT to add or take out stock." : "Every IN and OUT shows here once it is recorded."}
             </EmptyState>
           ) : (
             <div className={table.wrap}>
@@ -104,27 +106,27 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
                 <thead>
                   <tr>
                     <th className={table.th}>When</th>
-                    <th className={table.th}>Change</th>
+                    <th className={table.th}>IN / OUT</th>
                     <th className={table.thNum}>Qty</th>
-                    <th className={table.thNum}>Stock after</th>
-                    <th className={table.th}>Reason</th>
                     <th className={table.th}>By</th>
+                    {canStock && <th className={table.th} aria-label="Actions" />}
                   </tr>
                 </thead>
                 <tbody>
                   {moves.rows.map((m) => (
                     <tr key={m._id} className={table.row}>
                       <td className={table.td}>{when(m.at)}</td>
-                      <td className={table.td}>{MOVEMENT_LABEL[m.kind]}</td>
-                      <td className={`${table.num} ${m.qty < 0 ? "text-red-600!" : "text-brand!"}`}>
-                        {m.qty > 0 ? "+" : ""}
+                      <td className={table.td}>{m.kind === "in" ? <Badge tone="green">IN</Badge> : <Badge tone="red">OUT</Badge>}</td>
+                      <td className={`${table.num} font-semibold ${m.kind === "out" ? "text-red-600!" : "text-brand!"}`}>
+                        {m.kind === "in" ? "+" : "−"}
                         {fmtQty(m.qty)}
                       </td>
-                      <td className={table.num}>{fmtQty(m.balance)}</td>
-                      <td className={`${table.td} max-w-xs truncate`} title={m.note}>
-                        {m.note || "—"}
-                      </td>
                       <td className={table.td}>{m.by}</td>
+                      {canStock && (
+                        <td className={`${table.td} text-right`}>
+                          <MovementActions movement={m} stockNow={p.stockQty} />
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>

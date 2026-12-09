@@ -21,9 +21,10 @@ test("units from the sheet and common spellings", () => {
   assert.deepEqual(["PCS", "KGS", "Units", "PRS", "kg", "Pcs.", "pairs", "metre", "xyz"].map(parseUom), ["PCS", "KGS", "UNITS", "PRS", "KGS", "PCS", "PRS", "MTR", null]);
 });
 
-test("stock quantities: whole numbers for pieces, 3 decimals for kilograms", () => {
-  assert.equal(qtyProblem(12, "PCS"), null);
-  assert.match(qtyProblem(1.5, "PCS") ?? "", /whole numbers/);
-  assert.equal(qtyProblem(12.345, "KGS"), null);
-  assert.match(qtyProblem(1.2345, "KGS") ?? "", /3 decimal/);
+test("stock quantities: plain numbers above 0, at most 3 decimals", () => {
+  assert.equal(qtyProblem(14), null);
+  assert.equal(qtyProblem(12.5), null);
+  assert.match(qtyProblem(0) ?? "", /above 0/);
+  assert.match(qtyProblem(-5) ?? "", /above 0/);
+  assert.match(qtyProblem(1.2345) ?? "", /3 decimal/);
 });

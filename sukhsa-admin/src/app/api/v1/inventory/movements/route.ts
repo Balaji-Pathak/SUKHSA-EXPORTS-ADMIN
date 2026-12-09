@@ -1,11 +1,11 @@
-import { withAuth, searchParams } from "@/lib/api/http";
-import { INVENTORY_ROLES } from "@/lib/access";
-import { listMovements } from "@/lib/services/inventory";
+import { withAuth, parse, readJson, searchParams } from "@/lib/api/http";
+import { INVENTORY_ROLES, STOCK_ENTRY_ROLES } from "@/lib/access";
+import { listMovements, movementInput, recordMovement } from "@/lib/services/inventory";
 import { MOVEMENT_KINDS, type MovementKind } from "@/lib/inventory/catalog";
 
 export const dynamic = "force-dynamic";
 
-/** GET /api/v1/inventory/movements?productId=&kind=&q=&page= */
+/** GET /api/v1/inventory/movements?productId=&kind=in|out&q=&page= */
 export const GET = withAuth(INVENTORY_ROLES, async (req) => {
   const p = searchParams(req);
   return listMovements({
@@ -15,3 +15,8 @@ export const GET = withAuth(INVENTORY_ROLES, async (req) => {
     page: Number(p.page) || 1,
   });
 });
+
+/** POST /api/v1/inventory/movements  { productId, kind: "in" | "out", qty }  (guards too) */
+export const POST = withAuth(STOCK_ENTRY_ROLES, async (req, _ctx, actor) => ({
+  movement: await recordMovement(parse(movementInput, await readJson(req)), actor),
+}));
