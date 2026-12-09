@@ -70,11 +70,11 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
           icon={Warehouse}
           label="In stock"
           tone={low ? "red" : "brand"}
-          value={stocked ? `${fmtQty(p.stockQty)} ${p.uom}` : "—"}
-          hint={stocked ? (p.reorderLevel !== null ? `${low ? "Low: " : ""}reorder at ${fmtQty(p.reorderLevel)} ${p.uom}` : "No reorder level set") : "Services and non-inventory items keep no stock"}
+          value={stocked ? fmtQty(p.stockQty) : "—"}
+          hint={stocked ? (p.reorderLevel !== null ? `${low ? "Low: " : ""}reorder at ${fmtQty(p.reorderLevel)}` : "No reorder level set") : "Services and non-inventory items keep no stock"}
         />
-        <StatCard icon={IndianRupee} label={`Sale price / ${p.uom}`} tone="accent" value={p.salePrice ? rupees(p.salePrice) : "₹0"} hint={p.salePrice ? undefined : "Not set yet"} />
-        <StatCard icon={Boxes} label="Stock value (at sale price)" tone="ink" value={stocked ? rupees(Math.round(p.stockQty * p.salePrice)) : "—"} hint={`Unit: ${p.uom}`} />
+        <StatCard icon={IndianRupee} label="Sale price" tone="accent" value={p.salePrice ? rupees(p.salePrice) : "₹0"} hint={p.salePrice ? undefined : "Not set yet"} />
+        <StatCard icon={Boxes} label="Stock value (at sale price)" tone="ink" value={stocked ? rupees(Math.round(p.stockQty * p.salePrice)) : "—"} />
       </div>
 
       {p.description && (

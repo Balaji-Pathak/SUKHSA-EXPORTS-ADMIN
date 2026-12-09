@@ -100,7 +100,7 @@ export default async function MovementsPage({ searchParams }: { searchParams: Pr
                     <td className={table.td}>{m.kind === "in" ? <Badge tone="green">IN</Badge> : <Badge tone="red">OUT</Badge>}</td>
                     <td className={`${table.num} font-semibold ${m.kind === "out" ? "text-red-600!" : "text-brand!"}`}>
                       {m.kind === "in" ? "+" : "−"}
-                      {fmtQty(m.qty)} <span className="text-xs font-normal text-ink-faint">{m.uom}</span>
+                      {fmtQty(m.qty)}
                     </td>
                     <td className={table.td}>{m.by}</td>
                     {canEdit && (

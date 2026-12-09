@@ -142,7 +142,7 @@ export async function updateCategory(id: string, patch: z.infer<typeof categoryP
     if (!patch.tracksStock) {
       const withStock = await products.findOne({ categoryId: _id, stockQty: { $ne: 0 } });
       if (withStock)
-        throw new ApiError(400, `${withStock.name} has ${withStock.stockQty} ${withStock.uom} in stock. Bring the stock of every product in "${before.name}" to 0 first.`);
+        throw new ApiError(400, `${withStock.name} has ${withStock.stockQty} in stock. Bring the stock of every product in "${before.name}" to 0 first.`);
     }
     set.tracksStock = patch.tracksStock;
   }
@@ -369,14 +369,11 @@ export async function updateProduct(id: string, patch: z.infer<typeof productPat
   if (patch.categoryId !== undefined && patch.categoryId !== String(before.categoryId)) {
     const cat = await categoryFor(patch.categoryId);
     if (!cat.tracksStock && before.stockQty !== 0)
-      throw new ApiError(400, `${before.name} has ${before.stockQty} ${before.uom} in stock, and "${cat.name}" keeps no stock. Bring the stock to 0 first.`);
+      throw new ApiError(400, `${before.name} has ${before.stockQty} in stock, and "${cat.name}" keeps no stock. Bring the stock to 0 first.`);
     Object.assign(set, { categoryId: cat._id, categoryName: cat.name, tracksStock: cat.tracksStock });
   }
   const tracksStock = set.tracksStock ?? before.tracksStock;
-  if (patch.uom !== undefined && patch.uom !== before.uom) {
-    if (before.stockQty !== 0) throw new ApiError(400, `Change the unit only when the stock is 0 (now ${before.stockQty} ${before.uom}), or the quantities would mean something else.`);
-    set.uom = patch.uom;
-  }
+  if (patch.uom !== undefined && patch.uom !== before.uom) set.uom = patch.uom;
   if (patch.salePrice !== undefined) set.salePrice = patch.salePrice;
   if (patch.reorderLevel !== undefined || set.tracksStock !== undefined) set.reorderLevel = reorderFor(tracksStock, patch.reorderLevel !== undefined ? patch.reorderLevel : before.reorderLevel);
   if (patch.description !== undefined) set.description = patch.description || null;
@@ -441,9 +438,9 @@ async function moveStock(productId: ObjectId, delta: number, session: ClientSess
   const p = await products.findOne({ _id: productId }, { session });
   if (!p) throw notFound("Product");
   if (!p.tracksStock) throw new ApiError(400, `${p.name} is in "${p.categoryName}", which keeps no stock.`);
-  const have = `Available stock: ${fmtQty(p.stockQty)} ${p.uom}.`;
+  const have = `Available stock: ${fmtQty(p.stockQty)}.`;
   if (what === "out") throw new ApiError(409, `${INSUFFICIENT} ${have}`);
-  throw new ApiError(409, `Not enough stock: this change would take ${p.name} below 0. Stock now: ${fmtQty(p.stockQty)} ${p.uom}.`);
+  throw new ApiError(409, `Not enough stock: this change would take ${p.name} below 0. Stock now: ${fmtQty(p.stockQty)}.`);
 }
 
 /** Run `fn` in one database transaction (retried by the driver on a write conflict). */
@@ -488,7 +485,7 @@ export async function recordMovement(input: z.infer<typeof movementInput>, actor
     action: `stock.${input.kind}`,
     entity: "stock",
     entityId: String(p._id),
-    changes: { [`${p.code} ${p.name}`]: { from: null, to: `${input.kind === "in" ? "IN" : "OUT"} ${fmtQty(qty)} ${p.uom}` } },
+    changes: { [`${p.code} ${p.name}`]: { from: null, to: `${input.kind === "in" ? "IN" : "OUT"} ${fmtQty(qty)}` } },
   });
   return movementView(doc);
 }
@@ -524,7 +521,7 @@ export async function updateMovement(id: string, patch: z.infer<typeof movementP
       action: "stock.update",
       entity: "stock",
       entityId: String(b.productId),
-      changes: { [`${b.productCode} ${b.productName}`]: { from: `${MOVEMENT_KIND_TEXT[b.kind]} ${fmtQty(b.qty)} ${b.uom}`, to: `${MOVEMENT_KIND_TEXT[a.kind]} ${fmtQty(a.qty)} ${a.uom}` } },
+      changes: { [`${b.productCode} ${b.productName}`]: { from: `${MOVEMENT_KIND_TEXT[b.kind]} ${fmtQty(b.qty)}`, to: `${MOVEMENT_KIND_TEXT[a.kind]} ${fmtQty(a.qty)}` } },
     });
   return movementView(a);
 }
@@ -548,7 +545,7 @@ export async function deleteMovement(id: string, actor: Actor) {
     action: "stock.delete",
     entity: "stock",
     entityId: String(m.productId),
-    changes: { [`${m.productCode} ${m.productName}`]: { from: `${MOVEMENT_KIND_TEXT[m.kind]} ${fmtQty(m.qty)} ${m.uom}`, to: null } },
+    changes: { [`${m.productCode} ${m.productName}`]: { from: `${MOVEMENT_KIND_TEXT[m.kind]} ${fmtQty(m.qty)}`, to: null } },
   });
 }
 

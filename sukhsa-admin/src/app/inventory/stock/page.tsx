@@ -82,7 +82,6 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
                   <th className={table.th}>Product</th>
                   <th className={table.th}>Category</th>
                   <th className={table.thNum}>In stock</th>
-                  <th className={table.th}>UOM</th>
                   <th className={table.thNum}>Reorder at</th>
                   {canManage && <th className={table.th} aria-label="Actions" />}
                 </tr>
@@ -103,7 +102,6 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
                         {fmtQty(p.stockQty)}
                         {isLow && <span className="ml-1.5"><Badge tone="red">Low</Badge></span>}
                       </td>
-                      <td className={table.td}>{p.uom}</td>
                       <td className={table.num}>{p.reorderLevel !== null ? fmtQty(p.reorderLevel) : <span className="text-ink-faint">—</span>}</td>
                       {canManage && (
                         <td className={`${table.td} text-right`}>

@@ -37,10 +37,11 @@ test("break only at gross >= 4.5h (boundary)", () => {
   assert.equal(calculateDay({ date: MON, inTime: "09:00", outTime: "13:00" }).netMinutes, 240);
 });
 
-test("one minute under 8h net is not Present", () => {
-  const r = calculateDay({ date: MON, inTime: "09:00", outTime: "17:29" }); // gross 509, net 479
+test("one minute under 8h is not Present (Out 17:29 counts back to 17:00)", () => {
+  const r = calculateDay({ date: MON, inTime: "09:00", outTime: "17:29" }); // Out used 17:00: gross 480, net 450
+  assert.equal(r.outUsed, "17:00");
   assert.equal(r.presentDays, 0);
-  assert.equal(r.hMinutes, 479);
+  assert.equal(r.hMinutes, 450);
 });
 
 test("Sunday: 0 Present, all net minutes are OT and H", () => {
@@ -185,7 +186,7 @@ test("Out time: always counts back to the slot it is in", () => {
     ["17:30", "17:30", "17:30", "17:30", "18:00", "16:00", "16:00", "15:00"]);
 });
 
-test("adjusted timings drive hours, Present and PF/ESI days from November 2026", () => {
+test("adjusted timings drive hours, Present and PF/ESI days on every date", () => {
   // 9:05 -> 9:00, 17:30: 8 h net -> 1P (was 7.92 h, short)
   const d = calculateDay({ date: "2026-11-02", inTime: "09:05", outTime: "17:30" });
   assert.equal(d.inUsed, "09:00");
@@ -208,9 +209,9 @@ test("adjusted timings drive hours, Present and PF/ESI days from November 2026",
   const night = calculateDay({ date: "2026-11-02", inTime: "21:05", outTime: "05:40" });
   assert.equal(night.isOvernight, true);
   assert.equal(night.netMinutes, 480);
-  // Days before November 2026 keep the clocked times
+  // Earlier months use the same rounding
   const old = calculateDay({ date: "2026-10-30", inTime: "09:05", outTime: "17:30" });
-  assert.equal(old.inUsed, "09:05");
-  assert.equal(old.netMinutes, 475);
-  assert.equal(old.presentDays, 0);
+  assert.equal(old.inUsed, "09:00");
+  assert.equal(old.netMinutes, 480);
+  assert.equal(old.presentDays, 1);
 });

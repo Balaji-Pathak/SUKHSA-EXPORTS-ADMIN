@@ -52,7 +52,7 @@ export default async function GateStockPage() {
                       {m.productName}
                     </td>
                     <td className={`${table.num} whitespace-nowrap font-semibold`}>
-                      {m.kind === "in" ? <Badge tone="green">IN</Badge> : <Badge tone="red">OUT</Badge>} {fmtQty(m.qty)} <span className="text-xs font-normal text-ink-faint">{m.uom}</span>
+                      {m.kind === "in" ? <Badge tone="green">IN</Badge> : <Badge tone="red">OUT</Badge>} {fmtQty(m.qty)}
                     </td>
                   </tr>
                 ))}

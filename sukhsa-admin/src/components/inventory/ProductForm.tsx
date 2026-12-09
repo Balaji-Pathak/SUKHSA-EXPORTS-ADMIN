@@ -27,7 +27,7 @@ export interface ProductValues {
 
 /**
  * Add or edit a product. The category decides whether it keeps stock.
- * While the product has stock, the unit is locked and only stock-keeping categories can be picked (the server checks it too).
+ * While the product has stock, only stock-keeping categories can be picked (the server checks it too).
  */
 export function ProductForm({ categories, product, onDone }: { categories: CategoryOption[]; product?: ProductValues; onDone: (id: string) => void }) {
   const editing = !!product;
@@ -91,7 +91,7 @@ export function ProductForm({ categories, product, onDone }: { categories: Categ
         </label>
         <label className="block">
           <span className={field.label}>Unit (UOM)</span>
-          <select name="uom" required defaultValue={product?.uom ?? ""} disabled={hasStock} className={field.input}>
+          <select name="uom" required defaultValue={product?.uom ?? ""} className={field.input}>
             <option value="" disabled>
               Choose a unit
             </option>
@@ -101,12 +101,6 @@ export function ProductForm({ categories, product, onDone }: { categories: Categ
               </option>
             ))}
           </select>
-          {hasStock && (
-            <>
-              <input type="hidden" name="uom" value={product!.uom} />
-              <span className={field.hint}>Locked while there is stock ({product!.stockQty} {product!.uom}).</span>
-            </>
-          )}
         </label>
       </div>
 

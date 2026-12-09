@@ -74,7 +74,7 @@ function ProductPicker({ products, value, onChange, big }: { products: StockPick
         <div className="min-w-0">
           <div className="truncate font-semibold text-ink">{value.name}</div>
           <div className="text-xs text-ink-soft">
-            {value.code} · In stock: <b className="text-ink">{fmtQty(value.stockQty)}</b> {value.uom}
+            {value.code} · In stock: <b className="text-ink">{fmtQty(value.stockQty)}</b>
           </div>
         </div>
         <button
@@ -134,7 +134,7 @@ function ProductPicker({ products, value, onChange, big }: { products: StockPick
                   </span>
                 </span>
                 <span className="shrink-0 text-xs tabular-nums text-ink-soft">
-                  {fmtQty(p.stockQty)} {p.uom}
+                  {fmtQty(p.stockQty)}
                 </span>
               </button>
             </li>
@@ -149,13 +149,13 @@ function ProductPicker({ products, value, onChange, big }: { products: StockPick
 // ---------- quantity with the OUT check ----------
 
 /** `available` = stock that can still go out (null = no limit, e.g. IN). */
-function QtyField({ qty, setQty, uom, available, big }: { qty: string; setQty: (v: string) => void; uom: string; available: number | null; big?: boolean }) {
+function QtyField({ qty, setQty, available, big }: { qty: string; setQty: (v: string) => void; available: number | null; big?: boolean }) {
   const n = Number(qty);
   const short = qty !== "" && available !== null && Number.isFinite(n) && n > available;
   const bad = qty !== "" ? qtyProblem(n) : null;
   return (
     <label className="block">
-      <span className={field.label}>Quantity{uom ? ` (${uom})` : ""}</span>
+      <span className={field.label}>Quantity</span>
       <input
         value={qty}
         onChange={(e) => setQty(e.target.value)}
@@ -170,7 +170,7 @@ function QtyField({ qty, setQty, uom, available, big }: { qty: string; setQty: (
       />
       {short ? (
         <span className="mt-1.5 block text-sm font-semibold text-red-600">
-          {INSUFFICIENT} Available stock: {fmtQty(available!)} {uom}.
+          {INSUFFICIENT} Available stock: {fmtQty(available!)}.
         </span>
       ) : bad ? (
         <span className="mt-1.5 block text-sm font-semibold text-red-600">{bad}</span>
@@ -204,7 +204,7 @@ export function StockEntryForm({ product, products = [], onDone, big = false }: 
     start(async () => {
       try {
         await api("/api/v1/inventory/movements", { body: { productId: p._id, kind, qty: n } });
-        toast(`${kind === "in" ? "IN" : "OUT"} ${fmtQty(n)} ${p.uom} · ${p.name}`);
+        toast(`${kind === "in" ? "IN" : "OUT"} ${fmtQty(n)} · ${p.name}`);
         setQty("");
         if (!product) setPicked({ ...p, stockQty: roundQty(p.stockQty + signed(kind, n)) });
         router.refresh();
@@ -230,10 +230,10 @@ export function StockEntryForm({ product, products = [], onDone, big = false }: 
           <ProductPicker products={products} value={picked} onChange={setPicked} big={big} />
         </div>
       )}
-      <QtyField qty={qty} setQty={setQty} uom={p?.uom ?? ""} available={available} big={big} />
+      <QtyField qty={qty} setQty={setQty} available={available} big={big} />
       {p && after !== null && after >= 0 && (
         <p className="text-sm text-ink-soft">
-          Stock now {fmtQty(p.stockQty)} → after this <b className="text-ink">{fmtQty(after)}</b> {p.uom}
+          Stock now {fmtQty(p.stockQty)} → after this <b className="text-ink">{fmtQty(after)}</b>
         </p>
       )}
       <FormError message={error} />
@@ -260,7 +260,7 @@ export function StockEntryButton({ product, products, compact = false }: { produ
       >
         <ArrowDownToLine className={compact ? "size-3.5" : "size-4"} /> {compact ? "IN / OUT" : "Record IN / OUT"}
       </button>
-      <Modal open={open} onClose={() => setOpen(false)} title={product ? `IN / OUT · ${product.name}` : "Record IN / OUT"} subtitle={product ? `In stock: ${fmtQty(product.stockQty)} ${product.uom}` : "IN adds to the product's stock, OUT takes it away."}>
+      <Modal open={open} onClose={() => setOpen(false)} title={product ? `IN / OUT · ${product.name}` : "Record IN / OUT"} subtitle={product ? `In stock: ${fmtQty(product.stockQty)}` : "IN adds to the product's stock, OUT takes it away."}>
         <StockEntryForm key={key} product={product} products={products} onDone={() => setOpen(false)} />
       </Modal>
     </>
@@ -332,12 +332,12 @@ export function MovementActions({ movement: m, stockNow }: { movement: MovementR
         aria-label={`Delete ${m.kind === "in" ? "IN" : "OUT"} ${m.qty} ${m.productName}`}
         onClick={async () => {
           if (deleteLeaves !== null && deleteLeaves < 0) {
-            toast(`Can't delete: ${m.productName} would go below 0 (only ${fmtQty(stockNow!)} ${m.uom} left).`, "error");
+            toast(`Can't delete: ${m.productName} would go below 0 (only ${fmtQty(stockNow!)} left).`, "error");
             return;
           }
           const ok = await confirmDialog({
             title: `Delete this ${m.kind === "in" ? "IN" : "OUT"}?`,
-            message: `${m.kind === "in" ? "IN" : "OUT"} ${fmtQty(m.qty)} ${m.uom} · ${m.productName}.${deleteLeaves !== null ? ` Stock becomes ${fmtQty(deleteLeaves)} ${m.uom}.` : ""}`,
+            message: `${m.kind === "in" ? "IN" : "OUT"} ${fmtQty(m.qty)} · ${m.productName}.${deleteLeaves !== null ? ` Stock becomes ${fmtQty(deleteLeaves)}.` : ""}`,
             confirmLabel: "Delete",
             tone: "danger",
           });
@@ -364,11 +364,11 @@ export function MovementActions({ movement: m, stockNow }: { movement: MovementR
           className="space-y-4"
         >
           <KindSwitch kind={kind} onChange={setKind} />
-          <QtyField qty={qty} setQty={setQty} uom={m.uom} available={available} />
+          <QtyField qty={qty} setQty={setQty} available={available} />
           {after !== null && after < 0 && kind === "in" && <p className="text-sm font-semibold text-red-600">This would take the stock below 0.</p>}
           {after !== null && after >= 0 && stockNow !== null && (
             <p className="text-sm text-ink-soft">
-              Stock now {fmtQty(stockNow)} → after this <b className="text-ink">{fmtQty(after)}</b> {m.uom}
+              Stock now {fmtQty(stockNow)} → after this <b className="text-ink">{fmtQty(after)}</b>
             </p>
           )}
           <FormError message={error} />

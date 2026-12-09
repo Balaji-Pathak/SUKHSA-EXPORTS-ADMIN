@@ -2,7 +2,7 @@
  * Sukhsa Exports payroll rules (Business Logic Specification §1–3). Pure functions, no
  * database access, so the same code runs in API routes, the Gate Desk, scripts and tests.
  *
- * Daily (from TIMING_ADJUST_FROM on, In and Out are first moved to the half-hour slots, see adjustInMinutes / adjustOutMinutes)
+ * Daily (on every date, In and Out are first moved to the half-hour slots, see adjustInMinutes / adjustOutMinutes)
  *   span    = out - in   (if out < in the shift crossed midnight: out += 24 h)
  *   gross   = span - round(pausedSeconds / 60)
  *   break   = min(breakMinutes, gross) only if gross >= 4.5 h (270 min), else 0
@@ -27,8 +27,6 @@ export const FULL_DAY_MINUTES = 480; // 8 hours
 
 // ---------- In / Out timing adjustment ----------
 // General timings are every exact hour and half hour (7:00, 7:30, 8:00 ...).
-/** Days from this date on use the adjusted In / Out times. Earlier days keep the clocked times. */
-export const TIMING_ADJUST_FROM = "2026-11-01";
 export const SLOT_MINUTES = 30;
 /** In up to 10 min after a slot counts as that slot; later moves to the next slot:
  *  9:05 / 9:10 -> 9:00, 9:11 / 9:15 -> 9:30, 8:45 -> 9:00, 9:40 -> 9:30. */
@@ -48,8 +46,6 @@ export const minutesToTime = (m: number) => `${String(Math.floor(m / 60) % 24).p
 export const adjustInTime = (t: string) => minutesToTime(adjustInMinutes(parseTime(t)));
 /** The Out time payroll uses ("HH:MM"). */
 export const adjustOutTime = (t: string) => minutesToTime(adjustOutMinutes(parseTime(t)));
-/** Whether a day uses the adjusted timings. */
-export const usesAdjustedTimings = (date: string) => date >= TIMING_ADJUST_FROM;
 
 export interface DayInput {
   /** "YYYY-MM-DD" (the day the shift started) */
@@ -126,13 +122,12 @@ export function isSundayDate(date: string): boolean {
 }
 
 export function calculateDay(input: DayInput): DayResult {
-  const adjust = usesAdjustedTimings(input.date);
   const rawIn = parseTime(input.inTime);
   const rawOut = parseTime(input.outTime);
   // Overnight is decided on the clocked times, so rounding can never turn a same-day shift into a 24 h one.
   const isOvernight = rawOut < rawIn;
-  const inMin = adjust ? adjustInMinutes(rawIn) : rawIn;
-  const outMin = (adjust ? adjustOutMinutes(rawOut) : rawOut) + (isOvernight ? 1440 : 0);
+  const inMin = adjustInMinutes(rawIn);
+  const outMin = adjustOutMinutes(rawOut) + (isOvernight ? 1440 : 0);
   const inUsed = minutesToTime(inMin);
   const outUsed = minutesToTime(outMin);
 

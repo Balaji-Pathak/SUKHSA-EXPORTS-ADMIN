@@ -197,18 +197,12 @@ async function plan(buf: Buffer, file: string, updateExisting: boolean) {
     const tracksStock = catName ? catStock! : existing.tracksStock;
     if (catName && catK !== categoryKey(existing.categoryName)) {
       if (!tracksStock && existing.stockQty !== 0) {
-        issues.push({ row: rowNo, name, message: `Has ${existing.stockQty} ${existing.uom} in stock, and "${catName}" keeps no stock: bring the stock to 0 first` });
+        issues.push({ row: rowNo, name, message: `Has ${existing.stockQty} in stock, and "${catName}" keeps no stock: bring the stock to 0 first` });
         continue;
       }
       changes.push({ field: "Category", from: existing.categoryName, to: catName });
     }
-    if (uom && uom !== existing.uom) {
-      if (existing.stockQty !== 0) {
-        issues.push({ row: rowNo, name, message: `Unit can change only when the stock is 0 (now ${existing.stockQty} ${existing.uom})` });
-        continue;
-      }
-      changes.push({ field: "Unit", from: existing.uom, to: uom });
-    }
+    if (uom && uom !== existing.uom) changes.push({ field: "Unit", from: existing.uom, to: uom });
     if (price !== null && price !== existing.salePrice) changes.push({ field: "Sale price", from: existing.salePrice, to: price });
     if (!changes.length) {
       unchanged++;
