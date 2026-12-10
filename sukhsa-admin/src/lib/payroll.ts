@@ -209,13 +209,20 @@ export const minutesToHours = (m: number) => round2(m / 60);
 export const ESI_RATE = 0.0075; // 0.75 %
 export const PF_RATE = 0.12; // 12 %
 /**
- * A Mon-Sat day counts for PF / ESI only when the employee actually worked at least 5.5 hours: net minutes, i.e.
+ * A Mon-Sat day counts for PF / ESI only when the employee actually worked at least 4 hours: net minutes, i.e.
  * after paused (Away) time and the break are taken off. Clock times don't matter, only the hours worked:
- *   9:00-13:00 = 4 h (no break under 4.5 h)  -> not counted
- *   9:00-14:00 = 5 h - 30 min break = 4.5 h  -> not counted
- *   9:00-15:00 = 6 h - 30 min break = 5.5 h  -> counted
+ *   9:00-12:30 = 3.5 h                       -> not counted
+ *   9:00-13:00 = 4 h (no break under 4.5 h)  -> counted
+ *   9:00-13:30 = 4.5 h - 30 min break = 4 h  -> counted
  */
-export const PF_ESI_MIN_NET_MINUTES = 330; // 5.5 hours
+export const PF_ESI_MIN_NET_MINUTES = 240; // 4 hours
+
+/** October and November 2026 payroll was done with the older 5.5-hour rule and must stay exactly as it is. */
+export const PF_ESI_OLD_MIN_NET_MINUTES = 330; // 5.5 hours
+const PF_ESI_OLD_RULE_MONTHS = ["2026-10", "2026-11"];
+
+/** Minimum net minutes a day needs to count for PF / ESI in a month ("YYYY-MM"). */
+export const pfEsiMinFor = (month: string) => (PF_ESI_OLD_RULE_MONTHS.includes(month) ? PF_ESI_OLD_MIN_NET_MINUTES : PF_ESI_MIN_NET_MINUTES);
 
 /** Days in the month without Sundays (Nov 2026: 30 - 5 = 25). Holidays are not removed. */
 export function daysExcludingSundays(month: string): number {
@@ -228,7 +235,7 @@ export function daysExcludingSundays(month: string): number {
 
 export interface Statutory {
   basicPay: number;
-  /** Days worked: Mon-Sat days with at least PF_ESI_MIN_NET_MINUTES of net work (Sundays are not counted). */
+  /** Days worked: Mon-Sat days with at least pfEsiMinFor(month) of net work (Sundays are not counted). */
   payDays: number;
   daysInMonth: number;
   /** Basic x P / days in month: the wage PF and ESI are calculated on. */
@@ -240,11 +247,11 @@ export interface Statutory {
 }
 
 /**
- * Days that count for PF / ESI: completed Mon-Sat shifts with at least `minNetMinutes` of net work (5.5 h by default).
+ * Days that count for PF / ESI: completed Mon-Sat shifts with at least `minNetMinutes` of net work (see pfEsiMinFor).
  * minNetMinutes = 0 is the older rule (every completed Mon-Sat shift, any length), still used for months that were
  * submitted before the 5.5-hour rule, so their PF / ESI never change by themselves.
  */
-export const countPayDays = (days: { isSunday?: boolean; netMinutes: number }[], minNetMinutes: number = PF_ESI_MIN_NET_MINUTES) =>
+export const countPayDays = (days: { isSunday?: boolean; netMinutes: number }[], minNetMinutes: number) =>
   days.filter((d) => !d.isSunday && d.netMinutes >= minNetMinutes).length;
 
 /**

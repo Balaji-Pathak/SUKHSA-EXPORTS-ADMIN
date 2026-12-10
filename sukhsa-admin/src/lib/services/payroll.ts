@@ -1,7 +1,7 @@
 import "server-only";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type AttendanceRecord, type Employee, type MonthlyTheka, type PayrollRun } from "@/lib/schema";
-import { PF_ESI_MIN_NET_MINUTES, calculateMonth, calculateStatutory, countPayDays, inHandSalary, minutesToHours } from "@/lib/payroll";
+import { calculateMonth, calculateStatutory, countPayDays, inHandSalary, minutesToHours, pfEsiMinFor } from "@/lib/payroll";
 import { monthLabel } from "@/lib/dates";
 import { getRun, STATUS_LABEL } from "./locks";
 import { effectiveTheka, thekaTotals, type ThekaTotal } from "./theka";
@@ -101,8 +101,8 @@ function buildPayroll(month: string, category: "permanent" | "temporary" | undef
   const frozen = run && ["submitted", "approved", "paid"].includes(run.status);
   const frozenRates = frozen ? (run.rates ?? null) : null;
   const frozenBasics = frozen ? (run.basics ?? null) : null;
-  // PF / ESI days: the 5.5-hour rule, or the rule the month was frozen with (months frozen before it: any length).
-  const pfEsiMin = frozen ? (run.pfEsiMinMinutes ?? 0) : PF_ESI_MIN_NET_MINUTES;
+  // PF / ESI days: the month's rule (4 h; Oct / Nov 2026 5.5 h), or the rule the month was frozen with (months frozen before it: any length).
+  const pfEsiMin = frozen ? (run.pfEsiMinMinutes ?? 0) : pfEsiMinFor(month);
   const rows: PayrollRow[] = employees.map((e) => {
     const recs = byEmp.get(e._id) ?? [];
     const done = recs.filter((r) => r.calc).map((r) => r.calc!);
@@ -176,6 +176,8 @@ function buildPayroll(month: string, category: "permanent" | "temporary" | undef
     month,
     label: monthLabel(month),
     category: category ?? "all",
+    /** Minimum net minutes a day needed to count for PF / ESI this month. */
+    pfEsiMinMinutes: pfEsiMin,
     run: { status, statusLabel: STATUS_LABEL[status], frozen: status === "submitted" || status === "approved" || status === "paid", submitted: run?.submitted ?? null, approved: run?.approved ?? null, paid: run?.paid ?? null, note: run?.note ?? null, events: run?.events ?? [], remarks: run?.remarks ?? [] },
     rows,
     totals,

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { adjustInTime, adjustOutTime, calculateDay, calculateMonth, calculateStatutory, countPayDays, dayPaidMinutes, dayPayable, inHandSalary, isSundayDate, PayrollInputError, PF_ESI_MIN_NET_MINUTES, TEA_RATE_PER_CUP, teaExpense } from "./payroll";
+import { adjustInTime, adjustOutTime, calculateDay, calculateMonth, calculateStatutory, countPayDays, dayPaidMinutes, dayPayable, inHandSalary, isSundayDate, PayrollInputError, pfEsiMinFor, TEA_RATE_PER_CUP, teaExpense } from "./payroll";
 
 // 2026-10-05 is a Monday, 2026-10-04 is a Sunday.
 const MON = "2026-10-05";
@@ -143,31 +143,40 @@ test("Tea: cups x ₹2.50, taken off the in-hand salary once", () => {
   assert.equal(inHandSalary(601.04, 0, 0, 7.5), 593.54);
 });
 
-test("PF / ESI days: only Mon-Sat days with 5.5 h+ net work (after break) count", () => {
-  assert.equal(PF_ESI_MIN_NET_MINUTES, 330);
-  const day = (outTime: string, date = "2026-11-02") => calculateDay({ date, inTime: "09:00", outTime }); // 2 Nov 2026 = Monday
-  // The three examples: 9-13 = 4 h, 9-14 = 5 h - 30 min break = 4.5 h, 9-15 = 6 h - 30 min = 5.5 h
-  assert.equal(day("13:00").netMinutes, 240);
-  assert.equal(day("14:00").netMinutes, 270);
-  assert.equal(day("15:00").netMinutes, 330);
-  assert.equal(countPayDays([day("13:00")]), 0);
-  assert.equal(countPayDays([day("14:00")]), 0);
-  assert.equal(countPayDays([day("15:00")]), 1);
-  // one minute short of 5.5 h does not count; a full day does
-  assert.equal(countPayDays([day("14:59")]), 0);
-  assert.equal(countPayDays([day("17:30")]), 1);
-  // Away (paused) time comes off too: 9-15 with 10 min away = 5 h 20 min -> not counted
-  assert.equal(countPayDays([calculateDay({ date: "2026-11-02", inTime: "09:00", outTime: "15:00", pausedSeconds: 600 })]), 0);
-  // Sundays never count, however long (8 Nov 2026 = Sunday)
-  assert.equal(countPayDays([day("18:00", "2026-11-08")]), 0);
-  // a month: 2 counted days of 4
-  assert.equal(countPayDays([day("13:00"), day("15:00", "2026-11-03"), day("14:00", "2026-11-04"), day("17:30", "2026-11-05")]), 2);
+test("PF / ESI days: only Mon-Sat days with 4 h+ net work (after break) count", () => {
+  const rule = pfEsiMinFor("2026-12");
+  assert.equal(rule, 240);
+  const day = (outTime: string, date = "2026-12-07", pausedSeconds = 0) => calculateDay({ date, inTime: "09:00", outTime, pausedSeconds }); // 7 Dec 2026 = Monday
+  // the threshold itself, to the minute
+  assert.equal(countPayDays([{ netMinutes: 239 }], rule), 0);
+  assert.equal(countPayDays([{ netMinutes: 240 }], rule), 1);
+  // 9-12:30 = 3.5 h no; 9-13 = 4 h yes; 9-13:30 = 4.5 h - 30 min break = 4 h yes; full day yes
+  assert.equal(countPayDays([day("12:30")], rule), 0);
+  assert.equal(countPayDays([day("12:59")], rule), 0); // Out counts back to 12:30
+  assert.equal(countPayDays([day("13:00")], rule), 1);
+  assert.equal(countPayDays([day("13:30")], rule), 1);
+  assert.equal(countPayDays([day("17:30")], rule), 1);
+  // Away (paused) time comes off too: 9-13 with 10 min away = 3 h 50 min -> not counted
+  assert.equal(countPayDays([day("13:00", "2026-12-07", 600)], rule), 0);
+  // Sundays never count, however long (6 Dec 2026 = Sunday)
+  assert.equal(countPayDays([day("18:00", "2026-12-06")], rule), 0);
 });
 
-test("PF / ESI days: the older rule (0) still counts every completed Mon-Sat shift, for months frozen before 5.5 h", () => {
-  const short = calculateDay({ date: "2026-11-02", inTime: "09:00", outTime: "13:00" });
+test("PF / ESI days: October and November 2026 keep the 5.5 h rule, every other month uses 4 h", () => {
+  assert.deepEqual(["2026-10", "2026-11"].map(pfEsiMinFor), [330, 330]);
+  assert.deepEqual(["2025-10", "2025-11", "2026-01", "2026-09", "2026-12", "2027-01", "2027-10", "2027-11"].map(pfEsiMinFor), Array(8).fill(240));
+  const day = (outTime: string, date = "2026-11-02") => calculateDay({ date, inTime: "09:00", outTime });
+  const nov = pfEsiMinFor("2026-11");
+  assert.equal(countPayDays([day("13:00")], nov), 0);
+  assert.equal(countPayDays([day("14:59")], nov), 0);
+  assert.equal(countPayDays([day("15:00")], nov), 1);
+  assert.equal(countPayDays([day("13:00"), day("15:00", "2026-11-03"), day("14:00", "2026-11-04"), day("17:30", "2026-11-05")], nov), 2);
+});
+
+test("PF / ESI days: the older rule (0) still counts every completed Mon-Sat shift, for months frozen with it", () => {
+  const short = calculateDay({ date: "2026-12-07", inTime: "09:00", outTime: "12:00" });
   assert.equal(countPayDays([short], 0), 1);
-  assert.equal(countPayDays([short]), 0);
+  assert.equal(countPayDays([short], pfEsiMinFor("2026-12")), 0);
 });
 
 test("PF / ESI amount uses the counted days: basic x days / days in month without Sundays", () => {
@@ -204,7 +213,7 @@ test("adjusted timings drive hours, Present and PF/ESI days on every date", () =
   const nightLate = calculateDay({ date: "2026-11-02", inTime: "23:45", outTime: "08:10" });
   assert.deepEqual([nightLate.inUsed, nightLate.outUsed, nightLate.netMinutes], ["00:00", "08:00", 450]);
   // 9:10 - 15:10 -> 9:00 - 15:00 = 5.5 h net: a PF/ESI day
-  assert.equal(countPayDays([calculateDay({ date: "2026-11-02", inTime: "09:10", outTime: "15:10" })]), 1);
+  assert.equal(countPayDays([calculateDay({ date: "2026-11-02", inTime: "09:10", outTime: "15:10" })], pfEsiMinFor("2026-11")), 1);
   // Overnight still works: 21:05 - 05:40 -> 21:00 - 05:30
   const night = calculateDay({ date: "2026-11-02", inTime: "21:05", outTime: "05:40" });
   assert.equal(night.isOvernight, true);

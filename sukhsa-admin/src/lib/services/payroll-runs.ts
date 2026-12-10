@@ -5,7 +5,7 @@ import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type Employee, type PayrollRemark, type PayrollRun, type PayrollRunStatus } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { fmtRupees, monthLabel } from "@/lib/dates";
-import { PF_ESI_MIN_NET_MINUTES } from "@/lib/payroll";
+import { pfEsiMinFor } from "@/lib/payroll";
 import { monthlyPayroll } from "./payroll";
 import { logChange } from "./audit";
 import { notifyRoles } from "./notifications";
@@ -62,8 +62,8 @@ export async function transitionRun(month: string, action: RunAction, note: stri
   const rates = Object.fromEntries(p.rows.map((r) => [r.employeeId, r.hourlyRate]));
   // Basic pay (PF / ESI) is frozen the same way.
   const basics = Object.fromEntries(p.rows.filter((r) => r.basicPay > 0).map((r) => [r.employeeId, r.basicPay]));
-  // So is the PF / ESI day rule (5.5 h of net work), so a later change to it never alters this month either.
-  const pfEsiMinMinutes = PF_ESI_MIN_NET_MINUTES;
+  // So is the PF / ESI day rule (minimum net work), so a later change to it never alters this month either.
+  const pfEsiMinMinutes = pfEsiMinFor(month);
   const set: Partial<PayrollRun> = { status: rule.to, updatedAt: new Date(), note: note ?? null };
   if (action === "submit") Object.assign(set, { submitted: stamp, approved: null, paid: null, rates, basics, pfEsiMinMinutes });
   if (action === "approve") {
