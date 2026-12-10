@@ -162,9 +162,9 @@ test("PF / ESI days: only Mon-Sat days with 4 h+ net work (after break) count", 
   assert.equal(countPayDays([day("18:00", "2026-12-06")], rule), 0);
 });
 
-test("PF / ESI days: October and November 2026 keep the 5.5 h rule, every other month uses 4 h", () => {
-  assert.deepEqual(["2026-10", "2026-11"].map(pfEsiMinFor), [330, 330]);
-  assert.deepEqual(["2025-10", "2025-11", "2026-01", "2026-09", "2026-12", "2027-01", "2027-10", "2027-11"].map(pfEsiMinFor), Array(8).fill(240));
+test("PF / ESI days: 5.5 h up to November 2026, 4 h from December 2026", () => {
+  assert.deepEqual(["2025-10", "2025-12", "2026-01", "2026-09", "2026-10", "2026-11"].map(pfEsiMinFor), Array(6).fill(330));
+  assert.deepEqual(["2026-12", "2027-01", "2027-10", "2027-11"].map(pfEsiMinFor), Array(4).fill(240));
   const day = (outTime: string, date = "2026-11-02") => calculateDay({ date, inTime: "09:00", outTime });
   const nov = pfEsiMinFor("2026-11");
   assert.equal(countPayDays([day("13:00")], nov), 0);

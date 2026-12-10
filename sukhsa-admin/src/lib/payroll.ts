@@ -217,12 +217,12 @@ export const PF_RATE = 0.12; // 12 %
  */
 export const PF_ESI_MIN_NET_MINUTES = 240; // 4 hours
 
-/** October and November 2026 payroll was done with the older 5.5-hour rule and must stay exactly as it is. */
+/** The 4-hour rule starts with this month. Every month before it keeps the older 5.5-hour rule. */
+export const PF_ESI_4H_FROM = "2026-12";
 export const PF_ESI_OLD_MIN_NET_MINUTES = 330; // 5.5 hours
-const PF_ESI_OLD_RULE_MONTHS = ["2026-10", "2026-11"];
 
 /** Minimum net minutes a day needs to count for PF / ESI in a month ("YYYY-MM"). */
-export const pfEsiMinFor = (month: string) => (PF_ESI_OLD_RULE_MONTHS.includes(month) ? PF_ESI_OLD_MIN_NET_MINUTES : PF_ESI_MIN_NET_MINUTES);
+export const pfEsiMinFor = (month: string) => (month >= PF_ESI_4H_FROM ? PF_ESI_MIN_NET_MINUTES : PF_ESI_OLD_MIN_NET_MINUTES);
 
 /** Days in the month without Sundays (Nov 2026: 30 - 5 = 25). Holidays are not removed. */
 export function daysExcludingSundays(month: string): number {

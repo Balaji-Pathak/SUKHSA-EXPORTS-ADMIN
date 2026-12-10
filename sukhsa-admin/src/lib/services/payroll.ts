@@ -101,7 +101,7 @@ function buildPayroll(month: string, category: "permanent" | "temporary" | undef
   const frozen = run && ["submitted", "approved", "paid"].includes(run.status);
   const frozenRates = frozen ? (run.rates ?? null) : null;
   const frozenBasics = frozen ? (run.basics ?? null) : null;
-  // PF / ESI days: the month's rule (4 h; Oct / Nov 2026 5.5 h), or the rule the month was frozen with (months frozen before it: any length).
+  // PF / ESI days: the month's rule (4 h from Dec 2026, 5.5 h before), or the rule the month was frozen with (months frozen before it: any length).
   const pfEsiMin = frozen ? (run.pfEsiMinMinutes ?? 0) : pfEsiMinFor(month);
   const rows: PayrollRow[] = employees.map((e) => {
     const recs = byEmp.get(e._id) ?? [];
