@@ -3,14 +3,13 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { ArrowLeft, Info } from "lucide-react";
 import { GuardLoginForm } from "@/components/GuardLoginForm";
+import { SessionExpired } from "@/components/SessionExpired";
 import { BrandLogo } from "@/components/Logo";
 import { ROLES, roleBySlug } from "@/lib/roles";
-import { signIn } from "@/auth";
+import { auth, signIn } from "@/auth";
 import { pageTitle } from "@/lib/company";
 
-export function generateStaticParams() {
-  return ROLES.map((r) => ({ role: r.slug }));
-}
+export const dynamic = "force-dynamic"; // reads a cookie for the "session expired" notice
 
 export async function generateMetadata({ params }: { params: Promise<{ role: string }> }): Promise<Metadata> {
   const role = roleBySlug((await params).role);
@@ -51,6 +50,8 @@ export default async function LoginPage({ params }: { params: Promise<{ role: st
             <Icon className="size-5 text-brand" />
             {role.title} sign in
           </h1>
+
+          {!(await auth())?.user && <SessionExpired className="mb-5" />}
 
           {role.method === "google" ? (
             <div className="space-y-4">

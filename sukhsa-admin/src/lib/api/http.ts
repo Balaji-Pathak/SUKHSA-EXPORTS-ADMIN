@@ -45,7 +45,7 @@ export function withAuth<P = Record<string, string>>(
     try {
       const session = await auth();
       const u = session?.user;
-      if (!u?.role || !u.id) throw new ApiError(401, "Please sign in");
+      if (!u?.role || !u.id) throw new ApiError(401, "Your session has expired. Please sign in again.");
       if (!roles.includes(u.role)) throw new ApiError(403, "Your role isn't allowed to do this");
       // Guards have no email; the activity log shows their username instead.
       const actor: Actor = { id: u.id, email: u.email ?? `guard:${u.username ?? u.id}`, name: u.name, role: u.role };

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { ArrowRight, Lock } from "lucide-react";
+import { SessionExpired } from "@/components/SessionExpired";
 import { Logo } from "@/components/Logo";
 import { Scene3D } from "@/components/welcome/Scene3D";
 import { DbStatus } from "@/components/welcome/DbStatus";
@@ -55,6 +56,7 @@ export default async function Welcome() {
 
         <main className="grid flex-1 items-center gap-10 py-8 lg:grid-cols-[1.05fr_1fr] lg:gap-6">
           <section className="max-w-xl">
+            <SessionExpired className="mb-5" />
             <p className="animate-rise mb-5 inline-flex items-center gap-2 rounded-full bg-brand-soft px-3 py-1 text-xs font-semibold text-brand">
               <span className="size-1.5 rounded-full bg-brand" />
               {COMPANY.domain}
