@@ -59,10 +59,9 @@ export function EmployeeDialog({
       category: String(fd.get("category")),
       hourlyRate: Number(fd.get("hourlyRate")),
       breakMinutes: Number(fd.get("breakMinutes")),
-      basicPay: Number(fd.get("basicPay") || 0),
       fatherName: String(fd.get("fatherName") ?? ""),
       // Sent for permanent staff only, so switching to Temporary never wipes saved details.
-      ...(category === "permanent" && { payslip: Object.fromEntries(SLIP_FIELDS.map((f) => [f.key, String(fd.get(f.key) ?? "")])) }),
+      ...(category === "permanent" && { basicPay: Number(fd.get("basicPay") || 0), payslip: Object.fromEntries(SLIP_FIELDS.map((f) => [f.key, String(fd.get(f.key) ?? "")])) }),
     };
     start(async () => {
       try {
@@ -126,16 +125,18 @@ export function EmployeeDialog({
               <span className={field.hint}>Deducted when a shift is 4.5 h or longer</span>
             </label>
           </div>
-          <div className={`grid gap-4 sm:grid-cols-2 ${category === "permanent" ? "" : "opacity-60"}`}>
+          <div className={category === "permanent" ? "grid gap-4 sm:grid-cols-2" : ""}>
+            {category === "permanent" && (
             <label>
               <span className={field.label}>Basic pay / month (₹) · PF &amp; ESI</span>
               <input name="basicPay" type="number" step="0.01" min="0" defaultValue={employee?.basicPay ?? 0} className={field.input} />
-              <span className={field.hint}>{category === "permanent" ? "Minimum wages. 0 = no PF / ESI" : "Only used for Permanent employees"}</span>
+              <span className={field.hint}>Minimum wages. 0 = no PF / ESI</span>
             </label>
-            <label>
-              <span className={field.label}>Father&apos;s name</span>
+            )}
+            <label className="block">
+              <span className={field.label}>Father&apos;s name <span className="font-normal text-ink-faint">(optional)</span></span>
               <input name="fatherName" defaultValue={employee?.fatherName ?? ""} className={field.input} />
-              <span className={field.hint}>Shown on the PF &amp; ESI statement</span>
+              {category === "permanent" && <span className={field.hint}>Shown on the PF &amp; ESI statement</span>}
             </label>
           </div>
           {category === "permanent" && (

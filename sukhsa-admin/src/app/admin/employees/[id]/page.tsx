@@ -5,18 +5,22 @@ import { ArrowLeft, CalendarCheck, Download, ExternalLink, FileSpreadsheet, Indi
 import { ApiError } from "@/lib/api/errors";
 import { getEmployee, listDepartments } from "@/lib/services/employees";
 import { employeeSheet } from "@/lib/services/employee-sheet";
+import { monthlyPayroll } from "@/lib/services/payroll";
+import { salarySlips } from "@/lib/services/salary-slips";
 import { FROZEN, allRuns } from "@/lib/services/locks";
 import { TEA_RATE_PER_CUP } from "@/lib/payroll";
 import { listAudit } from "@/lib/services/audit";
 import { fmtRate, fmtRupees, isValidMonth, monthLabel } from "@/lib/dates";
 import { Badge, Card, CardHeader, EmptyState, MonthPicker, StatCard, btn, table } from "@/components/ui/ui";
 import { DeleteEmployeeButton, EmployeeDialog, ToggleActiveButton } from "@/components/admin/EmployeeDialog";
+import { PrivateDetails, ProfileCard } from "@/components/admin/EmployeeProfile";
+import { SalarySlipButtons } from "@/components/admin/SalarySlip";
 import { EditAttendance } from "@/components/admin/AttendanceDialog";
 import { FillAttendance } from "@/components/admin/FillAttendance";
 import { AuditList } from "@/components/admin/AuditList";
 import { openSheetHref } from "@/lib/sheet-link";
 import { BuildEmployeeSheet } from "@/components/admin/BuildEmployeeSheet";
-import { COMPANY, pageTitle } from "@/lib/company";
+import { pageTitle } from "@/lib/company";
 
 export const metadata: Metadata = { title: pageTitle("Employee", " Admin") };
 
@@ -45,6 +49,10 @@ export default async function EmployeePage({ params, searchParams }: { params: P
   const sp = await searchParams;
   const [e, sheet, departments, history, thekaHistory, runs, teaHistory] = await load(id, isValidMonth(sp.month) ? sp.month : undefined);
   const month = sheet.month ?? new Date().toISOString().slice(0, 7);
+  // The month's payroll figures (the same numbers as the Payroll page), and the salary slip for permanent staff.
+  const payroll = await monthlyPayroll(month);
+  const pay = payroll.rows.find((r) => r.employeeId === id) ?? null;
+  const slip = pay ? ((await salarySlips({ ...payroll, rows: [pay] })).get(id) ?? null) : null;
   const run = runs.find((r) => r._id === month) ?? null;
   const lock = run && FROZEN.includes(run.status) ? run : null;
   const m = sheet.summary;
@@ -63,28 +71,32 @@ export default async function EmployeePage({ params, searchParams }: { params: P
         <ArrowLeft className="size-4" /> All employees
       </Link>
 
-      <Card className="p-6">
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-          <div>
-            <div className="mb-2 flex flex-wrap gap-2">
-              <Badge tone={e.category === "permanent" ? "green" : "amber"}>{COMPANY.category[e.category]}</Badge>
-              {e.active ? <Badge tone="green">Active</Badge> : <Badge>Inactive</Badge>}
-            </div>
-            <h1 className="text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">{e.name}</h1>
-            <p className="mt-1 text-ink-soft">
-              {e.empCode} · {e.department || "No department"} · Attendance hourly rate <b className="text-ink">₹{fmtRate(e.hourlyRate)}/hr</b> · {e.breakMinutes} min break
-            </p>
-            <p className="mt-2 text-xs text-ink-faint">
-              8h+ Mon–Sat = 1 Present (P) · Total Working Hours (H) = overtime beyond 8h + hours on short days and Sundays · Attendance pay = (Hours worked − Theka, taken from H only) × Attendance hourly rate · Net Payable = Attendance pay + Contract pay
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
+      <ProfileCard
+        e={e}
+        actions={
+          <>
             <EmployeeDialog departments={departments} employee={{ _id: e._id, empCode: e.empCode, name: e.name, department: e.department, category: e.category, hourlyRate: e.hourlyRate, breakMinutes: e.breakMinutes, basicPay: e.basicPay ?? 0, fatherName: e.fatherName ?? "", payslip: e.payslip }} />
             <ToggleActiveButton id={e._id} active={e.active} name={e.name} />
             <DeleteEmployeeButton id={e._id} empCode={e.empCode} name={e.name} records={totalRecords} />
-          </div>
-        </div>
-      </Card>
+          </>
+        }
+        facts={
+          pay
+            ? [
+                { label: `Net payable · ${monthLabel(month)}`, value: fmtRupees(pay.payableAmount), hint: `${pay.presentDays} present · ${pay.workingHours.toFixed(2)}h worked` },
+                ...(e.category === "temporary" ? [{ label: "Hourly rate", value: `₹${fmtRate(e.hourlyRate)}`, hint: `${e.breakMinutes} min break` }, { label: "Father's name", value: e.fatherName || "—" }] : [
+                { label: "PF", value: pay.pf ? `−${fmtRupees(pay.pf)}` : "—", hint: pay.pf ? `${pay.payDays} days worked` : undefined },
+                { label: "ESI", value: pay.esi ? `−${fmtRupees(pay.esi)}` : "—" },
+                ]),
+                { label: "Tea", value: pay.teaAmount ? `−${fmtRupees(pay.teaAmount)}` : "—", hint: pay.teaCups ? `${pay.teaCups} cups` : undefined },
+                { label: "In-hand salary", value: fmtRupees(pay.inHand), strong: true },
+                ...(slip ? [{ label: "Salary slip", value: <span className="-ml-2 inline-block"><SalarySlipButtons slip={slip} /></span> }] : []),
+              ]
+            : [{ label: "Hourly rate", value: `₹${fmtRate(e.hourlyRate)}` }]
+        }
+      >
+        <PrivateDetails e={e} />
+      </ProfileCard>
 
       {/* Saved monthly summaries */}
       <Card>

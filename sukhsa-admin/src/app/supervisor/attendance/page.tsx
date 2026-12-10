@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { Metadata } from "next";
 import { CalendarCheck } from "lucide-react";
 import { listAttendance } from "@/lib/services/attendance";
@@ -44,7 +45,7 @@ export default async function TeamAttendance({ searchParams }: { searchParams: P
                 {records.map((r) => (
                   <tr key={r._id} className={table.row}>
                     <td className={table.td}>{dayLabel(r.date)}</td>
-                    <td className={table.tdStrong}>{names.get(r.employeeId) ?? r.empCode} <span className="font-normal text-ink-faint">· {r.empCode}</span></td>
+                    <td className={table.tdStrong}><Link href={`/supervisor/employees/${r.employeeId}?month=${r.month}`} className="hover:text-brand">{names.get(r.employeeId) ?? r.empCode}</Link> <span className="font-normal text-ink-faint">· {r.empCode}</span></td>
                     <td className={table.td}>{r.inTime}{r.calc?.inUsed && r.calc.inUsed !== r.inTime && <span className="block text-xs text-ink-faint" title="Counted time after the grace adjustment">counted {r.calc.inUsed}</span>}</td>
                     <td className={table.td}>{r.outTime ?? "—"}{r.calc?.outUsed && r.calc.outUsed !== r.outTime && <span className="block text-xs text-ink-faint" title="Counted time after the grace adjustment">counted {r.calc.outUsed}</span>}</td>
                     <td className={table.num}>{r.pausedSeconds ? fmtMinutes(Math.round(r.pausedSeconds / 60)) : "—"}</td>
