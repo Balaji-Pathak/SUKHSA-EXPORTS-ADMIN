@@ -326,6 +326,8 @@ export interface Employee {
   basicPay?: number;
   /** Shown on the PF & ESI statement. */
   fatherName?: string;
+  /** Salary slip details (permanent staff, all optional). Never sent to supervisors. */
+  payslip?: PayslipDetails;
   active: boolean;
   sheets?: { individualSheetId?: string; individualSheetUrl?: string };
   /** No longer used (teams were removed); old records may still carry it. */
@@ -333,6 +335,21 @@ export interface Employee {
   createdAt: Date;
   updatedAt: Date;
   source?: SourceRef;
+}
+
+/** What the salary slip shows besides the payroll figures; "" = not known (printed as "-"). */
+export interface PayslipDetails {
+  /** PF Universal Account Number */
+  uan: string;
+  /** PF member ID, e.g. "RJRAJ00169310000010100" */
+  pfNo: string;
+  /** ESI insurance (IP) number */
+  esiNo: string;
+  /** Date of joining, "YYYY-MM-DD" */
+  doj: string;
+  pan: string;
+  bankName: string;
+  bankAccount: string;
 }
 
 export interface AttendanceRecord {
@@ -423,7 +440,7 @@ export interface TeaExpense {
   cups: number;
   /** ₹ per cup when saved */
   rate: number;
-  /** cups x rate, rounded to paise */
+  /** cups x rate, rounded off to whole rupees */
   amount: number;
   note: string | null;
   createdBy: string;

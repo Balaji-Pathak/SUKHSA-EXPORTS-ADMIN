@@ -79,7 +79,7 @@ export default async function EmployeePage({ params, searchParams }: { params: P
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <EmployeeDialog departments={departments} employee={{ _id: e._id, empCode: e.empCode, name: e.name, department: e.department, category: e.category, hourlyRate: e.hourlyRate, breakMinutes: e.breakMinutes, basicPay: e.basicPay ?? 0, fatherName: e.fatherName ?? "" }} />
+            <EmployeeDialog departments={departments} employee={{ _id: e._id, empCode: e.empCode, name: e.name, department: e.department, category: e.category, hourlyRate: e.hourlyRate, breakMinutes: e.breakMinutes, basicPay: e.basicPay ?? 0, fatherName: e.fatherName ?? "", payslip: e.payslip }} />
             <ToggleActiveButton id={e._id} active={e.active} name={e.name} />
             <DeleteEmployeeButton id={e._id} empCode={e.empCode} name={e.name} records={totalRecords} />
           </div>

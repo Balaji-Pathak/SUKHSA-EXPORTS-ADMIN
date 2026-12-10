@@ -6,11 +6,14 @@ import { monthlyPayroll } from "@/lib/services/payroll";
 import { allowedActions } from "@/lib/services/payroll-runs";
 import { currentMonthIST, fmtRupees, isValidMonth } from "@/lib/dates";
 import { Badge, Card, EmptyState, MonthPicker, PageHeader, btn, table } from "@/components/ui/ui";
+import { SalarySlipButtons } from "@/components/admin/SalarySlip";
+import { salarySlips } from "@/lib/services/salary-slips";
 import { PayrollWorkflow } from "@/components/admin/PayrollWorkflow";
 import { RunStatus, stampText } from "@/components/admin/RunStatus";
 import { AddRemark, RemarksPanel, type RemarkView } from "@/components/admin/PayrollRemarks";
-import { PayrollSheetButtons } from "@/components/admin/MonthSheets";
+import { NetPayrollButtons, PayrollSheetButtons } from "@/components/admin/MonthSheets";
 import { googleStatus } from "@/lib/services/google";
+import { netPayroll } from "@/lib/payroll-summary";
 import { monthSheets } from "@/lib/sheets/google-sync";
 import { pageTitle } from "@/lib/company";
 
@@ -31,7 +34,11 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
   const onlyWorked = sp.worked === "1";
   // The whole month (for approval) loads side by side with the filtered view, not after it.
   const [p, fullIfFiltered, session, google, sheets] = await Promise.all([monthlyPayroll(month, category), category ? monthlyPayroll(month) : null, auth(), googleStatus(), monthSheets(month)]);
+  // Salary slips: the Permanent tab only.
+  const slips = category === "permanent" ? await salarySlips(p) : null;
   const payrollSheet = sheets.payroll ? { url: sheets.payroll.url, syncedAt: new Date(sheets.payroll.syncedAt).toISOString() } : null;
+  const netLink = sheets["payroll-summary"];
+  const netSheet = netLink ? { url: netLink.url, syncedAt: new Date(netLink.syncedAt).toISOString() } : null;
   // Approval always covers the whole month (both categories), even when a filter is on.
   const full = fullIfFiltered ?? p;
   const run = p.run;
@@ -79,6 +86,7 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
           <>
             <MonthPicker month={month} basePath="/admin/payroll" params={{ category, worked: sp.worked }} />
             <PayrollSheetButtons month={month} category={category} link={payrollSheet} connected={google.connected} />
+            <NetPayrollButtons month={month} monthName={p.label} category={category} summary={netPayroll(p.rows)} link={netSheet} connected={google.connected} />
           </>
         }
       />
@@ -162,8 +170,9 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
                   <th className={table.thNum} title="(Hours worked − Theka hours) × Attendance hourly rate">Hourly pay</th>
                   <th className={table.thNum} title="Theka work: pieces × per-piece rate">Contract pay</th>
                   <th className={table.thNum} title="Hourly pay + Contract pay">Net payable</th>
-                  <th className={table.thNum} title="Tea cups × ₹2.50, entered in Fill attendance">Tea</th>
-                  <th className={table.thNum} title="Net payable − PF − ESI − Tea">In-hand</th>
+                  <th className={table.thNum} title="Tea cups × ₹2.50, rounded off; entered in Fill attendance">Tea</th>
+                  <th className={table.thNum} title="Net payable − PF − ESI − Tea, rounded off">In-hand</th>
+                  {slips && <th className={`${table.th} text-center`}>Salary slip</th>}
                 </tr>
               </thead>
               <tbody>
@@ -205,6 +214,7 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
                         )}
                       </td>
                       <td className={table.num}><b className="text-brand">{fmtRupees(r.inHand)}</b></td>
+                      {slips && <td className={table.td}>{slips.has(r.employeeId) && <SalarySlipButtons slip={slips.get(r.employeeId)!} />}</td>}
                     </tr>
                   );
                 })}
@@ -228,6 +238,7 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
                     {view.teaCups > 0 && <span className="block text-[11px] text-ink-faint">{view.teaCups} cups</span>}
                   </td>
                   <td className={table.num}><b className="text-brand">{fmtRupees(Math.round(view.inHand * 100) / 100)}</b></td>
+                  {slips && <td className={table.td} />}
                 </tr>
               </tfoot>
             </table>

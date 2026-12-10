@@ -4,13 +4,15 @@ import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, CheckCircle2, Download, ExternalLink, FileSpreadsheet, RefreshCw, Sheet, Upload } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
-import { btn } from "@/components/ui/ui";
+import { btn, table } from "@/components/ui/ui";
 import { PreviewDetails, pendingCount, type Preview } from "@/components/admin/SheetsCenter";
 import { confirmDialog } from "@/components/ui/dialogs";
+import type { netPayroll } from "@/lib/payroll-summary";
 import { openSheetHref } from "@/lib/sheet-link";
 import { COMPANY } from "@/lib/company";
 
 type Kind = "attendance-permanent" | "attendance-temporary" | "payroll";
+type SyncKind = Kind | "payroll-summary";
 type Link = { url: string; syncedAt: string } | null;
 export type MonthSheetLinks = Record<Kind, Link>;
 
@@ -24,7 +26,7 @@ async function sheetsApi<T>(body: unknown): Promise<T> {
 }
 
 /** Create / update a month sheet in Google, and open it. */
-function GoogleButtons({ kind, month, link, connected, onMsg, busy, setBusy }: { kind: Kind; month: string; link: Link; connected: boolean; onMsg: (m: { ok: boolean; text: string }) => void; busy: string | null; setBusy: (k: string | null) => void }) {
+function GoogleButtons({ kind, month, link, connected, onMsg, busy, setBusy, name = "Google Sheet", verb = "Create" }: { kind: SyncKind; month: string; link: Link; connected: boolean; onMsg: (m: { ok: boolean; text: string }) => void; busy: string | null; setBusy: (k: string | null) => void; /** what the buttons call the sheet */ name?: string; verb?: string }) {
   const router = useRouter();
   if (!connected) {
     return (
@@ -53,14 +55,14 @@ function GoogleButtons({ kind, month, link, connected, onMsg, busy, setBusy }: {
   return (
     <>
       <button type="button" disabled={!!busy} onClick={() => sync()} className={btn.secondary} title={link ? `Last updated ${when(link.syncedAt)}` : undefined}>
-        <RefreshCw className={`size-4 ${busy === kind ? "animate-spin" : ""}`} /> {link ? "Update Google Sheet" : "Create Google Sheet"}
+        <RefreshCw className={`size-4 ${busy === kind ? "animate-spin" : ""}`} /> {link ? "Update" : verb} {name}
       </button>
       {link && (
         <a href={openSheetHref(link.url)} target="_blank" rel="noreferrer" className={btn.secondary}>
-          <ExternalLink className="size-4" /> Open
+          <ExternalLink className="size-4" /> Open{name === "Google Sheet" ? "" : ` ${name}`}
         </a>
       )}
-      {link && kind !== "payroll" && busy === null && (
+      {link && !kind.startsWith("payroll") && busy === null && (
         <button type="button" onClick={async () => (await confirmDialog({ title: "Overwrite the Google Sheet?", message: "It is rebuilt from the panel. Edits made in Google that were not pulled are discarded.", tone: "danger", confirmLabel: "Overwrite" })) && sync(true)} className={`${btn.ghost} text-xs`}>
           Overwrite
         </button>
@@ -84,6 +86,76 @@ export function PayrollSheetButtons({ month, category, link, connected }: { mont
       </a>
       <GoogleButtons kind="payroll" month={month} link={link} connected={connected} onMsg={setMsg} busy={busy} setBusy={setBusy} />
       {msg && <span className={`basis-full text-right text-xs ${msg.ok ? "text-brand" : "text-red-600"}`}>{msg.text}</span>}
+    </>
+  );
+}
+
+/**
+ * Payroll page: the summarized (net) payroll. "Net payroll" shows it on screen with Excel / CSV downloads;
+ * the other button builds (or updates) its own Google Sheet, which then gets an Open button.
+ */
+export function NetPayrollButtons({ month, monthName, category, summary, link, connected }: { month: string; monthName: string; category?: string; summary: ReturnType<typeof netPayroll>; link: Link; connected: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const q = `/api/v1/exports?kind=net-payroll&month=${month}${category ? `&category=${category}` : ""}`;
+  const t = summary.totals;
+  const n = (v: number) => v.toLocaleString("en-IN");
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className={btn.primary}>
+        <FileSpreadsheet className="size-4" /> Net payroll
+      </button>
+      {connected && <GoogleButtons kind="payroll-summary" month={month} link={link} connected onMsg={setMsg} busy={busy} setBusy={setBusy} name="summarized sheet" verb="Build" />}
+      {msg && <span className={`basis-full text-right text-xs ${msg.ok ? "text-brand" : "text-red-600"}`}>{msg.text}</span>}
+      <Modal open={open} onClose={() => setOpen(false)} size="xl" title={`Net payroll of ${monthName}`} subtitle={`${category === "permanent" ? "Permanent staff" : category === "temporary" ? "Temporary staff" : "All staff"} · Final payment = Payment − Tea total − (ESI + PF)`}>
+        <div className="max-h-[65dvh] overflow-auto">
+          <table className={table.table}>
+            <thead className="sticky top-0 bg-surface">
+              <tr>
+                <th className={table.thNum}>No.</th>
+                <th className={table.th}>Worker name</th>
+                {["Tea", "Rate", "Tea total", "Payment", "ESI + PF", "Final payment"].map((h) => (
+                  <th key={h} className={table.thNum}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {summary.rows.map((r) => (
+                <tr key={r.no} className={table.row}>
+                  <td className={table.num}>{r.no}</td>
+                  <td className={table.tdStrong}>{r.name}</td>
+                  <td className={table.num}>{r.tea}</td>
+                  <td className={table.num}>{r.rate}</td>
+                  <td className={table.num}>{n(r.teaTotal)}</td>
+                  <td className={table.num}>{n(r.payment)}</td>
+                  <td className={table.num}>{n(r.esiPf)}</td>
+                  <td className={table.num}><b className="text-brand">{n(r.final)}</b></td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="bg-surface-2/60">
+                <td className={table.td} />
+                <td className={table.tdStrong}>TOTAL</td>
+                <td className={table.td} colSpan={2} />
+                {[t.teaTotal, t.payment, t.esiPf].map((v, i) => (
+                  <td key={i} className={table.num}><b>{n(v)}</b></td>
+                ))}
+                <td className={table.num}><b className="text-brand">{n(t.final)}</b></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+        <div className="flex flex-wrap justify-end gap-2 border-t border-line px-6 py-3">
+          <a href={`${q}&format=xlsx`} className={btn.secondary}>
+            <FileSpreadsheet className="size-4" /> Excel
+          </a>
+          <a href={`${q}&format=csv`} className={btn.secondary}>
+            <Download className="size-4" /> CSV
+          </a>
+        </div>
+      </Modal>
     </>
   );
 }

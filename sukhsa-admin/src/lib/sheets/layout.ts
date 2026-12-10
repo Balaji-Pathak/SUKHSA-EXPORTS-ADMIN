@@ -2,6 +2,7 @@ import "server-only";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type AttendanceRecord, type Employee } from "@/lib/schema";
 import { monthlyPayroll } from "@/lib/services/payroll";
+import { netPayroll } from "@/lib/payroll-summary";
 import { calculateStatutory, dayPaidMinutes, dayPayable } from "@/lib/payroll";
 import { employeeSheet } from "@/lib/services/employee-sheet";
 import { STATUS_LABEL } from "@/lib/services/locks";
@@ -228,6 +229,34 @@ export async function pfEsiTab(month: string, category?: "permanent" | "temporar
       },
     ],
   };
+}
+
+/** Summarized (net) payroll of a month: tea, payment, ESI + PF and the final payment, in whole rupees. */
+export async function netPayrollTab(month: string, category?: "permanent" | "temporary"): Promise<SheetTab> {
+  const p = await monthlyPayroll(month, category);
+  const { rows, totals: t } = netPayroll(p.rows);
+  return {
+    name: `Net ${month}`,
+    title: [`${COMPANY.name} · Net payroll of ${p.label}${category ? ` · ${CATEGORY[category]}` : ""}`],
+    columns: [
+      { header: "No.", kind: "int", width: 6 },
+      { header: "Worker Name", kind: "text", width: 28 },
+      { header: "Tea", kind: "int", width: 8 },
+      { header: "Rate", kind: "hours", width: 8 },
+      { header: "Tea Total", kind: "int", width: 11 },
+      { header: "Payment", kind: "int", width: 12 },
+      { header: "ESI + PF", kind: "int", width: 11 },
+      { header: "Final Payment", kind: "int", width: 15 },
+    ],
+    rows: rows.map((r) => [r.no, r.name, r.tea, r.rate, r.teaTotal, r.payment, r.esiPf, r.final]),
+    footer: [{ style: "total", cells: ["", "TOTAL", null, null, t.teaTotal, t.payment, t.esiPf, t.final] }],
+  };
+}
+
+/** The summarized payroll of a month as its own workbook. */
+export async function netPayrollWorkbook(month: string, category?: "permanent" | "temporary"): Promise<Workbook> {
+  const tab = await netPayrollTab(month, category);
+  return { title: `${COMPANY.name} – Net Payroll of ${monthLabel(month)}`, tabs: [tab] };
 }
 
 /** Payroll workbook: one statement tab per month (newest first). */

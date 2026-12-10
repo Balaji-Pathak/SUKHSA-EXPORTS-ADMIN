@@ -4,7 +4,7 @@ import { z } from "zod";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type Employee, type MonthlyTheka } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
-import { MONTH_RE } from "@/lib/dates";
+import { DATE_RE, MONTH_RE } from "@/lib/dates";
 import { diff, logChange } from "./audit";
 import { assertMonthOpen } from "./locks";
 import { COMPANY } from "@/lib/company";
@@ -18,6 +18,8 @@ const money2 = (max: number) =>
     .max(max)
     .transform((n) => Math.round((n + Number.EPSILON) * 100) / 100);
 
+const slipText = (max: number) => z.string().trim().max(max).default("");
+
 /** Fields without defaults: an edit only changes what it sends. */
 const employeeFields = {
   empCode: z.string().trim().min(1, "required").max(20).transform((s) => s.toUpperCase()),
@@ -30,6 +32,16 @@ const employeeFields = {
   // Monthly basic pay (minimum wages) for PF / ESI, permanent staff.
   basicPay: money2(1000000),
   fatherName: z.string().trim().max(120),
+  // Salary slip details (permanent staff); every one optional, "" = not known.
+  payslip: z.object({
+    uan: slipText(20),
+    pfNo: slipText(30),
+    esiNo: slipText(20),
+    doj: z.union([z.literal(""), z.string().regex(DATE_RE, "use YYYY-MM-DD")]).default(""),
+    pan: slipText(20).transform((s) => s.toUpperCase()),
+    bankName: slipText(60),
+    bankAccount: slipText(30),
+  }),
   active: z.boolean(),
 };
 
@@ -40,6 +52,7 @@ export const employeeInput = z.object({
   breakMinutes: employeeFields.breakMinutes.default(30),
   basicPay: employeeFields.basicPay.optional(),
   fatherName: employeeFields.fatherName.optional(),
+  payslip: employeeFields.payslip.optional(),
   active: employeeFields.active.default(true),
 });
 /** Edit: only the fields sent are changed (no defaults, so Deactivate never resets Department / Break). */
@@ -80,7 +93,7 @@ export async function listEmployees(f: EmployeeFilter = {}) {
     const rx = new RegExp(f.q.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
     query.$or = [{ name: rx }, { empCode: rx }, { department: rx }];
   }
-  return db.collection<Employee>(COLLECTIONS.employees).find(query, { projection: { source: 0 } }).sort({ empCode: 1 }).toArray();
+  return db.collection<Employee>(COLLECTIONS.employees).find(query, { projection: { source: 0, payslip: 0 } }).sort({ empCode: 1 }).toArray();
 }
 
 export async function getEmployee(id: string) {

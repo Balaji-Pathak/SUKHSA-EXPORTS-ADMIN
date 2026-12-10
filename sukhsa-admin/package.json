@@ -16,6 +16,7 @@
     "central:schema": "tsx scripts/ensure-schema.ts",
     "company:setup": "tsx scripts/setup-company.ts",
     "central:recalc": "tsx scripts/recalc-attendance.ts",
+    "central:round-tea": "tsx scripts/round-tea.ts",
     "central:inventory-stock": "tsx scripts/migrate-inventory-stock.ts",
     "payroll:month": "tsx scripts/payroll-month.ts",
     "mongo:ping": "tsx scripts/ping-mongo.ts",

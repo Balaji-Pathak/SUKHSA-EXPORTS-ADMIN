@@ -21,6 +21,8 @@ export interface Company {
   category: { permanent: string; temporary: string };
   /** This deployment's address, without https:// */
   domain: string;
+  /** Printed at the top of salary slips; anything missing shows as "-" */
+  slip?: { address?: string[]; email?: string; cin?: string };
   /** Example company Google account shown on the Sheets page (optional) */
   googleAccountHint?: string;
   /** The older attendance app whose guard passwords were carried over (Sukhsa only) */

@@ -135,12 +135,13 @@ test("day paid minutes: Theka comes off that day's H only", () => {
 test("Tea: cups x ₹2.50, taken off the in-hand salary once", () => {
   assert.equal(TEA_RATE_PER_CUP, 2.5);
   assert.equal(teaExpense(62), 155);
-  assert.equal(teaExpense(3), 7.5);
+  assert.equal(teaExpense(3), 8); // 7.50 is rounded off
+  assert.equal(teaExpense(57), 143);
   assert.equal(teaExpense(0), 0);
   assert.equal(teaExpense(10, 3), 30); // a month saved at another rate keeps that rate
   // Net payable 12,000 - PF 1,200 - ESI 75 - tea 155 = 10,570
   assert.equal(inHandSalary(12000, 1200, 75, 155), 10570);
-  assert.equal(inHandSalary(601.04, 0, 0, 7.5), 593.54);
+  assert.equal(inHandSalary(601.04, 0, 0, 8), 593);
 });
 
 test("PF / ESI days: only Mon-Sat days with 4 h+ net work (after break) count", () => {

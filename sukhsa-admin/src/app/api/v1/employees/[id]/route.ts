@@ -10,7 +10,7 @@ type P = { id: string };
 export const GET = withAuth<P>(STAFF_READ_ROLES, async (_req, { params }, actor) => {
   const employee = await getEmployee(params.id);
   if (actor.role === "supervisor") {
-    const { hourlyRate: _r, basicPay: _b, ...rest } = employee;
+    const { hourlyRate: _r, basicPay: _b, payslip: _p, ...rest } = employee;
     return { employee: rest };
   }
   const [theka, totals, tea] = await Promise.all([getThekaForEmployee(params.id), thekaTotals({ employeeId: params.id }), teaTotals({ employeeId: params.id })]);

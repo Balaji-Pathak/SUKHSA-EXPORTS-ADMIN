@@ -15,7 +15,7 @@ export const GET = withAuth(ADMIN_ROLES, async () => ({ google: await googleStat
 const body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("sync_master"), category: z.enum(["permanent", "temporary"]), force: z.boolean().optional() }),
   z.object({ action: z.literal("pull_basics"), mode: z.enum(["preview", "apply"]) }),
-  z.object({ action: z.literal("sync_month"), kind: z.enum(["attendance-permanent", "attendance-temporary", "payroll"]), month: z.string().regex(MONTH_RE), force: z.boolean().optional() }),
+  z.object({ action: z.literal("sync_month"), kind: z.enum(["attendance-permanent", "attendance-temporary", "payroll", "payroll-summary"]), month: z.string().regex(MONTH_RE), force: z.boolean().optional() }),
   z.object({ action: z.literal("pull_month"), category: z.enum(["permanent", "temporary"]), month: z.string().regex(MONTH_RE), mode: z.enum(["preview", "apply"]) }),
   z.object({ action: z.literal("sync_employee"), employeeId: z.string().min(1), force: z.boolean().optional() }),
   z.object({ action: z.literal("pull_employee"), employeeId: z.string().min(1), mode: z.enum(["preview", "apply"]) }),
@@ -30,7 +30,7 @@ const body = z.discriminatedUnion("action", [
  *        (if someone edited the Google Sheet and that isn't saved yet: { skipped: true, pending } unless force)
  *   { action: "pull_employee", employeeId, mode }  read edits made in the Google Sheet: preview, or save them
  *   { action: "pull_basics", mode }          read Basic Pay / Father's Name typed into the Permanent master's Employees tab
- *   { action: "sync_month", kind, month, force? }  month sheet: attendance-permanent | attendance-temporary | payroll
+ *   { action: "sync_month", kind, month, force? }  month sheet: attendance-permanent | attendance-temporary | payroll | payroll-summary
  *   { action: "pull_month", category, month, mode }  read edits typed into a month attendance sheet
  *   { action: "share_all" }                  only active Admins / CEO can open the sheets (adds and removes access)
  *   { action: "disconnect" }                 remove the company Google account connection

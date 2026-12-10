@@ -272,12 +272,12 @@ export function calculateStatutory(month: string, payDays: number, basicPay: num
 /** Tea is charged per cup; the rate is saved on each month's record, so changing this never alters a past month. */
 export const TEA_RATE_PER_CUP = 2.5;
 
-/** Tea expense of a month: cups x rate, in rupees and paise (e.g. 62 cups x ₹2.50 = ₹155). */
+/** Tea expense of a month: cups x rate, rounded off to whole rupees (57 cups x ₹2.50 = 142.50 -> ₹143). */
 export function teaExpense(cups: number, rate: number = TEA_RATE_PER_CUP): number {
-  return round2(Math.max(0, cups) * rate);
+  return Math.round(round2(Math.max(0, cups) * rate));
 }
 
-/** What the employee is paid: Net Payable - PF - ESI - tea expense. */
+/** What the employee is paid: Net Payable - PF - ESI - tea expense, rounded off to whole rupees. */
 export function inHandSalary(payable: number, pf: number, esi: number, tea: number): number {
-  return round2(payable - pf - esi - tea);
+  return Math.round(round2(payable - pf - esi - tea));
 }

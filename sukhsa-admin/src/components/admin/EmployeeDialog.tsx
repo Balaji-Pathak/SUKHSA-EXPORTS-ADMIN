@@ -6,6 +6,7 @@ import { Pencil, Plus } from "lucide-react";
 import { Modal, FormError } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
 import { api } from "@/lib/client/api";
+import type { PayslipDetails } from "@/lib/schema";
 import { confirmDialog } from "@/components/ui/dialogs";
 
 export interface EmployeeFormValues {
@@ -18,7 +19,19 @@ export interface EmployeeFormValues {
   breakMinutes: number | string;
   basicPay?: number | string;
   fatherName?: string;
+  payslip?: PayslipDetails;
 }
+
+/** Salary slip details, asked for permanent staff only. All optional: an empty one prints as "-" on the slip. */
+const SLIP_FIELDS: { key: keyof PayslipDetails; label: string; type?: string; max?: number; placeholder?: string }[] = [
+  { key: "uan", label: "UAN (PF)", max: 20, placeholder: "12-digit UAN" },
+  { key: "pfNo", label: "PF A/C No. (Member ID)", max: 30, placeholder: "RJRAJ0016931…" },
+  { key: "esiNo", label: "ESI A/C No. (IP number)", max: 20, placeholder: "10-digit ESI number" },
+  { key: "doj", label: "Date of joining", type: "date" },
+  { key: "pan", label: "PAN", max: 20, placeholder: "ABCDE1234F" },
+  { key: "bankName", label: "Bank name", max: 60, placeholder: "SBI" },
+  { key: "bankAccount", label: "Bank A/C No.", max: 30 },
+];
 
 /** Add a new employee, or edit an existing one (pass `employee`). */
 export function EmployeeDialog({
@@ -48,6 +61,8 @@ export function EmployeeDialog({
       breakMinutes: Number(fd.get("breakMinutes")),
       basicPay: Number(fd.get("basicPay") || 0),
       fatherName: String(fd.get("fatherName") ?? ""),
+      // Sent for permanent staff only, so switching to Temporary never wipes saved details.
+      ...(category === "permanent" && { payslip: Object.fromEntries(SLIP_FIELDS.map((f) => [f.key, String(fd.get(f.key) ?? "")])) }),
     };
     start(async () => {
       try {
@@ -123,6 +138,19 @@ export function EmployeeDialog({
               <span className={field.hint}>Shown on the PF &amp; ESI statement</span>
             </label>
           </div>
+          {category === "permanent" && (
+            <fieldset className="rounded-2xl border border-line p-4">
+              <legend className="px-1 text-sm font-semibold text-ink">Salary slip details <span className="font-normal text-ink-faint">(optional)</span></legend>
+              <div className="grid gap-4 sm:grid-cols-2">
+                {SLIP_FIELDS.map((f) => (
+                  <label key={f.key}>
+                    <span className={field.label}>{f.label}</span>
+                    <input name={f.key} type={f.type ?? "text"} maxLength={f.max} placeholder={f.placeholder} autoComplete="off" defaultValue={employee?.payslip?.[f.key] ?? ""} className={field.input} />
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          )}
           <FormError message={error} />
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setOpen(false)} className={btn.secondary}>

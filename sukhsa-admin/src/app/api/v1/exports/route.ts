@@ -1,7 +1,7 @@
 import { withAuth, ApiError, searchParams } from "@/lib/api/http";
 import { ADMIN_ROLES } from "@/lib/access";
 import { isValidMonth } from "@/lib/dates";
-import { employeesTab, individualWorkbook, megaMonthTab, megaWorkbook, monthAttendanceWorkbook, pfEsiTab, pfEsiWorkbook, tabToCsv } from "@/lib/sheets/layout";
+import { employeesTab, individualWorkbook, megaMonthTab, megaWorkbook, monthAttendanceWorkbook, netPayrollTab, netPayrollWorkbook, pfEsiTab, pfEsiWorkbook, tabToCsv } from "@/lib/sheets/layout";
 import { fileName, workbookToXlsx } from "@/lib/sheets/xlsx";
 import { COMPANY } from "@/lib/company";
 
@@ -19,6 +19,7 @@ const download = (body: BodyInit, type: string, name: string) =>
  *   kind=employee  &employeeId=… &month=YYYY-MM (optional) &format=xlsx|csv
  *                  xlsx: Summary + a tab per month · csv: one month (default latest)
  *   kind=payroll   &month=YYYY-MM (optional) &category= &format=xlsx|csv   Payroll statement (PF / ESI, in-hand)
+ *   kind=net-payroll &month=YYYY-MM &category= &format=xlsx|csv           Summarized payroll: tea, payment, ESI + PF, final
  *   kind=employees &category= &format=xlsx|csv                              Employee list (import-ready)
  *   kind=attendance &month=YYYY-MM &category=permanent|temporary &format=xlsx|csv
  *                  Month attendance of one company list: every day (importable) + per-employee totals (xlsx)
@@ -57,6 +58,13 @@ export const GET = withAuth(ADMIN_ROLES, async (req) => {
     }
     const wb = await pfEsiWorkbook(month ? [month] : undefined, category);
     return download(new Uint8Array(await workbookToXlsx(wb)), XLSX, `${fileName(`${label}${month ? ` ${month}` : ""}`)}.xlsx`);
+  }
+
+  if (p.kind === "net-payroll") {
+    if (!month) throw new ApiError(400, "month is required");
+    const name = fileName(`${COMPANY.shortName} Net Payroll${category ? ` ${category}` : ""} ${month}`);
+    if (format === "csv") return download(tabToCsv(await netPayrollTab(month, category)), "text/csv; charset=utf-8", `${name}.csv`);
+    return download(new Uint8Array(await workbookToXlsx(await netPayrollWorkbook(month, category))), XLSX, `${name}.xlsx`);
   }
 
   if (p.kind === "attendance") {
