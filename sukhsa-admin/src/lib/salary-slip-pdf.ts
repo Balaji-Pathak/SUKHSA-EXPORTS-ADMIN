@@ -136,8 +136,7 @@ export function buildSalarySlipPdf(s: SalarySlip, company: Company, logo?: PdfLo
   text("Salary ₹", X, MID, base(), { bold: true, align: "center" });
   text("Deductions ₹", MID, END, base(), { bold: true, align: "center" });
   endRow([MID], thick);
-  const earn: [string, number][] = [["Basic", s.basic], ["HRA", 0], ["CCA", 0], ["CA", 0]];
-  if (s.otherHourly) earn.push(["Other Hourly Pay", s.otherHourly]);
+  const earn: [string, number][] = [["HRA", s.hra], ["TA", s.ta], ["Special Allowance (SA)", s.sa], ["Other Hourly Pay", s.otherHourly]];
   if (s.contractPay) earn.push(["Contract Pay (Theka)", s.contractPay]);
   const cuts = s.pf + s.esi + s.tea;
   const gross = s.net + cuts;
