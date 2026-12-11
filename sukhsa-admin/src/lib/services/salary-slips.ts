@@ -33,6 +33,7 @@ export async function salarySlips(p: Awaited<ReturnType<typeof monthlyPayroll>>)
         pf: r.pf,
         esi: r.esi,
         tea: r.teaAmount,
+        advance: r.advance,
         net: r.inHand,
       },
     ]),

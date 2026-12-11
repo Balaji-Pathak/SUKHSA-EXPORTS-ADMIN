@@ -3,7 +3,7 @@ import { setTheka } from "./employees";
 import { z } from "zod";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type AttendanceRecord, type Employee } from "@/lib/schema";
-import { calculateDay, PayrollInputError } from "@/lib/payroll";
+import { calculateDay, MAX_ADVANCE, PayrollInputError } from "@/lib/payroll";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { DATE_RE, MONTH_RE, TIME_RE } from "@/lib/dates";
 import { diff, logChange } from "./audit";
@@ -169,6 +169,8 @@ export const buildMonthInput = z.object({
   thekaHours: z.coerce.number().min(0).max(744).optional(),
   /** Tea cups taken in the month (x ₹2.50, deducted in payroll); null or 0 removes them. Sent only when changed. */
   teaCups: z.coerce.number().int("Tea cups must be a whole number").min(0).max(2000).nullable().optional(),
+  /** Advance payment of the month in whole rupees (deducted in payroll); null or 0 removes it. Sent only when changed. */
+  advance: z.coerce.number().int("Advance payment must be whole rupees").min(0).max(MAX_ADVANCE).nullable().optional(),
 });
 
 /**
@@ -176,7 +178,7 @@ export const buildMonthInput = z.object({
  * removes days that were unticked. Payroll is recalculated for every saved day. One activity-log entry.
  */
 export async function buildMonth(employeeId: string, input: z.infer<typeof buildMonthInput>, actor: Actor) {
-  if (!input.days.length && !input.removeDates.length && input.thekaHours === undefined && input.teaCups === undefined) throw new ApiError(400, "Tick at least one day");
+  if (!input.days.length && !input.removeDates.length && input.thekaHours === undefined && input.teaCups === undefined && input.advance === undefined) throw new ApiError(400, "Tick at least one day");
   const db = await getDb();
   await assertMonthOpen(input.month);
   const emp = await db.collection<Employee>(COLLECTIONS.employees).findOne({ _id: employeeId });
@@ -246,5 +248,7 @@ export async function buildMonth(employeeId: string, input: z.infer<typeof build
   if (input.thekaHours !== undefined) await setTheka(employeeId, input.month, input.thekaHours, actor);
   // Tea cups for the month (cups x ₹2.50 is deducted in payroll)
   if (input.teaCups !== undefined) await (await import("./tea")).setTeaCups(employeeId, input.month, input.teaCups, actor);
+  // Advance payment of the month (deducted in payroll)
+  if (input.advance !== undefined) await (await import("./advance")).setAdvance(employeeId, input.month, input.advance, actor);
   return { created, updated, unchanged, removed: toRemove.length };
 }

@@ -5,6 +5,7 @@ import { COLLECTIONS, type Employee, type User } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { gfetch, googleStatus } from "@/lib/services/google";
 import { logChange } from "@/lib/services/audit";
+import { thekaWorkbook } from "./theka-sheet";
 import { individualWorkbook, megaWorkbook, monthAttendanceWorkbook, netPayrollWorkbook, payrollMonthWorkbook, type ColKind, type SheetTab, type Workbook } from "./layout";
 import { monthLabel } from "@/lib/dates";
 import { applyParsed, parseGrids, previewParsed, type Grid } from "./import";
@@ -24,7 +25,7 @@ type Cat = "permanent" | "temporary";
 interface SheetsDoc {
   _id: string;
   masters?: Partial<Record<Cat, { id: string; url: string; syncedAt: Date }>>;
-  /** Month sheets: "attendance-permanent-2026-11", "attendance-temporary-2026-11", "payroll-2026-11", "payroll-summary-2026-11" */
+  /** Month sheets: "attendance-permanent-2026-11", "attendance-temporary-2026-11", "payroll-2026-11", "payroll-summary-2026-11", "theka-2026-11" */
   monthly?: Record<string, { id: string; url: string; syncedAt: Date }>;
 }
 interface SpreadsheetMeta {
@@ -46,6 +47,7 @@ const FORMAT: Record<ColKind, { type: string; pattern: string } | null> = {
   int: { type: "NUMBER", pattern: "0" },
   hours: { type: "NUMBER", pattern: "0.00" },
   money: { type: "CURRENCY", pattern: '"₹"#,##0.00;-"₹"#,##0.00' },
+  rupees: { type: "CURRENCY", pattern: '"₹"#,##0;-"₹"#,##0' },
   rate: { type: "CURRENCY", pattern: '"₹"#,##0.00' },
 };
 
@@ -135,7 +137,7 @@ async function writeWorkbook(wb: Workbook, existingId: string | null | undefined
       },
     });
     t.columns.forEach((c, ci) => {
-      fmt.push({ updateDimensionProperties: { range: { sheetId, dimension: "COLUMNS", startIndex: ci, endIndex: ci + 1 }, properties: { pixelSize: Math.max(70, c.width * 8 + 12) }, fields: "pixelSize" } });
+      fmt.push({ updateDimensionProperties: { range: { sheetId, dimension: "COLUMNS", startIndex: ci, endIndex: ci + 1 }, properties: { pixelSize: t.print === "a4" ? c.width * 7 + 10 : Math.max(70, c.width * 8 + 12) }, fields: "pixelSize" } });
       const nf = FORMAT[c.kind];
       if (nf && end > bodyStart) {
         fmt.push({
@@ -147,13 +149,24 @@ async function writeWorkbook(wb: Workbook, existingId: string | null | undefined
         });
       }
     });
+    if (t.print === "a4") {
+      // Google has no print settings in its API: sized so its default "Fit to width" on A4 portrait is one page.
+      const height = Math.max(15, Math.min(24, Math.floor(950 / (end - bodyStart))));
+      const rowHeight = (startIndex: number, endIndex: number, pixelSize: number) =>
+        fmt.push({ updateDimensionProperties: { range: { sheetId, dimension: "ROWS", startIndex, endIndex }, properties: { pixelSize }, fields: "pixelSize" } });
+      rowHeight(0, t.title.length, 28);
+      rowHeight(t.title.length, headerRow, 8);
+      rowHeight(headerRow, headerRow + 1, 36);
+      rowHeight(bodyStart, end, height);
+      if (height < 19) fmt.push({ repeatCell: { range: { sheetId, startRowIndex: bodyStart, endRowIndex: end }, cell: { userEnteredFormat: { textFormat: { fontSize: 8 } } }, fields: "userEnteredFormat.textFormat.fontSize" } });
+    }
     t.footer.forEach((f, fi) => {
       const r = bodyStart + t.rows.length + fi;
       fmt.push({
         repeatCell: {
           range: { sheetId, startRowIndex: r, endRowIndex: r + 1, startColumnIndex: 0, endColumnIndex: ncol },
           cell: { userEnteredFormat: { backgroundColor: f.style === "net" ? BRAND_SOFT : f.style === "less" ? RED_SOFT : ACCENT_SOFT, textFormat: { bold: true } } },
-          fields: "userEnteredFormat(backgroundColor,textFormat)",
+          fields: "userEnteredFormat(backgroundColor,textFormat.bold)",
         },
       });
     });
@@ -432,7 +445,7 @@ export async function syncEmployee(employeeId: string, actor: Actor, opts: { for
 }
 
 /**
- * After a save (attendance, Fill attendance, Theka, tea): rebuild the employee's Google Sheet in the background,
+ * After a save (attendance, Fill attendance, Theka, tea, advance): rebuild the employee's Google Sheet in the background,
  * once the reply has been sent, so it always shows the panel's numbers. Only when the employee already has a sheet
  * and Google is connected; a sheet with edits typed in Google that aren't pulled yet is left alone (never overwritten).
  */
@@ -449,6 +462,25 @@ export function refreshEmployeeSheetLater(employeeIds: (string | null | undefine
         if (r.skipped) console.info(`[sheets] ${id}: sheet not refreshed, it has ${r.pending} edit(s) to pull first`);
       } catch (e) {
         console.error(`[sheets] auto-refresh of ${id} failed:`, e);
+      }
+    }
+  });
+}
+
+/**
+ * After Theka work is added, edited or deleted: rebuild the Google contract sheet of those months in the background,
+ * so it always shows the panel's entries. Only months whose sheet was built already, and only when Google is connected.
+ */
+export function refreshThekaSheetLater(months: (string | null | undefined)[], actor: Actor) {
+  const list = [...new Set(months.filter((x): x is string => !!x))];
+  if (!list.length) return;
+  after(async () => {
+    for (const month of list) {
+      try {
+        if (!(await monthSheetId("theka", month)) || !(await connectedEmail())) continue;
+        await syncMonthSheet("theka", month, actor);
+      } catch (e) {
+        console.error(`[sheets] auto-refresh of the ${month} Theka sheet failed:`, e);
       }
     }
   });
@@ -509,9 +541,9 @@ export async function shareAll(actor: Actor) {
   return { sheets: ids.length, people: emails, added, removed };
 }
 
-// ---------- Month sheets: attendance per company list, and the payroll of a month ----------
+// ---------- Month sheets: attendance per company list, the payroll and the Theka work of a month ----------
 
-export type MonthSheetKind = "attendance-permanent" | "attendance-temporary" | "payroll" | "payroll-summary";
+export type MonthSheetKind = "attendance-permanent" | "attendance-temporary" | "payroll" | "payroll-summary" | "theka";
 const monthKey = (kind: MonthSheetKind, month: string) => `${kind}-${month}`;
 
 /** Links of a month's sheets (for the Attendance and Payroll pages). */
@@ -522,7 +554,7 @@ export async function monthSheets(month: string) {
     const m = monthly[monthKey(kind, month)];
     return m ? { url: m.url, syncedAt: m.syncedAt } : null;
   };
-  return { "attendance-permanent": pick("attendance-permanent"), "attendance-temporary": pick("attendance-temporary"), payroll: pick("payroll"), "payroll-summary": pick("payroll-summary") };
+  return { "attendance-permanent": pick("attendance-permanent"), "attendance-temporary": pick("attendance-temporary"), payroll: pick("payroll"), "payroll-summary": pick("payroll-summary"), theka: pick("theka") };
 }
 
 /** Parse a month attendance sheet: only that month and that company list count; anything else is reported. */
@@ -566,7 +598,7 @@ export async function pullMonthAttendance(month: string, category: Cat, mode: "p
 export async function syncMonthSheet(kind: MonthSheetKind, month: string, actor: Actor, opts: { force?: boolean } = {}) {
   const db = await getDb();
   const prev = await monthSheetId(kind, month);
-  const category: Cat | null = kind === "payroll" || kind === "payroll-summary" ? null : kind === "attendance-permanent" ? "permanent" : "temporary";
+  const category: Cat | null = kind === "attendance-permanent" ? "permanent" : kind === "attendance-temporary" ? "temporary" : null;
   if (prev && category && !opts.force) {
     try {
       const grids = await readSheetGrids(prev.id);
@@ -579,13 +611,13 @@ export async function syncMonthSheet(kind: MonthSheetKind, month: string, actor:
       if (!(e instanceof ApiError && (e.status === 400 || e.status === 404))) throw e;
     }
   }
-  const wb = category ? await monthAttendanceWorkbook(month, category) : kind === "payroll-summary" ? await netPayrollWorkbook(month) : await payrollMonthWorkbook(month);
+  const wb = category ? await monthAttendanceWorkbook(month, category) : kind === "payroll-summary" ? await netPayrollWorkbook(month) : kind === "theka" ? await thekaWorkbook(month) : await payrollMonthWorkbook(month);
   const res = await writeWorkbook(wb, prev?.id, await adminEmails(await connectedEmail()));
   await db.collection<SheetsDoc>(COLLECTIONS.settings).updateOne(
     { _id: "sheets" },
     { $set: { [`monthly.${monthKey(kind, month)}`]: { id: res.id, url: res.url, syncedAt: new Date() } } },
     { upsert: true },
   );
-  if (res.created) await logChange(actor, { action: "sheets.sync", entity: category ? "attendance" : "payroll", entityId: monthKey(kind, month), changes: { sheet: { from: null, to: wb.title } } });
+  if (res.created) await logChange(actor, { action: "sheets.sync", entity: category ? "attendance" : kind === "theka" ? "theka" : "payroll", entityId: monthKey(kind, month), changes: { sheet: { from: null, to: wb.title } } });
   return { skipped: false as const, ...res, title: wb.title };
 }

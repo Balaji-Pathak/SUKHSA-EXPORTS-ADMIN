@@ -12,7 +12,7 @@ import { openSheetHref } from "@/lib/sheet-link";
 import { COMPANY } from "@/lib/company";
 
 type Kind = "attendance-permanent" | "attendance-temporary" | "payroll";
-type SyncKind = Kind | "payroll-summary";
+type SyncKind = Kind | "payroll-summary" | "theka";
 type Link = { url: string; syncedAt: string } | null;
 export type MonthSheetLinks = Record<Kind, Link>;
 
@@ -62,7 +62,7 @@ function GoogleButtons({ kind, month, link, connected, onMsg, busy, setBusy, nam
           <ExternalLink className="size-4" /> Open{name === "Google Sheet" ? "" : ` ${name}`}
         </a>
       )}
-      {link && !kind.startsWith("payroll") && busy === null && (
+      {link && kind.startsWith("attendance") && busy === null && (
         <button type="button" onClick={async () => (await confirmDialog({ title: "Overwrite the Google Sheet?", message: "It is rebuilt from the panel. Edits made in Google that were not pulled are discarded.", tone: "danger", confirmLabel: "Overwrite" })) && sync(true)} className={`${btn.ghost} text-xs`}>
           Overwrite
         </button>
@@ -108,14 +108,14 @@ export function NetPayrollButtons({ month, monthName, category, summary, link, c
       </button>
       {connected && <GoogleButtons kind="payroll-summary" month={month} link={link} connected onMsg={setMsg} busy={busy} setBusy={setBusy} name="summarized sheet" verb="Build" />}
       {msg && <span className={`basis-full text-right text-xs ${msg.ok ? "text-brand" : "text-red-600"}`}>{msg.text}</span>}
-      <Modal open={open} onClose={() => setOpen(false)} size="xl" title={`Net payroll of ${monthName}`} subtitle={`${category === "permanent" ? "Permanent staff" : category === "temporary" ? "Temporary staff" : "All staff"} · Final payment = Payment − Tea total − (ESI + PF)`}>
+      <Modal open={open} onClose={() => setOpen(false)} size="xl" title={`Net payroll of ${monthName}`} subtitle={`${category === "permanent" ? "Permanent staff" : category === "temporary" ? "Temporary staff" : "All staff"} · Final payment = Payment − Tea total − (ESI + PF) − Advance payment`}>
         <div className="max-h-[65dvh] overflow-auto">
           <table className={table.table}>
             <thead className="sticky top-0 bg-surface">
               <tr>
                 <th className={table.thNum}>No.</th>
                 <th className={table.th}>Worker name</th>
-                {["Tea", "Rate", "Tea total", "Payment", "ESI + PF", "Final payment"].map((h) => (
+                {["Tea", "Rate", "Tea total", "Payment", "ESI + PF", "Advance payment", "Final payment"].map((h) => (
                   <th key={h} className={table.thNum}>{h}</th>
                 ))}
               </tr>
@@ -130,6 +130,7 @@ export function NetPayrollButtons({ month, monthName, category, summary, link, c
                   <td className={table.num}>{n(r.teaTotal)}</td>
                   <td className={table.num}>{n(r.payment)}</td>
                   <td className={table.num}>{n(r.esiPf)}</td>
+                  <td className={table.num}>₹{n(r.advance)}</td>
                   <td className={table.num}><b className="text-brand">{n(r.final)}</b></td>
                 </tr>
               ))}
@@ -142,6 +143,7 @@ export function NetPayrollButtons({ month, monthName, category, summary, link, c
                 {[t.teaTotal, t.payment, t.esiPf].map((v, i) => (
                   <td key={i} className={table.num}><b>{n(v)}</b></td>
                 ))}
+                <td className={table.num}><b>₹{n(t.advance)}</b></td>
                 <td className={table.num}><b className="text-brand">{n(t.final)}</b></td>
               </tr>
             </tfoot>
@@ -156,6 +158,18 @@ export function NetPayrollButtons({ month, monthName, category, summary, link, c
           </a>
         </div>
       </Modal>
+    </>
+  );
+}
+
+/** Theka work page (Admin / CEO): the month's contract sheet in Google. */
+export function ThekaSheetButtons({ month, link, connected }: { month: string; link: Link; connected: boolean }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  return (
+    <>
+      <GoogleButtons kind="theka" month={month} link={link} connected={connected} onMsg={setMsg} busy={busy} setBusy={setBusy} name="sheet" verb="Build" />
+      {msg && <span className={`basis-full text-right text-xs ${msg.ok ? "text-brand" : "text-red-600"}`}>{msg.text}</span>}
     </>
   );
 }

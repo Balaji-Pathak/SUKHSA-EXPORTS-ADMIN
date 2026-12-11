@@ -2,7 +2,7 @@ import { withAuth, parse, readJson, searchParams } from "@/lib/api/http";
 import { STAFF_READ_ROLES } from "@/lib/access";
 import { isValidMonth } from "@/lib/dates";
 import { createEntry, entryInput, entryView, listEntries } from "@/lib/services/theka";
-import { refreshEmployeeSheetLater } from "@/lib/sheets/google-sync";
+import { refreshEmployeeSheetLater, refreshThekaSheetLater } from "@/lib/sheets/google-sync";
 
 export const dynamic = "force-dynamic";
 
@@ -17,5 +17,6 @@ export const GET = withAuth(STAFF_READ_ROLES, async (req) => {
 export const POST = withAuth(STAFF_READ_ROLES, async (req, _ctx, actor) => {
   const entry = await createEntry(parse(entryInput, await readJson(req)), actor);
   refreshEmployeeSheetLater([entry.employeeId], actor);
+  refreshThekaSheetLater([entry.month], actor);
   return entryView(entry);
 });

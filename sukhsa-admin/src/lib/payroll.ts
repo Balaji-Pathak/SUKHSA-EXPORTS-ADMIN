@@ -277,7 +277,10 @@ export function teaExpense(cups: number, rate: number = TEA_RATE_PER_CUP): numbe
   return Math.round(round2(Math.max(0, cups) * rate));
 }
 
-/** What the employee is paid: Net Payable - PF - ESI - tea expense, rounded off to whole rupees. */
-export function inHandSalary(payable: number, pf: number, esi: number, tea: number): number {
-  return Math.round(round2(payable - pf - esi - tea));
+/** Largest advance payment accepted for one employee and month (₹). */
+export const MAX_ADVANCE = 1000000;
+
+/** What the employee is paid: Net Payable - PF - ESI - tea expense - advance payment, rounded off to whole rupees. */
+export function inHandSalary(payable: number, pf: number, esi: number, tea: number, advance = 0): number {
+  return Math.round(round2(payable - pf - esi - tea - advance));
 }

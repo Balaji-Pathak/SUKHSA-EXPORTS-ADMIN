@@ -35,6 +35,7 @@ async function load(id: string, month: string | undefined) {
       listAudit({ entity: "theka", entityId: id, limit: 20 }),
       allRuns(),
       listAudit({ entity: "tea", entityId: id, limit: 20 }),
+      listAudit({ entity: "advance", entityId: id, limit: 20 }),
     ]);
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) notFound();
@@ -47,7 +48,7 @@ const h2 = (n: number | null) => (n === null ? "—" : `${n.toFixed(2)}h`);
 export default async function EmployeePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ month?: string }> }) {
   const { id } = await params;
   const sp = await searchParams;
-  const [e, sheet, departments, history, thekaHistory, runs, teaHistory] = await load(id, isValidMonth(sp.month) ? sp.month : undefined);
+  const [e, sheet, departments, history, thekaHistory, runs, teaHistory, advanceHistory] = await load(id, isValidMonth(sp.month) ? sp.month : undefined);
   const month = sheet.month ?? new Date().toISOString().slice(0, 7);
   // The month's payroll figures (the same numbers as the Payroll page), and the salary slip for permanent staff.
   const payroll = await monthlyPayroll(month);
@@ -58,7 +59,7 @@ export default async function EmployeePage({ params, searchParams }: { params: P
   const m = sheet.summary;
   const notes = (run?.remarks ?? []).filter((r) => r.employeeId === id && r.status === "open");
   const totalRecords = sheet.months.reduce((s, x) => s + x.entries, 0);
-  const changes = [...history, ...thekaHistory, ...teaHistory].sort((a, b) => +new Date(b.at) - +new Date(a.at)).slice(0, 20);
+  const changes = [...history, ...thekaHistory, ...teaHistory, ...advanceHistory].sort((a, b) => +new Date(b.at) - +new Date(a.at)).slice(0, 20);
 
   // The employee's Google Sheet (one spreadsheet: Summary + a tab per month) and which months it has.
   const gs = (e as { sheets?: { googleUrl?: string; googleTabs?: Record<string, number>; googleSyncedAt?: Date } }).sheets;
@@ -89,6 +90,7 @@ export default async function EmployeePage({ params, searchParams }: { params: P
                 { label: "ESI", value: pay.esi ? `−${fmtRupees(pay.esi)}` : "—" },
                 ]),
                 { label: "Tea", value: pay.teaAmount ? `−${fmtRupees(pay.teaAmount)}` : "—", hint: pay.teaCups ? `${pay.teaCups} cups` : undefined },
+                { label: "Advance", value: pay.advance ? `−${fmtRupees(pay.advance)}` : "₹0" },
                 { label: "In-hand salary", value: fmtRupees(pay.inHand), strong: true },
                 ...(slip ? [{ label: "Salary slip", value: <span className="-ml-2 inline-block"><SalarySlipButtons slip={slip} /></span> }] : []),
               ]
@@ -105,7 +107,7 @@ export default async function EmployeePage({ params, searchParams }: { params: P
           <EmptyState icon={CalendarCheck} title="No attendance yet" />
         ) : (
           <div className={table.wrap}>
-            <table className={`${table.table} min-w-[820px]`}>
+            <table className={`${table.table} min-w-[900px]`}>
               <thead>
                 <tr>
                   <th className={table.th}>Month</th>
@@ -116,6 +118,7 @@ export default async function EmployeePage({ params, searchParams }: { params: P
                   <th className={table.thNum}>Contract pay</th>
                   <th className={table.thNum}>Net payable</th>
                   <th className={table.thNum} title="Tea cups × ₹2.50 (deducted in Payroll)">Tea</th>
+                  <th className={table.thNum} title="Advance payment (deducted in Payroll)">Advance</th>
                   <th className={table.th}>Google Sheet</th>
                   <th className={table.th} />
                 </tr>
@@ -134,6 +137,7 @@ export default async function EmployeePage({ params, searchParams }: { params: P
                     <td className={table.num}>{s.contractPay ? fmtRupees(s.contractPay) : "—"}</td>
                     <td className={table.num}><b>{fmtRupees(s.payableAmount)}</b></td>
                     <td className={table.num}>{s.teaAmount ? <span title={`${s.teaCups} cups × ₹${s.teaRate.toFixed(2)}`}>{s.teaCups} cups · {fmtRupees(s.teaAmount)}</span> : "—"}</td>
+                    <td className={table.num}>{s.advance ? fmtRupees(s.advance) : "₹0"}</td>
                     <td className={table.td}>
                       {gSheet.url && gSheet.tabs[s.month] !== undefined ? (
                         <a href={openSheetHref(`${gSheet.url}#gid=${gSheet.tabs[s.month]}`)} target="_blank" rel="noreferrer" className={`${btn.ghost} text-brand`}>
@@ -313,8 +317,8 @@ export default async function EmployeePage({ params, searchParams }: { params: P
                     <tr>
                       <td className={`${table.td} text-xs`} colSpan={10}>
                         Tea: <b className="text-ink">{m.teaCups} cups</b> × ₹{(m.teaRate || TEA_RATE_PER_CUP).toFixed(2)} ={" "}
-                        <b className="text-ink">{fmtRupees(m.teaAmount)}</b>
-                        <span className="ml-1 text-ink-faint">· enter cups in Fill attendance · deducted in <Link href={`/admin/payroll?month=${month}`} className="font-semibold text-brand">Payroll</Link> with PF and ESI</span>
+                        <b className="text-ink">{fmtRupees(m.teaAmount)}</b> · Advance payment: <b className="text-ink">{m.advance ? fmtRupees(m.advance) : "₹0"}</b>
+                        <span className="ml-1 text-ink-faint">· enter both in Fill attendance · deducted in <Link href={`/admin/payroll?month=${month}`} className="font-semibold text-brand">Payroll</Link> with PF and ESI</span>
                       </td>
                       <td className={table.td} colSpan={3} />
                     </tr>

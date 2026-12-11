@@ -19,7 +19,7 @@ const download = (body: BodyInit, type: string, name: string) =>
  *   kind=employee  &employeeId=… &month=YYYY-MM (optional) &format=xlsx|csv
  *                  xlsx: Summary + a tab per month · csv: one month (default latest)
  *   kind=payroll   &month=YYYY-MM (optional) &category= &format=xlsx|csv   Payroll statement (PF / ESI, in-hand)
- *   kind=net-payroll &month=YYYY-MM &category= &format=xlsx|csv           Summarized payroll: tea, payment, ESI + PF, final
+ *   kind=net-payroll &month=YYYY-MM &category= &format=xlsx|csv           Summarized payroll: tea, payment, ESI + PF, advance, final
  *   kind=employees &category= &format=xlsx|csv                              Employee list (import-ready)
  *   kind=attendance &month=YYYY-MM &category=permanent|temporary &format=xlsx|csv
  *                  Month attendance of one company list: every day (importable) + per-employee totals (xlsx)

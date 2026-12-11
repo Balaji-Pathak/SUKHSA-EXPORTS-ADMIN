@@ -7,7 +7,7 @@ import { CalendarPlus, Wand2 } from "lucide-react";
 import { Modal, FormError } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
 import { api } from "@/lib/client/api";
-import { calculateDay, calculateMonth, minutesToHours, TEA_RATE_PER_CUP, teaExpense } from "@/lib/payroll";
+import { calculateDay, calculateMonth, MAX_ADVANCE, minutesToHours, TEA_RATE_PER_CUP, teaExpense } from "@/lib/payroll";
 import { daysInMonth, fmtRupees, monthLabel, todayIST } from "@/lib/dates";
 import { confirmDialog } from "@/components/ui/dialogs";
 
@@ -73,6 +73,9 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
   /** Saved tea cups per month, and the cups typed in this popup (x ₹2.50, deducted in payroll). */
   const [teaByMonth, setTeaByMonth] = useState<Record<string, number>>({});
   const [teaCups, setTeaCups] = useState("");
+  /** Saved advance payment per month, and the one typed in this popup (whole rupees, deducted in payroll). */
+  const [advanceByMonth, setAdvanceByMonth] = useState<Record<string, number>>({});
+  const [advance, setAdvance] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -89,7 +92,7 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
           api<{ attendance: { date: string; inTime: string; outTime: string | null; pausedSeconds: number }[] }>(
             `/api/v1/attendance?month=${m}&employeeId=${encodeURIComponent(id)}`,
           ),
-          api<{ theka?: { month: string; thekaMinutes: number }[]; thekaEntries?: { month: string; minutes: number; amount: number; entries: number }[]; tea?: { month: string; cups: number }[] }>(
+          api<{ theka?: { month: string; thekaMinutes: number }[]; thekaEntries?: { month: string; minutes: number; amount: number; entries: number }[]; tea?: { month: string; cups: number }[]; advances?: { month: string; amount: number }[] }>(
             `/api/v1/employees/${encodeURIComponent(id)}`,
           ),
         ]);
@@ -103,6 +106,9 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
         const tea = Object.fromEntries((emp.tea ?? []).map((t) => [t.month, t.cups]));
         setTeaByMonth(tea);
         setTeaCups(tea[m] ? String(tea[m]) : "");
+        const advances = Object.fromEntries((emp.advances ?? []).map((a) => [a.month, a.amount]));
+        setAdvanceByMonth(advances);
+        setAdvance(advances[m] ? String(advances[m]) : "");
         const byDate = new Map(attendance.map((a) => [a.date, a]));
         setRows(
           blankRows(m, defIn, defOut).map((r) => {
@@ -158,6 +164,9 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
   const teaBad = !Number.isInteger(teaNum) || teaNum < 0 || teaNum > 2000;
   const teaChanged = !teaBad && teaNum !== (teaByMonth[month] ?? 0);
   const teaAmount = teaBad ? 0 : teaExpense(teaNum);
+  const advanceNum = advance.trim() === "" ? 0 : Number(advance);
+  const advanceBad = !Number.isInteger(advanceNum) || advanceNum < 0 || advanceNum > MAX_ADVANCE;
+  const advanceChanged = !advanceBad && advanceNum !== (advanceByMonth[month] ?? 0);
   const thekaBad = theka !== "" && (!Number.isFinite(Number(theka)) || Number(theka) < 0 || Number(theka) > 744);
 
   const ticked = rows.filter((r) => r.present);
@@ -188,9 +197,11 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
             thekaHours: thekaChanged ? Number(theka) || 0 : undefined,
             // Only when changed; 0 / empty removes the month's tea
             teaCups: teaChanged ? teaNum || null : undefined,
+            // Only when changed; 0 / empty removes the month's advance
+            advance: advanceChanged ? advanceNum || null : undefined,
           },
         });
-        setDone(`${employee.name} · ${monthLabel(month)} saved: ${res.created} added, ${res.updated} changed, ${res.removed} removed${thekaChanged ? `, Theka ${Number(theka) || 0} h` : ""}${teaChanged ? `, Tea ${teaNum} cups` : ""}.`);
+        setDone(`${employee.name} · ${monthLabel(month)} saved: ${res.created} added, ${res.updated} changed, ${res.removed} removed${thekaChanged ? `, Theka ${Number(theka) || 0} h` : ""}${teaChanged ? `, Tea ${teaNum} cups` : ""}${advanceChanged ? `, Advance ${fmtRupees(advanceNum)}` : ""}.`);
         setOpen(false);
         router.refresh();
       } catch (e) {
@@ -390,6 +401,24 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
               />
               <span className="tabular-nums">× ₹{TEA_RATE_PER_CUP.toFixed(2)} = <b className={teaAmount ? "text-red-600" : "text-ink"}>{teaAmount ? `−${fmtRupees(teaAmount)}` : fmtRupees(0)}</b></span>
             </label>
+            <label className="flex items-center gap-1.5" title="Paid in advance this month (whole rupees); deducted from the salary in payroll">
+              Advance payment: ₹
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={MAX_ADVANCE}
+                step={1}
+                value={advance}
+                placeholder="0"
+                disabled={!employee || loading}
+                onChange={(e) => setAdvance(e.target.value)}
+                className={`w-24 rounded-lg border bg-surface px-2 py-1 text-sm tabular-nums text-ink outline-none focus:border-brand ${advanceBad ? "border-red-500" : "border-line"}`}
+                aria-label="Advance payment for the month in rupees"
+              />
+              {advanceBad && <span className="text-xs font-medium text-red-600">whole rupees only</span>}
+            </label>
+            <span title="Payable − tea − advance. PF and ESI are deducted on the Payroll page.">After tea &amp; advance: <b className="tabular-nums text-brand">{fmtRupees(m.payableAmount - teaAmount - (advanceBad ? 0 : advanceNum))}</b></span>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
             {removing.length > 0 && <span className="text-xs font-medium text-red-600">{removing.length} saved day(s) will be removed</span>}
@@ -397,7 +426,7 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
             <button
               type="button"
               onClick={save}
-              disabled={!employee || pending || loading || thekaBad || teaBad || calc.invalid > 0 || (ticked.length === 0 && removing.length === 0 && !thekaChanged && !teaChanged)}
+              disabled={!employee || pending || loading || thekaBad || teaBad || advanceBad || calc.invalid > 0 || (ticked.length === 0 && removing.length === 0 && !thekaChanged && !teaChanged && !advanceChanged)}
               className={btn.primary}
             >
               {pending ? "Saving…" : `Save ${ticked.length} day(s)`}

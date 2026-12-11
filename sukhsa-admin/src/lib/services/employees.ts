@@ -241,17 +241,19 @@ export async function deleteEmployee(id: string, input: z.infer<typeof deleteEmp
   if (input.confirmCode.toUpperCase() !== emp.empCode.toUpperCase()) {
     throw new ApiError(400, `Type ${emp.empCode} exactly to confirm deleting ${emp.name}`);
   }
-  const [attMonths, teaMonths] = (await Promise.all([
+  const [attMonths, teaMonths, advMonths] = (await Promise.all([
     db.collection(COLLECTIONS.attendance).distinct("month", { employeeId: id }),
     db.collection(COLLECTIONS.teaExpenses).distinct("month", { employeeId: id }),
-  ])) as [string[], string[]];
-  for (const m of new Set([...attMonths, ...teaMonths])) await assertMonthOpen(m);
+    db.collection(COLLECTIONS.advancePayments).distinct("month", { employeeId: id }),
+  ])) as [string[], string[], string[]];
+  for (const m of new Set([...attMonths, ...teaMonths, ...advMonths])) await assertMonthOpen(m);
 
-  // Tea expenses go with the employee; their permanent tea change log stays as proof.
-  const [att, theka, tea] = await Promise.all([
+  // Tea expenses and advances go with the employee; their permanent change logs stay as proof.
+  const [att, theka, tea, advances] = await Promise.all([
     db.collection(COLLECTIONS.attendance).deleteMany({ employeeId: id }),
     db.collection(COLLECTIONS.monthlyTheka).deleteMany({ employeeId: id }),
     db.collection(COLLECTIONS.teaExpenses).deleteMany({ employeeId: id }),
+    db.collection(COLLECTIONS.advancePayments).deleteMany({ employeeId: id }),
   ]);
   await db.collection<Employee>(COLLECTIONS.employees).deleteOne({ _id: id });
   await logChange(actor, {
@@ -264,6 +266,7 @@ export async function deleteEmployee(id: string, input: z.infer<typeof deleteEmp
       "attendance records deleted": { from: att.deletedCount, to: 0 },
       "theka months deleted": { from: theka.deletedCount, to: 0 },
       "tea months deleted": { from: tea.deletedCount, to: 0 },
+      "advance payments deleted": { from: advances.deletedCount, to: 0 },
     },
   });
   return { deleted: id, attendanceDeleted: att.deletedCount, thekaDeleted: theka.deletedCount };

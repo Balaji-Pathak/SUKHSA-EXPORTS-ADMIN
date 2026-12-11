@@ -6,6 +6,7 @@ import { Download, FileSpreadsheet, Hammer, IndianRupee, ListChecks, Lock, Penci
 import { Modal, FormError } from "@/components/ui/Modal";
 import { Badge, Card, EmptyState, MonthPicker, StatCard, btn, field, table } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
+import { ThekaSheetButtons } from "@/components/admin/MonthSheets";
 import { api } from "@/lib/client/api";
 import { currentMonthIST, dayLabel, fmtRupees, monthLabel, todayIST } from "@/lib/dates";
 import { rateChoices } from "@/lib/theka-rates";
@@ -57,6 +58,7 @@ export function ThekaPanel({
   employees,
   canEditRates,
   initialEmployee = "",
+  google = null,
 }: {
   month: string;
   basePath: string;
@@ -67,6 +69,8 @@ export function ThekaPanel({
   employees: PersonOption[];
   canEditRates: boolean;
   initialEmployee?: string;
+  /** The month's Google Sheet, for Admin / CEO only (null: not shown) */
+  google?: { connected: boolean; link: { url: string; syncedAt: string } | null } | null;
 }) {
   const [emp, setEmp] = useState(initialEmployee);
   const [op, setOp] = useState("");
@@ -139,6 +143,7 @@ export function ThekaPanel({
             <a href={`/api/v1/theka/export?month=${month}&format=csv`} className={btn.secondary}>
               <Download className="size-4" /> CSV
             </a>
+            {google && <ThekaSheetButtons key={month} month={month} link={google.link} connected={google.connected} />}
           </div>
         </div>
 

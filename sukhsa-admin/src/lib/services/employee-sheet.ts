@@ -7,6 +7,7 @@ import { notFound } from "@/lib/api/errors";
 import { COMPANY } from "@/lib/company";
 import { effectiveTheka, thekaByDay, thekaTotals } from "./theka";
 import { teaTotals } from "./tea";
+import { advanceTotals } from "./advance";
 
 /**
  * One employee's "Individual Sheet" (spec §5): a summary row for every month they worked,
@@ -15,7 +16,7 @@ import { teaTotals } from "./tea";
 export async function employeeSheet(employeeId: string, month?: string) {
   const db = await getDb();
   // One round trip: the employee, their attendance and theka, and the frozen months' rates (one run per month, a small list).
-  const [emp, records, theka, runs, entryTotals, dayTheka, tea] = await Promise.all([
+  const [emp, records, theka, runs, entryTotals, dayTheka, tea, advances] = await Promise.all([
     db.collection<Employee>(COLLECTIONS.employees).findOne({ _id: employeeId }),
     db.collection<AttendanceRecord>(COLLECTIONS.attendance).find({ employeeId }, { projection: { source: 0, legacy: 0 } }).sort({ date: 1 }).toArray(),
     db.collection<MonthlyTheka>(COLLECTIONS.monthlyTheka).find({ employeeId }).toArray(),
@@ -23,6 +24,7 @@ export async function employeeSheet(employeeId: string, month?: string) {
     thekaTotals({ employeeId }),
     thekaByDay({ employeeId }),
     teaTotals({ employeeId }),
+    advanceTotals({ employeeId }),
   ]);
   if (!emp) throw notFound("Employee");
   const thekaBy = new Map(theka.map((t) => [t.month, t.thekaMinutes]));
@@ -30,7 +32,7 @@ export async function employeeSheet(employeeId: string, month?: string) {
   const byMonth = new Map<string, AttendanceRecord[]>();
   for (const r of records) byMonth.set(r.month, [...(byMonth.get(r.month) ?? []), r]);
   for (const m of thekaBy.keys()) if (!byMonth.has(m)) byMonth.set(m, []);
-  for (const k of [...entryTotals.keys(), ...tea.keys()]) {
+  for (const k of [...entryTotals.keys(), ...tea.keys(), ...advances.keys()]) {
     const m = k.split("|")[1];
     if (!byMonth.has(m)) byMonth.set(m, []);
   }
@@ -69,6 +71,8 @@ export async function employeeSheet(employeeId: string, month?: string) {
       teaCups: t?.cups ?? 0,
       teaRate: t?.rate ?? 0,
       teaAmount: t?.amount ?? 0,
+      /** Advance payment of the month, deducted from the in-hand salary (0 when none) */
+      advance: advances.get(`${employeeId}|${m}`) ?? 0,
     };
   };
 
@@ -138,6 +142,7 @@ export function employeeSheetCsv(s: Awaited<ReturnType<typeof employeeSheet>>): 
     if (m.contractPay) lines.push(["Add: Contract Pay (Theka pieces × rate)", "", "", "", "", "", "", "", "", "", m.contractPay].map(esc).join(","));
     lines.push(["NET PAYABLE (After Theka)", "", "", "", "", m.payableHours, m.presentDays, m.normalHours, "", m.payableHours, m.payableAmount].map(esc).join(","));
     if (m.teaCups) lines.push([`Tea: ${m.teaCups} cups × ₹${m.teaRate.toFixed(2)} (deducted in payroll)`, "", "", "", "", "", "", "", "", "", m.teaAmount].map(esc).join(","));
+    if (m.advance) lines.push(["Advance payment (deducted in payroll)", "", "", "", "", "", "", "", "", "", m.advance].map(esc).join(","));
   }
   return "﻿" + lines.join("\r\n");
 }

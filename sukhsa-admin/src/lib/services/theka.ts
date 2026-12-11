@@ -278,11 +278,12 @@ export async function updateEntry(id: string, input: EntryInput, actor: Actor) {
   return { ...before, ...set };
 }
 
-/** Whose entry this is (null if it doesn't exist), e.g. to refresh that employee's sheet after a change. */
-export async function entryEmployeeId(id: string): Promise<string | null> {
+/** Whose entry this is and its month (null if it doesn't exist), e.g. to refresh those Google Sheets after a change. */
+export async function entryRef(id: string): Promise<{ employeeId: string; month: string } | null> {
   if (!ObjectId.isValid(id)) return null;
   const { entries } = await cols();
-  return (await entries.findOne({ _id: new ObjectId(id) }, { projection: { employeeId: 1 } }))?.employeeId ?? null;
+  const e = await entries.findOne({ _id: new ObjectId(id) }, { projection: { employeeId: 1, month: 1 } });
+  return e && { employeeId: e.employeeId, month: e.month };
 }
 
 export async function deleteEntry(id: string, actor: Actor) {

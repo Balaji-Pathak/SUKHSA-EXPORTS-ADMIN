@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { netPayroll } from "./payroll-summary";
 import { adjustInTime, adjustOutTime, calculateDay, calculateMonth, calculateStatutory, countPayDays, dayPaidMinutes, dayPayable, inHandSalary, isSundayDate, PayrollInputError, pfEsiMinFor, TEA_RATE_PER_CUP, teaExpense } from "./payroll";
 
 // 2026-10-05 is a Monday, 2026-10-04 is a Sunday.
@@ -142,6 +143,17 @@ test("Tea: cups x ₹2.50, taken off the in-hand salary once", () => {
   // Net payable 12,000 - PF 1,200 - ESI 75 - tea 155 = 10,570
   assert.equal(inHandSalary(12000, 1200, 75, 155), 10570);
   assert.equal(inHandSalary(601.04, 0, 0, 8), 593);
+});
+
+test("Advance payment: taken off the in-hand salary once; the summarized payroll matches", () => {
+  assert.equal(inHandSalary(12000, 1200, 75, 155, 2000), 8570);
+  assert.equal(inHandSalary(12000, 1200, 75, 155, 0), inHandSalary(12000, 1200, 75, 155));
+  const row = { name: "A", teaCups: 62, teaRate: 2.5, teaAmount: 155, payableAmount: 12000.4, esi: 75, pf: 1200 };
+  const s = netPayroll([{ ...row, advance: 2000 }, { ...row, advance: 0 }]);
+  assert.deepEqual(s.rows.map((r) => [r.advance, r.final]), [[2000, 8570], [0, 10570]]);
+  assert.equal(s.rows[0].final, inHandSalary(row.payableAmount, row.pf, row.esi, row.teaAmount, 2000));
+  assert.equal(s.totals.advance, 2000);
+  assert.equal(s.totals.final, 19140);
 });
 
 test("PF / ESI days: only Mon-Sat days with 4 h+ net work (after break) count", () => {

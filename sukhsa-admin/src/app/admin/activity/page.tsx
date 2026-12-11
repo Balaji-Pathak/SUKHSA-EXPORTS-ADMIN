@@ -15,6 +15,7 @@ const AREAS = [
   { value: "attendance", label: "Attendance & gate" },
   { value: "theka", label: "Theka" },
   { value: "tea", label: "Tea" },
+  { value: "advance", label: "Advance" },
   { value: "payroll", label: "Payroll" },
   { value: "work", label: "Work allotment" },
   { value: "order", label: "Orders" },

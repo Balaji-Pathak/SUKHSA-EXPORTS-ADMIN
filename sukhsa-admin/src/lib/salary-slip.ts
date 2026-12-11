@@ -25,7 +25,9 @@ export interface SalarySlip {
   pf: number;
   esi: number;
   tea: number;
-  /** In-hand: gross - pf - esi - tea, rounded off (the slip shows the paise as "Round Off") */
+  /** Advance payment ("Deductions on Adv") */
+  advance: number;
+  /** In-hand: gross - pf - esi - tea - advance, rounded off (the slip shows the paise as "Round Off") */
   net: number;
 }
 

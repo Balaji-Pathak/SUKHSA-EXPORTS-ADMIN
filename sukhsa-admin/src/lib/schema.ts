@@ -22,6 +22,8 @@ export const COLLECTIONS = {
   thekaEntries: "theka_entries",
   teaExpenses: "tea_expenses",
   teaExpenseLog: "tea_expense_log",
+  advancePayments: "advance_payments",
+  advancePaymentLog: "advance_payment_log",
   productCategories: "product_categories",
   products: "products",
   stockMovements: "stock_movements",
@@ -240,7 +242,7 @@ export interface AuditEntry {
   at: Date;
   actor: { id: string; email: string; role: string };
   action: string; // e.g. "employee.update"
-  entity: "employee" | "attendance" | "theka" | "tea" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock";
+  entity: "employee" | "attendance" | "theka" | "tea" | "advance" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock";
   entityId: string;
   reason?: string;
   changes?: Record<string, { from: unknown; to: unknown }>;
@@ -470,6 +472,37 @@ export interface TeaExpenseLog {
   at: Date;
 }
 
+/** Advance paid to an employee in a month, whole rupees (one record per employee per month). Payroll deducts it from the in-hand salary. */
+export interface AdvancePayment {
+  _id: string; // "<employeeId>_<YYYY-MM>"
+  employeeId: string;
+  empCode: string;
+  employeeName: string;
+  month: string;
+  amount: number;
+  createdBy: string;
+  createdByName: string;
+  createdAt: Date;
+  updatedBy: string;
+  updatedByName: string;
+  updatedAt: Date;
+}
+
+/** Permanent record of every advance change (added, edited, deleted) for proof. */
+export interface AdvancePaymentLog {
+  _id?: import("mongodb").ObjectId;
+  month: string;
+  employeeId: string;
+  empCode: string;
+  employeeName: string;
+  action: "add" | "edit" | "delete";
+  fromAmount: number | null;
+  toAmount: number | null;
+  by: string;
+  byName: string;
+  at: Date;
+}
+
 export interface MonthlyTheka {
   _id: string; // "<employeeId>_<YYYY-MM>"
   employeeId: string;
@@ -615,6 +648,11 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
     [{ month: 1 }, { name: "month" }],
   ],
   [COLLECTIONS.teaExpenseLog]: [[{ month: 1, at: 1 }, { name: "month_at" }]],
+  [COLLECTIONS.advancePayments]: [
+    [{ employeeId: 1, month: 1 }, { unique: true, name: "employee_month_unique" }],
+    [{ month: 1 }, { name: "month" }],
+  ],
+  [COLLECTIONS.advancePaymentLog]: [[{ month: 1, at: 1 }, { name: "month_at" }]],
   [COLLECTIONS.thekaEntries]: [
     [{ month: 1, employeeId: 1 }, { name: "month_employee" }],
     [{ employeeId: 1, date: 1 }, { name: "employee_date" }],
