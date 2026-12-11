@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowLeftRight, DoorOpen } from "lucide-react";
 
-/** The guard's two screens: Gate Desk (attendance) and Stock IN / OUT. */
+/** The guard's two screens: Gate Desk (attendance) and Record Stock. */
 export function GuardNav() {
   const path = usePathname();
   const item = (href: string, label: string, Icon: typeof DoorOpen) => {
@@ -23,7 +23,7 @@ export function GuardNav() {
   return (
     <nav aria-label="Guard" className="flex items-center gap-1">
       {item("/gate", "Gate Desk", DoorOpen)}
-      {item("/gate/stock", "Stock IN / OUT", ArrowLeftRight)}
+      {item("/gate/stock", "Record Stock", ArrowLeftRight)}
     </nav>
   );
 }

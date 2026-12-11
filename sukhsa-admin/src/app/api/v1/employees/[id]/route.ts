@@ -7,17 +7,14 @@ import { deleteEmployee, deleteEmployeeInput, employeePatch, getEmployee, getThe
 
 type P = { id: string };
 
-/** GET /api/v1/employees/:id  -> employee + monthly Theka hours + Theka work entry totals + tea cups and advance per month (supervisors: no pay data) */
+/** GET /api/v1/employees/:id  -> employee + monthly Theka hours + Theka work entry totals + tea cups and advance per month (supervisors: no salary data) */
 export const GET = withAuth<P>(STAFF_READ_ROLES, async (_req, { params }, actor) => {
   const employee = await getEmployee(params.id);
-  if (actor.role === "supervisor") {
-    const { hourlyRate: _r, basicPay: _b, payslip: _p, ...rest } = employee;
-    return { employee: rest };
-  }
   const [theka, totals, tea, adv] = await Promise.all([getThekaForEmployee(params.id), thekaTotals({ employeeId: params.id }), teaTotals({ employeeId: params.id }), advanceTotals({ employeeId: params.id })]);
   const thekaEntries = [...totals].map(([key, t]) => ({ month: key.split("|")[1], minutes: t.minutes, amount: t.amount, entries: t.entries }));
   const teaByMonth = [...tea].map(([key, t]) => ({ month: key.split("|")[1], cups: t.cups, rate: t.rate, amount: t.amount }));
-  return { employee, theka, thekaEntries, tea: teaByMonth, advances: [...adv].map(([key, amount]) => ({ month: key.split("|")[1], amount })) };
+  const { hourlyRate: _r, basicPay: _b, payslip: _p, ...noPay } = employee;
+  return { employee: actor.role === "supervisor" ? noPay : employee, theka, thekaEntries, tea: teaByMonth, advances: [...adv].map(([key, amount]) => ({ month: key.split("|")[1], amount })) };
 });
 
 /** PATCH /api/v1/employees/:id  { any employee field; active: false to deactivate } */

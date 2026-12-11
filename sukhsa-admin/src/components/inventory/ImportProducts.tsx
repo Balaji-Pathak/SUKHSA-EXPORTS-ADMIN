@@ -74,9 +74,9 @@ export function ImportProducts() {
       <Card className="p-5">
         <ol className="mb-4 list-decimal space-y-1 pl-5 text-sm text-ink-soft">
           <li>
-            Use the master product sheet, or <b>Download list</b> on All Products, edit it and upload it back. Columns: <b>Product Name</b> (required), <b>Category</b> / Mapped Category, <b>UOM</b>, <b>Sale Price</b>; optional <b>Code</b>.
+            Use the master product sheet, or <b>Export to Excel</b> on the Products page, edit it and upload it back. Columns: <b>Product Name</b> (required), <b>Category</b> / Mapped Category, <b>UOM</b>, <b>Sale Price</b>; optional <b>Code</b>, <b>Minimum Stock</b>, <b>Maximum Stock</b>, <b>Critical Stock</b>, <b>Lead Time (days)</b>.
           </li>
-          <li>Products are matched by Code, otherwise by name (case, spaces and * / x are ignored). New names are added; for existing ones only filled-in cells change. A blank price never clears a saved price.</li>
+          <li>Products are matched by Code, otherwise by name (case, spaces and * / x are ignored). New names are added; for existing ones only filled-in cells change. A blank cell never clears a saved value.</li>
           <li>Check the preview, then save. Nothing is deleted.</li>
         </ol>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end">

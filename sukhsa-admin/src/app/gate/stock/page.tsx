@@ -4,18 +4,19 @@ import { requireRole } from "@/lib/session";
 import { STOCK_ENTRY_ROLES } from "@/lib/access";
 import { listMovements, stockProducts } from "@/lib/services/inventory";
 import { fmtQty } from "@/lib/inventory/catalog";
-import { Badge, Card, CardHeader, EmptyState, table } from "@/components/ui/ui";
+import { Card, CardHeader, EmptyState, table } from "@/components/ui/ui";
+import { EntryBadge } from "@/components/inventory/StockUi";
 import { StockEntryForm } from "@/components/inventory/StockEntry";
 import { pageTitle } from "@/lib/company";
 
-export const metadata: Metadata = { title: pageTitle("Stock IN / OUT") };
+export const metadata: Metadata = { title: pageTitle("Record Stock") };
 export const dynamic = "force-dynamic";
 
 const when = (iso: string) => new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
 /**
- * The simple stock screen for guards (and anyone at the gate): pick a product, IN or OUT, quantity, save.
- * Guards can only record; corrections are made by a Supervisor / Admin in Stock Movements.
+ * The simple stock screen for guards (and anyone at the gate): pick a product, IN, OUT or Rejected, quantity, save.
+ * Guards can only record; corrections are made by a Supervisor / Admin in Stock History.
  */
 export default async function GateStockPage() {
   const user = await requireRole(STOCK_ENTRY_ROLES);
@@ -24,8 +25,7 @@ export default async function GateStockPage() {
   return (
     <div className="animate-rise mx-auto grid max-w-5xl gap-6 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
       <Card className="p-5 sm:p-6">
-        <h1 className="text-2xl font-extrabold tracking-tight text-ink">Stock IN / OUT</h1>
-        <p className="mt-1 mb-5 text-sm text-ink-soft">IN = goods received or made. OUT = goods sent out or taken.</p>
+        <h1 className="text-2xl font-extrabold tracking-tight mb-5 text-ink">Record Stock</h1>
         <StockEntryForm products={products} big />
       </Card>
       <Card>
@@ -39,7 +39,7 @@ export default async function GateStockPage() {
             <table className={`${table.table} min-w-0!`}>
               <thead>
                 <tr>
-                  <th className={table.th}>When</th>
+                  <th className={table.th}>Date &amp; time</th>
                   <th className={table.th}>Product</th>
                   <th className={table.thNum}>Entry</th>
                 </tr>
@@ -52,7 +52,7 @@ export default async function GateStockPage() {
                       {m.productName}
                     </td>
                     <td className={`${table.num} whitespace-nowrap font-semibold`}>
-                      {m.kind === "in" ? <Badge tone="green">IN</Badge> : <Badge tone="red">OUT</Badge>} {fmtQty(m.qty)}
+                      <EntryBadge m={m} /> {fmtQty(m.qty)}
                     </td>
                   </tr>
                 ))}

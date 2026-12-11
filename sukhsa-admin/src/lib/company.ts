@@ -36,7 +36,7 @@ export const COMPANIES: Record<CompanyId, Company> = {
     shortName: "Sukhsa",
     category: { permanent: "Sukhsa Export Permanent", temporary: "Sukhsa Export Temporary" },
     domain: "admin.sukhsa.in",
-    slip: { address: ["111, RIICO Industrial Area, E-110, Extn-2", "Bagru, Rajasthan 303007"] },
+    slip: { address: ["E-110,111, RIICO Industrial Area, Extn-2", "Bagru, Rajasthan 303007"] },
     googleAccountHint: "sukhsaworking@gmail.com",
     legacyAttendanceApp: "attendance.sukhsa.in",
   },

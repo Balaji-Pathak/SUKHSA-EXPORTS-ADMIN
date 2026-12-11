@@ -16,11 +16,11 @@ export default async function NewProductPage() {
   return (
     <div className="animate-rise mx-auto max-w-2xl">
       <Link href="/inventory/products" className="mb-3 inline-flex items-center gap-1.5 text-sm font-semibold text-ink-soft hover:text-ink">
-        <ArrowLeft className="size-4" /> All Products
+        <ArrowLeft className="size-4" /> Products
       </Link>
       <PageHeader
         title="Add Product"
-        subtitle="One product at a time. For many at once, use Import."
+        subtitle="One product at a time. For many at once, import an Excel file."
         actions={
           <Link href="/inventory/import" className={btn.secondary}>
             <FileUp className="size-4" /> Import from Excel

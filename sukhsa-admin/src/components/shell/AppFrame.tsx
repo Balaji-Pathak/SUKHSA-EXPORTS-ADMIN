@@ -10,14 +10,13 @@ import {
   CalendarCheck,
   ChevronDown,
   ClipboardCheck,
-  ClipboardList,
   Building2,
   DoorOpen,
   Factory,
   FileSpreadsheet,
-  FileUp,
   Hammer,
   History,
+  Hourglass,
   IdCard,
   IndianRupee,
   LayoutDashboard,
@@ -25,14 +24,14 @@ import {
   LogOut,
   Menu,
   Package,
-  PackagePlus,
+  PackageX,
   PackageSearch,
   Settings,
+  ShoppingCart,
   Warehouse,
   ShieldCheck,
   UserCog,
   Users,
-  Wallet,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -45,7 +44,7 @@ import { countPage } from "@/lib/client/nav-history";
 import type { AppRole } from "@/lib/access";
 import { COMPANY, OTHER_COMPANIES } from "@/lib/company";
 
-type Item = { href: string; label: string; short?: string; icon: LucideIcon; exact?: boolean; badge?: string; /** sub-pages that have their own menu item */ except?: string[] };
+type Item = { href: string; label: string; short?: string; icon: LucideIcon; exact?: boolean; badge?: string; /** sub-pages that have their own menu item */ except?: string[]; /** pages without a menu item that belong to this one */ also?: string[] };
 /** A menu group with sub-items (opens and closes with the chevron). */
 type Group = { id: string; label: string; short?: string; icon: LucideIcon; items: Item[] };
 type Entry = Item | Group;
@@ -54,8 +53,7 @@ const isGroup = (e: Entry): e is Group => "items" in e;
 
 /**
  * Each role gets its own menu. Admin and CEO: pages grouped by the kind of work (HR Management, Production,
- * Accounts, System), whoever does it; each role sees only its pages. Every link is the same address as before.
- * Supervisors have few pages, so their menu stays flat.
+ * Products & Inventory, System), whoever does it; each role sees only its pages. Every link is the same address as before.
  */
 function navFor(role: AppRole): Section[] {
   const hr: Group = {
@@ -67,6 +65,8 @@ function navFor(role: AppRole): Section[] {
       { href: "/gate", label: "Gate Desk", short: "Gate", icon: DoorOpen },
       { href: "/admin/employees", label: "Employees", icon: Users },
       { href: "/admin/attendance", label: "Attendance", short: "Attend.", icon: CalendarCheck },
+      { href: "/admin/payroll", label: "Payroll", icon: IndianRupee, badge: "payroll" },
+      { href: "/admin/sheets", label: "Sheets & Export", short: "Sheets", icon: FileSpreadsheet },
     ],
   };
   const production: Group = {
@@ -80,28 +80,20 @@ function navFor(role: AppRole): Section[] {
     ],
   };
   const orders: Item = { href: "/orders", label: "Orders", icon: Package, badge: "orders" };
-  /** Products & Inventory: the product master first, then stock. Admin / CEO also add, import and adjust. */
-  const inventory = (manage: boolean): Group => ({
+  /** Products & Inventory: the product master first, then stock. Adding and importing are buttons on Products. */
+  const inventory: Group = {
     id: "inventory",
     label: "Products & Inventory",
     short: "Products",
     icon: Boxes,
     items: [
-      { href: "/inventory/products", label: "All Products", short: "Products", icon: PackageSearch, except: ["/inventory/products/new"] },
-      ...(manage ? [{ href: "/inventory/products/new", label: "Add Product", short: "Add", icon: PackagePlus }] : []),
+      { href: "/inventory/products", label: "Products", icon: PackageSearch, also: ["/inventory/import"] },
       { href: "/inventory/categories", label: "Categories", icon: Layers },
-      ...(manage ? [{ href: "/inventory/import", label: "Import Products", short: "Import", icon: FileUp }] : []),
       { href: "/inventory/stock", label: "Stock Levels", short: "Stock", icon: Warehouse, badge: "lowStock" },
-      { href: "/inventory/movements", label: "Stock Movements", short: "Moves", icon: ArrowLeftRight },
-    ],
-  });
-  const accounts: Group = {
-    id: "accounts",
-    label: "Accounts",
-    icon: Wallet,
-    items: [
-      { href: "/admin/payroll", label: "Payroll", icon: IndianRupee, badge: "payroll" },
-      { href: "/admin/sheets", label: "Sheets & Export", short: "Sheets", icon: FileSpreadsheet },
+      { href: "/inventory/movements", label: "Stock History", short: "History", icon: ArrowLeftRight },
+      { href: "/inventory/rejected", label: "Rejected Stock", short: "Rejected", icon: PackageX },
+      { href: "/inventory/reorder", label: "To Reorder", short: "Reorder", icon: ShoppingCart },
+      { href: "/inventory/no-movement", label: "No Movement – 60 Days", short: "No move", icon: Hourglass },
     ],
   };
   const system = (items: Item[]): Group => ({ id: "system", label: "System", icon: Settings, items });
@@ -116,25 +108,30 @@ function navFor(role: AppRole): Section[] {
           { href: "/ceo/approvals", label: "Approvals", icon: BadgeCheck, badge: "approvals" },
         ],
       },
-      { title: "Operations", items: [hr, production, orders, inventory(true), accounts] },
+      { title: "Operations", items: [hr, production, orders, inventory] },
       { items: [system([{ href: "/ceo/users", label: "Users & roles", short: "Users", icon: UserCog }, guards, activity])] },
     ];
   if (role === "admin")
     return [
       { items: [{ href: "/admin", label: "Overview", icon: LayoutDashboard, exact: true }] },
-      { title: "Operations", items: [hr, production, orders, inventory(true), accounts] },
+      { title: "Operations", items: [hr, production, orders, inventory] },
       { items: [system([guards, activity])] },
     ];
+  // Supervisor: the same order and group names as Admin, with only their pages.
+  const pick = (hrefs: string[]) => inventory.items.filter((i) => hrefs.includes(i.href));
   return [
     {
       items: [
-        { href: "/supervisor", label: "Work allotment", short: "Work", icon: ClipboardCheck, exact: true },
-        { href: "/supervisor/theka", label: "Theka work", short: "Theka", icon: Hammer },
-        { href: "/orders", label: "Orders", icon: Package, badge: "orders" },
-        { href: "/inventory/products", label: "Products", icon: PackageSearch },
-        { href: "/inventory/stock", label: "Stock Levels", short: "Stock", icon: Warehouse, badge: "lowStock" },
-        { href: "/inventory/movements", label: "Stock IN / OUT", short: "IN/OUT", icon: ArrowLeftRight },
-        { href: "/supervisor/attendance", label: "Attendance", short: "Attend.", icon: ClipboardList },
+        { href: "/supervisor/attendance", label: "Build attendance", short: "Attend.", icon: CalendarCheck, also: ["/supervisor/employees"] },
+        {
+          ...production,
+          items: [
+            { href: "/supervisor", label: "Work allotment", short: "Work", icon: ClipboardCheck, exact: true },
+            { href: "/supervisor/theka", label: "Theka work", short: "Theka", icon: Hammer },
+          ],
+        },
+        orders,
+        { ...inventory, items: pick(["/inventory/products", "/inventory/stock", "/inventory/movements", "/inventory/rejected"]) },
       ],
     },
   ];
@@ -212,6 +209,7 @@ export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUs
   }, [open]);
 
   const isActive = (i: Item) =>
+    i.also?.some((x) => path === x || path.startsWith(x + "/")) ||
     !i.except?.some((x) => path === x || path.startsWith(x + "/")) && (i.exact ? path === i.href : path === i.href || path.startsWith(i.href + "/"));
   const groupActive = (g: Group) => g.items.some(isActive);
   const groups = sections.flatMap((s) => s.items.filter(isGroup));

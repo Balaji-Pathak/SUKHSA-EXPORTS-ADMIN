@@ -1,6 +1,6 @@
 import { withAuth, parse, readJson } from "@/lib/api/http";
 import { STOCK_EDIT_ROLES } from "@/lib/access";
-import { deleteMovement, movementPatch, updateMovement } from "@/lib/services/inventory";
+import { cancelInput, cancelMovement, movementPatch, updateMovement } from "@/lib/services/inventory";
 
 export const dynamic = "force-dynamic";
 
@@ -9,8 +9,8 @@ export const PATCH = withAuth<{ id: string }>(STOCK_EDIT_ROLES, async (req, { pa
   movement: await updateMovement(params.id, parse(movementPatch, await readJson(req)), actor),
 }));
 
-/** DELETE /api/v1/inventory/movements/:id  (undoes its effect on the stock) */
-export const DELETE = withAuth<{ id: string }>(STOCK_EDIT_ROLES, async (_req, { params }, actor) => {
-  await deleteMovement(params.id, actor);
+/** DELETE /api/v1/inventory/movements/:id  { reason? }  cancels it: undoes its effect on the stock, keeps it in the history */
+export const DELETE = withAuth<{ id: string }>(STOCK_EDIT_ROLES, async (req, { params }, actor) => {
+  await cancelMovement(params.id, parse(cancelInput, await req.json().catch(() => ({}))), actor);
   return { ok: true };
 });

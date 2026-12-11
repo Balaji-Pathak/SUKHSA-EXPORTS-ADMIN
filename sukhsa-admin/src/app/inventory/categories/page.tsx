@@ -18,7 +18,7 @@ export default async function CategoriesPage() {
     <div className="animate-rise">
       <PageHeader
         title="Categories"
-        subtitle="Each product belongs to one category. Categories are the tabs on All Products, and each one says whether its products keep stock."
+        subtitle="Each product belongs to one category. The category decides whether stock is tracked."
         actions={canManage ? <CategoryDialog /> : undefined}
       />
       <Card>
@@ -32,7 +32,7 @@ export default async function CategoriesPage() {
               <thead>
                 <tr>
                   <th className={table.th}>Category</th>
-                  <th className={table.th}>Stock</th>
+                  <th className={table.th}>Stock tracking</th>
                   <th className={table.thNum}>Products</th>
                   <th className={table.th}>Status</th>
                   {canManage && <th className={table.th} aria-label="Actions" />}
@@ -48,13 +48,13 @@ export default async function CategoriesPage() {
                       {c.description && <div className="max-w-md truncate text-xs font-normal text-ink-faint">{c.description}</div>}
                     </td>
                     <td className={table.td}>
-                      {c.tracksStock ? <Badge tone="green">Keeps stock</Badge> : <Badge>No stock</Badge>}
+                      {c.tracksStock ? <Badge tone="green">Tracked</Badge> : <Badge>Not tracked</Badge>}
                     </td>
                     <td className={table.num}>
                       {c.activeProducts}
-                      {c.products !== c.activeProducts && <span className="text-ink-faint"> (+{c.products - c.activeProducts} off)</span>}
+                      {c.products !== c.activeProducts && <span className="text-ink-faint"> (+{c.products - c.activeProducts} inactive)</span>}
                     </td>
-                    <td className={table.td}>{c.active ? <Badge tone="green">Active</Badge> : <Badge>Off</Badge>}</td>
+                    <td className={table.td}>{c.active ? <Badge tone="green">Active</Badge> : <Badge>Inactive</Badge>}</td>
                     {canManage && (
                       <td className={`${table.td} text-right`}>
                         <span className="inline-flex items-center gap-1">

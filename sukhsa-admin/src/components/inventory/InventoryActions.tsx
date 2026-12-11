@@ -24,15 +24,15 @@ function useSetParam() {
   };
 }
 
-/** A select that updates one query parameter. `compact` = small, for a table's filter row. */
-export function FilterSelect({ name, value, options, label, compact = false }: { name: string; value: string; options: { value: string; label: string }[]; label: string; compact?: boolean }) {
+/** A select that updates one query parameter. `compact` = small, for a table's filter row; `full` = as wide as its place. */
+export function FilterSelect({ name, value, options, label, compact = false, full = false }: { name: string; value: string; options: { value: string; label: string }[]; label: string; compact?: boolean; full?: boolean }) {
   const setParam = useSetParam();
   return (
     <select
       aria-label={label}
       value={value}
       onChange={(e) => setParam(name, e.target.value)}
-      className={compact ? `${field.input} w-full min-w-0 px-2 py-1.5 text-xs font-normal ${value ? "border-brand" : ""}` : `${field.input} w-auto py-2`}
+      className={compact ? `${field.input} w-full min-w-0 px-2 py-1.5 text-xs font-normal ${value ? "border-brand" : ""}` : `${field.input} ${full ? "" : "w-auto py-2"}`}
     >
       {options.map((o) => (
         <option key={o.value} value={o.value}>
@@ -92,10 +92,10 @@ export function CategoryDialog({ category }: { category?: CategoryRow }) {
           <label className="block">
             <span className={field.label}>Stock</span>
             <select name="tracksStock" required defaultValue={category && !category.tracksStock ? "0" : "1"} className={field.input}>
-              <option value="1">Keeps stock (goods: raw material, paint, finished goods …)</option>
-              <option value="0">No stock (services, charges, deposits …)</option>
+              <option value="1">Track stock (goods: raw material, paint, finished goods …)</option>
+              <option value="0">Don&apos;t track stock (services, charges, deposits …)</option>
             </select>
-            {editing && category!.products > 0 && <span className={field.hint}>Applies to all {category!.products} product(s) in it. Switching to No stock needs their stock at 0.</span>}
+            {editing && category!.products > 0 && <span className={field.hint}>Applies to all {category!.products} product(s) in it. To stop tracking, their stock must be 0.</span>}
           </label>
           <label className="block">
             <span className={field.label}>Description (optional)</span>
@@ -133,10 +133,10 @@ export function CategoryActions({ category }: { category: CategoryRow }) {
         type="button"
         disabled={pending}
         className={btn.ghost}
-        onClick={() => run(() => api(`/api/v1/inventory/categories/${category._id}`, { method: "PATCH", body: { active: !category.active } }), category.active ? "Category switched off" : "Category switched on")}
+        onClick={() => run(() => api(`/api/v1/inventory/categories/${category._id}`, { method: "PATCH", body: { active: !category.active } }), category.active ? "Category deactivated" : "Category activated")}
         title={category.active ? "Hide it when adding products" : "Use it again"}
       >
-        <Power className="size-3.5" /> {category.active ? "Switch off" : "Switch on"}
+        <Power className="size-3.5" /> {category.active ? "Deactivate" : "Activate"}
       </button>
       {category.products === 0 && (
         <button
@@ -171,7 +171,7 @@ export function ProductStatusActions({ id, name, active, canDelete }: { id: stri
           start(async () => {
             try {
               await api(`/api/v1/inventory/products/${id}`, { method: "PATCH", body: { active: !active } });
-              toast(active ? `${name} switched off` : `${name} switched on`);
+              toast(active ? `${name} deactivated` : `${name} activated`);
               router.refresh();
             } catch (e) {
               toast((e as Error).message, "error");
@@ -179,7 +179,7 @@ export function ProductStatusActions({ id, name, active, canDelete }: { id: stri
           })
         }
       >
-        <Power className="size-4" /> {active ? "Switch off" : "Switch on"}
+        <Power className="size-4" /> {active ? "Deactivate" : "Activate"}
       </button>
       {canDelete && (
         <button

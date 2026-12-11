@@ -59,13 +59,73 @@ export function stockForCategoryName(name: string): boolean {
 }
 
 /**
- * Stock movements: IN adds to a product's stock (received, produced), OUT takes it away (dispatched, used).
+ * Stock movements: IN adds to a product's stock (received, produced), OUT takes it away (dispatched, used),
+ * REJECTED records bad goods (see stockEffect).
  * Plain quantities; the product's UOM is only shown as a label. (Purchase / production / BOM entries can be
  * added later as their own documents that post IN / OUT movements.)
  */
-export const MOVEMENT_KINDS = ["in", "out"] as const;
+export const MOVEMENT_KINDS = ["in", "out", "rejected"] as const;
 export type MovementKind = (typeof MOVEMENT_KINDS)[number];
-export const MOVEMENT_LABEL: Record<MovementKind, string> = { in: "IN", out: "OUT" };
+/** When goods were rejected: "in" = coming in (on arrival), "out" = going out (already in our stock). */
+export type StockDirection = "in" | "out";
+export const MOVEMENT_LABEL: Record<MovementKind, string> = { in: "IN", out: "OUT", rejected: "Rejected" };
+/** The two kinds of rejection, in plain words. */
+export const REJECTED_WHEN: Record<StockDirection, string> = { in: "Coming IN", out: "Going OUT" };
+export const movementLabel = (m: { kind: MovementKind; direction?: StockDirection | null }) => (m.kind === "rejected" && m.direction ? `Rejected · ${REJECTED_WHEN[m.direction]}` : MOVEMENT_LABEL[m.kind]);
+
+/**
+ * What one entry does to the available (usable) stock. The whole system uses only this rule:
+ *   IN            + qty
+ *   OUT           − qty
+ *   Rejected IN   0      bad on arrival: never became usable stock
+ *   Rejected OUT  − qty  bad goods found in our stock: taken off the usable stock
+ * So a rejection can never increase the available stock.
+ */
+export function stockEffect(m: { kind: MovementKind; direction?: StockDirection | null; qty: number }): number {
+  if (m.kind === "in") return m.qty;
+  if (m.kind === "out") return -m.qty;
+  return m.direction === "out" ? -m.qty : 0;
+}
+
+export const REJECT_REASONS = ["Damaged", "Defective / poor quality", "Wrong size or specification", "Wrong item", "Rusted / expired", "Other"] as const;
+
+/** A product with no IN / OUT for this many days is "not moving". */
+export const IDLE_DAYS = 60;
+
+// ---------- stock levels (set per product; all optional) ----------
+
+export interface StockLevels {
+  /** Stock we want to have at least */
+  minStock: number | null;
+  /** Stock we want to have at most */
+  maxStock: number | null;
+  /** Below this the product needs attention now */
+  criticalStock: number | null;
+  /** Average days from placing a purchase order to receiving it */
+  leadTimeDays: number | null;
+}
+export const LEVEL_KEYS = ["minStock", "maxStock", "criticalStock", "leadTimeDays"] as const;
+export const NO_LEVELS: StockLevels = { minStock: null, maxStock: null, criticalStock: null, leadTimeDays: null };
+
+/** Levels must make sense together: critical ≤ minimum ≤ maximum. null = fine. */
+export function levelsProblem({ minStock, maxStock, criticalStock }: Pick<StockLevels, "minStock" | "maxStock" | "criticalStock">): string | null {
+  if (criticalStock !== null && minStock !== null && criticalStock > minStock) return "Critical stock level can't be more than the minimum stock level";
+  if (minStock !== null && maxStock !== null && minStock > maxStock) return "Minimum stock level can't be more than the maximum stock level";
+  if (criticalStock !== null && maxStock !== null && criticalStock > maxStock) return "Critical stock level can't be more than the maximum stock level";
+  return null;
+}
+
+export type StockStatus = "critical" | "out" | "low" | "over" | "ok" | "unset";
+export const STOCK_STATUS_LABEL: Record<StockStatus, string> = { critical: "Critical", out: "Out of stock", low: "Below minimum", over: "Above maximum", ok: "Healthy", unset: "Levels not set" };
+
+/** The one most important thing to say about a product's stock. (Database filters with the same rules: stock-filters.ts.) */
+export function stockStatus(p: { stockQty: number } & Pick<StockLevels, "minStock" | "maxStock" | "criticalStock">): StockStatus {
+  if (p.criticalStock !== null && p.stockQty < p.criticalStock) return "critical";
+  if (p.stockQty <= 0) return "out";
+  if (p.minStock !== null && p.stockQty < p.minStock) return "low";
+  if (p.maxStock !== null && p.stockQty > p.maxStock) return "over";
+  return p.minStock === null && p.maxStock === null && p.criticalStock === null ? "unset" : "ok";
+}
 
 /** Quantities: up to 3 decimals. */
 export const roundQty = (n: number) => Math.round(n * 1000) / 1000;

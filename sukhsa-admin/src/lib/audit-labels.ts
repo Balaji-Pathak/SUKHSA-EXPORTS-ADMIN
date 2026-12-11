@@ -41,6 +41,8 @@ export const ACTION_LABEL: Record<string, string> = {
   "stock.in": "Stock IN",
   "stock.out": "Stock OUT",
   "stock.update": "Edited a stock entry",
+  "stock.reject": "Recorded rejected stock",
+  "stock.cancel": "Cancelled a stock entry",
   "stock.delete": "Deleted a stock entry",
   "work.assign": "Allotted work",
   "work.done": "Marked work done",

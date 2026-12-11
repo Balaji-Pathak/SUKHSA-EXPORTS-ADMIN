@@ -1,15 +1,18 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ArrowLeftRight, Boxes, CheckCircle2, IndianRupee, Warehouse } from "lucide-react";
+import { ArrowLeft, Boxes, CheckCircle2, History, IndianRupee, Warehouse } from "lucide-react";
 import { requireRole } from "@/lib/session";
 import { INVENTORY_MANAGE_ROLES, INVENTORY_ROLES, STOCK_EDIT_ROLES } from "@/lib/access";
 import { ApiError } from "@/lib/api/errors";
-import { getProduct, listCategories, listMovements, productView } from "@/lib/services/inventory";
+import { getProduct, listCategories, listMovements, productView, rejectedTotal } from "@/lib/services/inventory";
 import { fmtQty } from "@/lib/inventory/catalog";
+import { todayIST } from "@/lib/dates";
 import { Badge, Card, CardHeader, EmptyState, PageHeader, StatCard, table } from "@/components/ui/ui";
 import { EditProductButton } from "@/components/inventory/ProductForm";
 import { ProductStatusActions } from "@/components/inventory/InventoryActions";
+import { OrderCheck } from "@/components/inventory/OrderCheck";
+import { EntryBadge, StockChange, StockStatusBadge } from "@/components/inventory/StockUi";
 import { MovementActions, StockEntryButton } from "@/components/inventory/StockEntry";
 import { pageTitle } from "@/lib/company";
 
@@ -32,17 +35,18 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
   }
   const p = productView(doc);
   const stocked = p.tracksStock;
-  const [categories, moves] = await Promise.all([listCategories(), stocked ? listMovements({ productId: id, perPage: 20 }) : null]);
-  const low = stocked && p.reorderLevel !== null && p.stockQty <= p.reorderLevel;
+  const [categories, moves, rejected] = await Promise.all([listCategories(), stocked ? listMovements({ productId: id, perPage: 20 }) : null, stocked ? rejectedTotal(id) : 0]);
+  const critical = stocked && p.criticalStock !== null && p.stockQty < p.criticalStock;
+  const level = (v: number | null, unit = p.uom as string) => (v === null ? <span className="font-medium text-ink-faint">Not set</span> : `${fmtQty(v)} ${unit}`);
 
   return (
     <div className="animate-rise">
       <Link href="/inventory/products" className="mb-3 inline-flex items-center gap-1.5 text-sm font-semibold text-ink-soft hover:text-ink">
-        <ArrowLeft className="size-4" /> All Products
+        <ArrowLeft className="size-4" /> Products
       </Link>
       {sp.added && (
         <div className="mb-4 flex items-center gap-2 rounded-xl bg-brand-soft px-4 py-3 text-sm font-semibold text-brand">
-          <CheckCircle2 className="size-4" /> Product added as {p.code}.{stocked && canStock ? " Record its stock with IN / OUT." : ""}
+          <CheckCircle2 className="size-4" /> Product added as {p.code}.{stocked && canStock ? " Now record its stock." : ""}
         </div>
       )}
       <PageHeader
@@ -50,8 +54,9 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
         subtitle={
           <span className="flex flex-wrap items-center gap-2">
             <span className="tabular-nums">{p.code}</span>·<span>{p.categoryName}</span>
-            {!stocked && <Badge>No stock</Badge>}
-            {p.active ? <Badge tone="green">Active</Badge> : <Badge>Switched off</Badge>}
+            {!stocked && <Badge>Stock not tracked</Badge>}
+            {stocked && <StockStatusBadge p={p} />}
+            {!p.active && <Badge>Inactive</Badge>}
           </span>
         }
         actions={
@@ -68,14 +73,42 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
       <div className="grid gap-4 sm:grid-cols-3">
         <StatCard
           icon={Warehouse}
-          label="In stock"
-          tone={low ? "red" : "brand"}
-          value={stocked ? fmtQty(p.stockQty) : "—"}
-          hint={stocked ? (p.reorderLevel !== null ? `${low ? "Low: " : ""}reorder at ${fmtQty(p.reorderLevel)}` : "No reorder level set") : "Services and non-inventory items keep no stock"}
+          label="Available stock"
+          tone={critical ? "red" : "brand"}
+          value={stocked ? `${fmtQty(p.stockQty)} ${p.uom}` : "—"}
+          hint={stocked ? (rejected ? `Usable pieces only · ${fmtQty(rejected)} rejected so far` : "Usable pieces only") : "Stock is not tracked for this category"}
         />
         <StatCard icon={IndianRupee} label="Sale price" tone="accent" value={p.salePrice ? rupees(p.salePrice) : "₹0"} hint={p.salePrice ? undefined : "Not set yet"} />
         <StatCard icon={Boxes} label="Stock value (at sale price)" tone="ink" value={stocked ? rupees(Math.round(p.stockQty * p.salePrice)) : "—"} />
       </div>
+
+      {stocked && (
+        <Card className="mt-6 overflow-hidden">
+          <CardHeader title="Stock levels" />
+          <dl className="grid grid-cols-2 gap-px bg-line lg:grid-cols-4">
+            {(
+              [
+                ["Critical", level(p.criticalStock)],
+                ["Minimum", level(p.minStock)],
+                ["Maximum", level(p.maxStock)],
+                ["Lead time", level(p.leadTimeDays, p.leadTimeDays === 1 ? "day" : "days")],
+              ] as const
+            ).map(([k, v]) => (
+              <div key={k} className="bg-surface px-5 py-4">
+                <dt className="text-xs text-ink-faint">{k}</dt>
+                <dd className="mt-1 font-bold text-ink tabular-nums">{v}</dd>
+              </div>
+            ))}
+          </dl>
+        </Card>
+      )}
+
+      {stocked && canManage && p.active && (
+        <Card className="mt-6">
+          <CardHeader title="Can we supply an order?" />
+          <OrderCheck stockQty={p.stockQty} leadTimeDays={p.leadTimeDays} uom={p.uom} today={todayIST()} />
+        </Card>
+      )}
 
       {p.description && (
         <Card className="mt-6 p-5 text-sm text-ink-soft">
@@ -87,7 +120,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
       {stocked && (
         <Card className="mt-6">
           <CardHeader
-            title="Stock movements"
+            title="Stock history"
             action={
               moves && moves.total > 20 ? (
                 <Link href={`/inventory/movements?productId=${p._id}`} className="text-xs font-semibold text-brand hover:underline">
@@ -97,18 +130,19 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
             }
           />
           {!moves?.rows.length ? (
-            <EmptyState icon={ArrowLeftRight} title="No stock changes yet">
-              {canStock ? "Use Record IN / OUT to add or take out stock." : "Every IN and OUT shows here once it is recorded."}
+            <EmptyState icon={History} title="No stock entries yet">
+              {canStock ? "Use Record stock to add the first one." : "Entries show here once they are recorded."}
             </EmptyState>
           ) : (
             <div className={table.wrap}>
               <table className={table.table}>
                 <thead>
                   <tr>
-                    <th className={table.th}>When</th>
-                    <th className={table.th}>IN / OUT</th>
-                    <th className={table.thNum}>Qty</th>
-                    <th className={table.th}>By</th>
+                    <th className={table.th}>Date &amp; time</th>
+                    <th className={table.th}>Type</th>
+                    <th className={table.thNum}>Quantity</th>
+                    <th className={table.thNum}>Change in stock</th>
+                    <th className={table.th}>Recorded by</th>
                     {canStock && <th className={table.th} aria-label="Actions" />}
                   </tr>
                 </thead>
@@ -116,15 +150,13 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
                   {moves.rows.map((m) => (
                     <tr key={m._id} className={table.row}>
                       <td className={table.td}>{when(m.at)}</td>
-                      <td className={table.td}>{m.kind === "in" ? <Badge tone="green">IN</Badge> : <Badge tone="red">OUT</Badge>}</td>
-                      <td className={`${table.num} font-semibold ${m.kind === "out" ? "text-red-600!" : "text-brand!"}`}>
-                        {m.kind === "in" ? "+" : "−"}
-                        {fmtQty(m.qty)}
-                      </td>
+                      <td className={table.td}><EntryBadge m={m} />{m.reason && <div className="mt-0.5 text-xs text-ink-faint">{m.reason}</div>}</td>
+                      <td className={`${table.num} ${m.cancelled ? "line-through opacity-60" : ""}`}>{fmtQty(m.qty)}</td>
+                      <td className={table.num}><StockChange m={m} /></td>
                       <td className={table.td}>{m.by}</td>
                       {canStock && (
                         <td className={`${table.td} text-right`}>
-                          <MovementActions movement={m} stockNow={p.stockQty} />
+                          <MovementActions movement={m} stockNow={p.stockQty} canManage={canManage} />
                         </td>
                       )}
                     </tr>

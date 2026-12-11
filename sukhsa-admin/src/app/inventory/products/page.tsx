@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, ChevronRight, Download, FileUp, PackageSearch, Plus
 import { requireRole } from "@/lib/session";
 import { INVENTORY_MANAGE_ROLES, INVENTORY_ROLES } from "@/lib/access";
 import { listCategories, listProducts, productQueryFrom } from "@/lib/services/inventory";
-import { UOMS, fmtQty } from "@/lib/inventory/catalog";
+import { STOCK_STATUS_LABEL, UOMS, fmtQty, stockStatus } from "@/lib/inventory/catalog";
 import { Badge, Card, EmptyState, PageHeader, Pagination, btn, field, table } from "@/components/ui/ui";
 import type { ReactNode } from "react";
 import { EditProductButton } from "@/components/inventory/ProductForm";
@@ -71,12 +71,12 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
   return (
     <div className="animate-rise">
       <PageHeader
-        title="All Products"
+        title="Products"
         subtitle={`${list.total} ${onlyActive ? "active " : ""}product${list.total === 1 ? "" : "s"}${active ? " matching the filters" : ""}`}
         actions={
           <>
             <a href="/api/v1/inventory/export" className={btn.secondary}>
-              <Download className="size-4" /> Download list
+              <Download className="size-4" /> Export to Excel
             </a>
             {canManage && (
               <>
@@ -134,8 +134,8 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
                 <tr>
                   {head("Code", "code", <ColumnFilter title="Code" boxes={[{ param: "code", label: "Code contains", placeholder: "e.g. PRD-01" }]} />)}
                   {head("Product", "name", <ColumnFilter title="Product" boxes={[{ param: "name", label: "Name contains", placeholder: "e.g. pulley or 32x14" }]} />)}
-                  {head("Category", "category", <ColumnFilter title="Category" param="category" options={categories.map((c) => ({ value: c._id, label: c.active ? c.name : `${c.name} (off)` }))} />)}
-                  {head("UOM", "uom", <ColumnFilter title="UOM" param="uom" options={UOMS.map((u) => ({ value: u, label: u }))} />)}
+                  {head("Category", "category", <ColumnFilter title="Category" param="category" options={categories.map((c) => ({ value: c._id, label: c.active ? c.name : `${c.name} (inactive)` }))} />)}
+                  {head("Unit", "uom", <ColumnFilter title="Unit" param="uom" options={UOMS.map((u) => ({ value: u, label: u }))} />)}
                   {head(
                     "Sale price",
                     "price",
@@ -154,16 +154,18 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
                     true,
                   )}
                   {head(
-                    "Stock",
+                    "Available stock",
                     "stock",
                     <ColumnFilter
                       title="Stock"
                       param="stock"
                       options={[
                         { value: "in", label: "In stock" },
-                        { value: "zero", label: "Zero stock" },
-                        { value: "low", label: "Low stock" },
-                        { value: "none", label: "No stock kept" },
+                        { value: "critical", label: "Critical" },
+                        { value: "low", label: "Below minimum" },
+                        { value: "zero", label: "Out of stock" },
+                        { value: "over", label: "Above maximum" },
+                        { value: "none", label: "Stock not tracked" },
                       ]}
                     />,
                     true,
@@ -177,7 +179,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
                       defaults={["active"]}
                       options={[
                         { value: "active", label: "Active" },
-                        { value: "inactive", label: "Switched off" },
+                        { value: "inactive", label: "Inactive" },
                       ]}
                     />,
                   )}
@@ -193,7 +195,8 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
                   </tr>
                 )}
                 {list.rows.map((p) => {
-                  const low = p.tracksStock && p.reorderLevel !== null && p.stockQty <= p.reorderLevel;
+                  const status = stockStatus(p);
+                  const low = p.tracksStock && (status === "critical" || status === "low");
                   return (
                     <tr key={p._id} className={table.row}>
                       <td className={`${table.td} tabular-nums`}>{p.code}</td>
@@ -207,16 +210,16 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
                       <td className={table.num}>{p.salePrice ? `₹${p.salePrice.toLocaleString("en-IN", { maximumFractionDigits: 2 })}` : <span className="text-ink-faint">₹0</span>}</td>
                       <td className={table.num}>
                         {p.tracksStock ? (
-                          <span className={low ? "font-semibold text-red-600" : p.stockQty ? "" : "text-ink-faint"} title={low ? `At or below the reorder level (${p.reorderLevel})` : undefined}>
+                          <span className={low ? "font-semibold text-red-600" : p.stockQty ? "" : "text-ink-faint"} title={low ? STOCK_STATUS_LABEL[status] : undefined}>
                             {fmtQty(p.stockQty)}
                           </span>
                         ) : (
-                          <span className="text-ink-faint" title={`${p.categoryName} keeps no stock`}>
+                          <span className="text-ink-faint" title={`Stock is not tracked for ${p.categoryName}`}>
                             —
                           </span>
                         )}
                       </td>
-                      <td className={table.td}>{p.active ? <Badge tone="green">Active</Badge> : <Badge>Off</Badge>}</td>
+                      <td className={table.td}>{p.active ? <Badge tone="green">Active</Badge> : <Badge>Inactive</Badge>}</td>
                       <td className={`${table.td} text-right`}>
                         <span className="inline-flex items-center gap-1">
                           {canManage && <EditProductButton compact categories={catOptions} product={p} />}

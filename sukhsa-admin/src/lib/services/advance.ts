@@ -1,4 +1,5 @@
 import "server-only";
+import { ATTENDANCE_BUILD_ROLES } from "@/lib/access";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, INDEXES, type AdvancePayment, type AdvancePaymentLog } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
@@ -42,11 +43,11 @@ export async function advanceTotals(f: { months?: string[]; employeeId?: string 
 }
 
 /**
- * Set an employee's advance payment for a month (0 or null removes it). Admin / Super Admin only; not in a locked month.
+ * Set an employee's advance payment for a month (0 or null removes it). Admin, Super Admin or Supervisor; not in a locked month.
  * Returns true when something changed.
  */
 export async function setAdvance(employeeId: string, month: string, amount: number | null, actor: Actor): Promise<boolean> {
-  if (actor.role !== "admin" && actor.role !== "super_admin") throw new ApiError(403, "Only Admin or the Super Admin can change an advance payment");
+  if (!ATTENDANCE_BUILD_ROLES.includes(actor.role)) throw new ApiError(403, "Your role can't change an advance payment");
   if (amount !== null && (!Number.isInteger(amount) || amount < 0 || amount > MAX_ADVANCE)) throw new ApiError(400, `Advance payment must be whole rupees from 0 to ${MAX_ADVANCE}`);
   await assertMonthOpen(month);
   const c = await cols();

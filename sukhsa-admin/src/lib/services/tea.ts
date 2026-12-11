@@ -1,4 +1,5 @@
 import "server-only";
+import { ATTENDANCE_BUILD_ROLES } from "@/lib/access";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, INDEXES, type TeaExpense, type TeaExpenseLog } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
@@ -46,11 +47,11 @@ export async function teaTotals(f: { months?: string[]; employeeId?: string }) {
 }
 
 /**
- * Set an employee's tea cups for a month (0 or null removes it). Admin / Super Admin only; not in a locked month.
+ * Set an employee's tea cups for a month (0 or null removes it). Admin, Super Admin or Supervisor; not in a locked month.
  * Returns true when something changed.
  */
 export async function setTeaCups(employeeId: string, month: string, cups: number | null, actor: Actor): Promise<boolean> {
-  if (actor.role !== "admin" && actor.role !== "super_admin") throw new ApiError(403, "Only Admin or the Super Admin can change tea cups");
+  if (!ATTENDANCE_BUILD_ROLES.includes(actor.role)) throw new ApiError(403, "Your role can't change tea cups");
   if (cups !== null && (!Number.isInteger(cups) || cups < 0 || cups > 2000)) throw new ApiError(400, "Tea cups must be a whole number from 0 to 2000");
   await assertMonthOpen(month);
   const { db, tea, log } = await cols();

@@ -14,14 +14,14 @@ export default async function ImportProductsPage() {
   return (
     <div className="animate-rise">
       <Link href="/inventory/products" className="mb-3 inline-flex items-center gap-1.5 text-sm font-semibold text-ink-soft hover:text-ink">
-        <ArrowLeft className="size-4" /> All Products
+        <ArrowLeft className="size-4" /> Products
       </Link>
       <PageHeader
         title="Import Products"
         subtitle="Add new products and update existing ones from Excel. You see everything before it is saved."
         actions={
           <a href="/api/v1/inventory/export" className={btn.secondary}>
-            <Download className="size-4" /> Download current list
+            <Download className="size-4" /> Export to Excel
           </a>
         }
       />

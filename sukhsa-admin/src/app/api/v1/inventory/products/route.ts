@@ -4,11 +4,11 @@ import { createProduct, listProducts, productInput, productQueryFrom } from "@/l
 
 export const dynamic = "force-dynamic";
 
-/** GET /api/v1/inventory/products?q=&code=&name=&category=&uom=&price=set|unset&priceMin=&priceMax=&stock=in|zero|low|none&status=&sort=&dir=&page= */
+/** GET /api/v1/inventory/products?q=&code=&name=&category=&uom=&price=set|unset&priceMin=&priceMax=&stock=in|zero|critical|low|over|none&status=&sort=&dir=&page= */
 export const GET = withAuth(INVENTORY_ROLES, async (req) => {
   const p = searchParams(req);
   return listProducts({ ...productQueryFrom(p), perPage: Number(p.perPage) || 50 });
 });
 
-/** POST /api/v1/inventory/products  { name, categoryId, uom, salePrice, reorderLevel?, description? } */
+/** POST /api/v1/inventory/products  { name, categoryId, uom, salePrice, minStock?, maxStock?, criticalStock?, leadTimeDays?, description? } */
 export const POST = withAuth(INVENTORY_MANAGE_ROLES, async (req, _ctx, actor) => ({ product: await createProduct(parse(productInput, await readJson(req)), actor) }));

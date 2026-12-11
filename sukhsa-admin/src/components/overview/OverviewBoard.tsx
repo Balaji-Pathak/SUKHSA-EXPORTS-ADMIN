@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { AlarmClock, ArrowRight, BadgeCheck, CalendarX, ClipboardCheck, DoorOpen, IndianRupee, Package, TriangleAlert } from "lucide-react";
+import { AlarmClock, ArrowRight, BadgeCheck, CalendarX, ClipboardCheck, DoorOpen, IndianRupee, Package, PackageX, TriangleAlert } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { BusinessOverview } from "@/lib/services/business";
 import type { ceoOverview } from "@/lib/services/ceo";
@@ -18,7 +18,7 @@ const compact = (v: number) => (v >= 100000 ? `₹${(v / 100000).toFixed(2)} L` 
 
 /**
  * The overview (CEO and Admin): condensed, one screen, in the sidebar's order
- * (HR Management → Production → Orders → Accounts).
+ * (HR Management → Production → Orders → Payroll).
  *   1. One line saying how the day looks
  *   2. Needs attention: only what is wrong right now (hidden when nothing is)
  *   3. Four headline cards, one per area, each with one number, one line of context and a meter
@@ -26,7 +26,7 @@ const compact = (v: number) => (v >= 100000 ? `₹${(v / 100000).toFixed(2)} L` 
  * Details live on the pages themselves (drill down), not here.
  */
 export function OverviewBoard({ p, b, approvals, shortShifts = 0 }: { p: People; b: BusinessOverview; approvals: boolean; shortShifts?: number }) {
-  const { orders: o, production: w, products } = b;
+  const { orders: o, production: w, products, criticalStock: stock } = b;
   const inside = p.gate.inside + p.gate.paused;
   const pendingTotal = p.pending.reduce((s, r) => s + r.total, 0);
   const month = b.monthLabel.split(" ")[0];
@@ -44,6 +44,22 @@ export function OverviewBoard({ p, b, approvals, shortShifts = 0 }: { p: People;
   for (const r of p.pending)
     alerts.push({ href: `/admin/payroll?month=${r.month}`, icon: BadgeCheck, tone: "amber", text: <><b>{r.label}</b> payroll · {fmtRupees(r.total)} · {r.employees} staff {approvals ? "waits for your approval" : "waits for the CEO's approval"}</>, action: approvals ? "Review" : undefined });
   if (o.stats.overdue.orders) alerts.push({ href: "/orders/summary?view=overdue", icon: AlarmClock, tone: "red", text: <><b>{n(o.stats.overdue.orders)}</b> order(s) overdue · {n(o.stats.overdue.pcs)} pcs late</> });
+  if (stock.count)
+    alerts.push({
+      href: "/inventory/stock?status=critical",
+      icon: PackageX,
+      tone: "red",
+      text: (
+        <>
+          <b>{n(stock.count)}</b> product{stock.count === 1 ? "" : "s"} below critical stock
+          <span className="text-ink-faint">
+            {": "}
+            {stock.items.map((p) => `${p.name} (${n(p.stockQty)} left)`).join(", ")}
+            {stock.count > stock.items.length ? ` and ${n(stock.count - stock.items.length)} more` : ""}
+          </span>
+        </>
+      ),
+    });
   if (w.earlierOpen) alerts.push({ href: "/admin/work", icon: TriangleAlert, tone: "amber", text: <><b>{n(w.earlierOpen)}</b> work(s) from earlier days not done yet</> });
   if (p.openShifts) alerts.push({ href: "/admin/attendance?status=open", icon: TriangleAlert, tone: "red", text: <><b>{n(p.openShifts)}</b> earlier shift(s) have no Out time</> });
   if (shortShifts) alerts.push({ href: `/admin/attendance?month=${b.month}&status=short_shift`, icon: CalendarX, tone: "amber", text: <><b>{n(shortShifts)}</b> short shift(s) under 8 hours this month</> });
@@ -74,7 +90,7 @@ export function OverviewBoard({ p, b, approvals, shortShifts = 0 }: { p: People;
         <Kpi href="/gate" area="HR Management" icon={DoorOpen} value={n(inside)} label="inside now" hint={`of ${n(p.headcount.total)} active staff · ${n(p.gate.notIn)} not in`} meter={pct(inside, p.headcount.total)} />
         <Kpi href="/admin/work" area="Production" icon={ClipboardCheck} value={w.allotted ? `${pct(w.finished, w.allotted)}%` : "—"} label="pieces done today" hint={w.allotted ? `${n(w.finished)} of ${n(w.allotted)} pcs · ${n(w.works)} works` : w.works ? `${n(w.works)} works, no piece totals` : "No work allotted today"} meter={w.allotted ? pct(w.finished, w.allotted) : undefined} />
         <Kpi href="/orders" area="Orders" icon={Package} value={n(o.open)} label="open orders" hint={`${n(o.openPcs)} pcs to deliver · ${o.stats.overdue.orders ? `${n(o.stats.overdue.orders)} late` : "none late"}`} tone={o.stats.overdue.orders ? "red" : "brand"} />
-        <Kpi href={`/admin/payroll?month=${b.month}`} area="Accounts" icon={IndianRupee} value={compact(p.thisMonth.total)} label={`${month} payroll so far`} hint={<span className="inline-flex flex-wrap items-center gap-1.5">{n(p.thisMonth.hours)} h worked · <RunStatus status={p.thisMonth.status} /></span>} />
+        <Kpi href={`/admin/payroll?month=${b.month}`} area="HR Management" icon={IndianRupee} value={compact(p.thisMonth.total)} label={`${month} payroll so far`} hint={<span className="inline-flex flex-wrap items-center gap-1.5">{n(p.thisMonth.hours)} h worked · <RunStatus status={p.thisMonth.status} /></span>} />
       </div>
 
       {/* ---- 4. Just enough detail to act on, same order */}
@@ -172,7 +188,7 @@ export function OverviewBoard({ p, b, approvals, shortShifts = 0 }: { p: People;
           </Foot>
         </Panel>
 
-        <Panel title={`Accounts · ${b.monthLabel} so far`} href={`/admin/payroll?month=${b.month}`} link="Payroll">
+        <Panel title={`Payroll · ${b.monthLabel} so far`} href={`/admin/payroll?month=${b.month}`} link="Payroll">
           <div className="grid grid-cols-2 gap-2 px-5 py-4 sm:grid-cols-4">
             {[
               { l: "Payable", v: compact(p.thisMonth.total) },
@@ -192,7 +208,7 @@ export function OverviewBoard({ p, b, approvals, shortShifts = 0 }: { p: People;
           </Foot>
         </Panel>
 
-        <Panel title="Accounts · payroll, last 6 months" href="/admin/payroll" link="Payroll">
+        <Panel title="Payroll, last 6 months" href="/admin/payroll" link="Payroll">
           <div className="flex h-28 items-end gap-2 px-5 pb-2 pt-4" role="img" aria-label="Monthly payroll for the last 6 months">
             {(() => {
               const max = Math.max(1, ...p.trend.map((t) => t.total));

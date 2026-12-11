@@ -1,5 +1,5 @@
 import { withAuth, ApiError, searchParams } from "@/lib/api/http";
-import { ADMIN_ROLES } from "@/lib/access";
+import { STAFF_READ_ROLES } from "@/lib/access";
 import { isValidMonth } from "@/lib/dates";
 import { employeesTab, individualWorkbook, megaMonthTab, megaWorkbook, monthAttendanceWorkbook, netPayrollTab, netPayrollWorkbook, pfEsiTab, pfEsiWorkbook, tabToCsv } from "@/lib/sheets/layout";
 import { fileName, workbookToXlsx } from "@/lib/sheets/xlsx";
@@ -24,8 +24,10 @@ const download = (body: BodyInit, type: string, name: string) =>
  *   kind=attendance &month=YYYY-MM &category=permanent|temporary &format=xlsx|csv
  *                  Month attendance of one company list: every day (importable) + per-employee totals (xlsx)
  */
-export const GET = withAuth(ADMIN_ROLES, async (req) => {
+export const GET = withAuth(STAFF_READ_ROLES, async (req, _ctx, actor) => {
   const p = searchParams(req);
+  // Supervisors: one worker's attendance only. Payroll, PF / ESI and staff lists stay with Admin.
+  if (actor.role === "supervisor" && p.kind !== "employee") throw new ApiError(403, "Your role can't download this");
   const format = p.format === "csv" ? "csv" : "xlsx";
   const month = isValidMonth(p.month) ? p.month : undefined;
   const category = p.category === "permanent" || p.category === "temporary" ? p.category : undefined;

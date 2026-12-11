@@ -36,7 +36,14 @@ interface Props {
   /** Pre-selected employee; with a single employee the picker is hidden. */
   employeeId?: string;
   defaultMonth: string;
+  /** Whose pages to link to: "/admin" or "/supervisor". */
+  basePath?: string;
+  label?: string;
+  /** Smaller button, for a list */
+  compact?: boolean;
 }
+
+type EmployeeMonths = { theka?: { month: string; thekaMinutes: number }[]; thekaEntries?: { month: string; minutes: number; amount: number; entries: number }[]; tea?: { month: string; cups: number }[]; advances?: { month: string; amount: number }[] };
 
 const DAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -54,7 +61,7 @@ function blankRows(month: string, inTime: string, outTime: string): Row[] {
  * Fill attendance: enter or correct a whole month (past or current) for one employee at once,
  * with the same live payroll numbers the month will produce. Already-saved days are loaded for editing.
  */
-export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
+export function FillAttendance({ employees, employeeId, defaultMonth, basePath = "/admin", label = "Fill attendance", compact = false }: Props) {
   const router = useRouter();
   const single = employees.length === 1;
   const [open, setOpen] = useState(false);
@@ -92,7 +99,7 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
           api<{ attendance: { date: string; inTime: string; outTime: string | null; pausedSeconds: number }[] }>(
             `/api/v1/attendance?month=${m}&employeeId=${encodeURIComponent(id)}`,
           ),
-          api<{ theka?: { month: string; thekaMinutes: number }[]; thekaEntries?: { month: string; minutes: number; amount: number; entries: number }[]; tea?: { month: string; cups: number }[]; advances?: { month: string; amount: number }[] }>(
+          api<EmployeeMonths>(
             `/api/v1/employees/${encodeURIComponent(id)}`,
           ),
         ]);
@@ -223,9 +230,9 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
           if (employeeId) setEmpId(employeeId);
           setOpen(true);
         }}
-        className={btn.primary}
+        className={compact ? btn.ghost : btn.primary}
       >
-        <CalendarPlus className="size-4" /> Fill attendance
+        <CalendarPlus className="size-4" /> {label}
       </button>
       {done && <span className="text-sm font-medium text-brand">{done}</span>}
 
@@ -233,7 +240,7 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
         open={open}
         onClose={() => setOpen(false)}
         size="xl"
-        title={employee && single ? `Fill attendance · ${employee.name} (${employee.empCode})` : "Fill attendance"}
+        title={employee && single ? `${label} · ${employee.name} (${employee.empCode})` : label}
         subtitle="Enter or correct a whole month, and its Theka work. 8h+ Mon–Sat = 1 Present (P); overtime, short-day and Sunday hours make up Total Working Hours (H)."
       >
         {/* Who, which month, defaults */}
@@ -377,7 +384,7 @@ export function FillAttendance({ employees, employeeId, defaultMonth }: Props) {
               />
               h
               {monthEntries && (
-                <Link href={`/admin/theka?month=${month}&employee=${encodeURIComponent(empId)}`} className="text-xs font-medium text-brand hover:underline">
+                <Link href={`${basePath}/theka?month=${month}&employee=${encodeURIComponent(empId)}`} className="text-xs font-medium text-brand hover:underline">
                   from {monthEntries.entries} Theka entr{monthEntries.entries === 1 ? "y" : "ies"} · {fmtRupees(monthEntries.amount)} contract pay
                 </Link>
               )}

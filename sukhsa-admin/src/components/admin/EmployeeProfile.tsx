@@ -7,7 +7,7 @@ import { COMPANY } from "@/lib/company";
 import { fmtRate, fmtRupees, todayIST } from "@/lib/dates";
 import type { Employee } from "@/lib/schema";
 
-/** What anyone allowed to open an employee may see (supervisors included): no pay, PF / ESI or bank details. */
+/** The top of the card, for anyone allowed to open an employee (supervisors included): no PF / ESI or bank details. */
 export type ProfileBasics = Pick<Employee, "empCode" | "name" | "department" | "category" | "active" | "breakMinutes">;
 
 /** One number in the strip under the name. */
@@ -46,7 +46,7 @@ export function ProfileCard({ e, actions, facts, children }: { e: ProfileBasics;
         </div>
       </div>
 
-      <FactStrip facts={facts} />
+      {facts.length > 0 && <FactStrip facts={facts} />}
       {children}
     </Card>
   );

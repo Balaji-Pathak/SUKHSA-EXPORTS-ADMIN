@@ -5,6 +5,7 @@ import { progressOf } from "@/lib/work-progress";
 import { orderFigures } from "./orders";
 import { listModels } from "./product-models";
 import { listWork } from "./work";
+import { criticalStock } from "./inventory";
 import { thekaMonthSummary } from "./theka";
 
 /** Days counted for "most ordered products". */
@@ -18,12 +19,13 @@ export async function businessOverview() {
   const today = todayIST();
   const month = currentMonthIST();
   const since = shiftDate(today, -(PRODUCT_DAYS - 1));
-  const [orders, models, work, earlierOpen, theka] = await Promise.all([
+  const [orders, models, work, earlierOpen, theka, critical] = await Promise.all([
     orderFigures(),
     listModels(),
     listWork({ date: today, limit: 5000 }),
     listWork({ to: shiftDate(today, -1), status: "planned", limit: 5000 }),
     thekaMonthSummary(month),
+    criticalStock(),
   ]);
 
   // ---- Orders
@@ -71,6 +73,7 @@ export async function businessOverview() {
       receivedThisMonth: { orders: receivedThisMonth.length, pcs: receivedThisMonth.reduce((s, o) => s + o.items.reduce((t, i) => t + i.quantity, 0), 0) },
       nextDeliveries,
     },
+    criticalStock: critical,
     products: {
       days: PRODUCT_DAYS,
       orderedPcs: recentItems.reduce((s, i) => s + i.quantity, 0),

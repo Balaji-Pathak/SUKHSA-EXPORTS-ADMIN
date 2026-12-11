@@ -142,7 +142,7 @@ export function buildSalarySlipPdf(s: SalarySlip, company: Company, logo?: PdfLo
   const gross = s.net + cuts;
   const roundOff = Math.round((gross - s.gross) * 100) / 100;
   if (roundOff) earn.push(["Round Off", roundOff]);
-  const cut: [string, number][] = [["Deductions on Leaves", 0], ["Deductions on Absent", 0], ["Deductions on TDS", 0], ["Deductions on Adv", s.advance], ["PF", s.pf], ["ESI", s.esi]];
+  const cut: [string, number][] = [["Deductions on Leaves", 0], ["Deductions on Absent", 0], ["Deductions on TDS", 0], ["Deductions on Advance", s.advance], ["PF", s.pf], ["ESI", s.esi]];
   if (s.tea) cut.push(["Tea Expense", s.tea]);
   for (let i = 0; i < 8; i++) {
     for (const [cell, label, edge, end] of [[earn[i], X, C1, MID], [cut[i], MID, C4, END]] as const) {

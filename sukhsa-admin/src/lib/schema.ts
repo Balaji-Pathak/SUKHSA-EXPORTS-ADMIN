@@ -65,8 +65,12 @@ export interface Product {
   uom: import("@/lib/inventory/catalog").Uom;
   /** Sale price per unit in ₹ (0 = not set yet) */
   salePrice: number;
-  /** Stock-keeping products only: warn when stock falls to this level */
-  reorderLevel?: number | null;
+  /** Stock-keeping products only, all optional (see StockLevels in inventory/catalog.ts): critical ≤ minimum ≤ maximum */
+  minStock?: number | null;
+  maxStock?: number | null;
+  criticalStock?: number | null;
+  /** Average days from ordering this product to receiving it */
+  leadTimeDays?: number | null;
   stockQty: number;
   description?: string | null;
   active: boolean;
@@ -77,9 +81,10 @@ export interface Product {
 }
 
 /**
- * One IN or OUT of a product's stock. qty is always positive; kind says the direction.
- * Product.stockQty is the running total: it changes in the same transaction as every movement
- * (create, edit, delete), so the two always agree.
+ * One entry in a product's stock history: IN, OUT or REJECTED. qty is always positive; stockEffect() in
+ * inventory/catalog.ts says what it does to the available stock.
+ * Product.stockQty is the running total: it changes in the same transaction as every entry (create, edit, cancel),
+ * so the two always agree. Entries are never deleted: a wrong one is cancelled (voided) and stays in the history.
  */
 export interface StockMovement {
   _id?: import("mongodb").ObjectId;
@@ -90,8 +95,18 @@ export interface StockMovement {
   uom: string;
   kind: import("@/lib/inventory/catalog").MovementKind;
   qty: number;
+  /** Rejected only: found on arrival ("in") or in our stock ("out") */
+  direction?: import("@/lib/inventory/catalog").StockDirection;
+  reason?: string;
+  remarks?: string | null;
+  /** Rejected only: the day it was rejected, YYYY-MM-DD (`at` is when it was recorded) */
+  date?: string;
   at: Date;
   by: { id: string; email: string; name?: string | null; role: string };
+  /** What it said before each edit, oldest first */
+  revisions?: { kind: import("@/lib/inventory/catalog").MovementKind; qty: number; at: Date; by: { id: string; email: string; name?: string | null } }[];
+  /** Cancelled: no longer counts, kept for the record */
+  voided?: { at: Date; by: { id: string; email: string; name?: string | null }; reason: string | null } | null;
   updatedAt?: Date | null;
   updatedBy?: { id: string; email: string; name?: string | null } | null;
 }
@@ -610,6 +625,7 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
   [COLLECTIONS.stockMovements]: [
     [{ productId: 1, at: -1 }, { name: "product_history" }],
     [{ at: -1 }, { name: "recent" }],
+    [{ kind: 1, at: -1 }, { name: "kind_recent" }],
     [{ "by.id": 1, at: -1 }, { name: "by_person" }],
   ],
   [COLLECTIONS.productModels]: [[{ code: 1 }, { unique: true, name: "code_unique" }], [{ size: 1, plate: 1 }, { name: "size_plate" }]],

@@ -7,7 +7,7 @@ import { logChange } from "@/lib/services/audit";
 import { readGrids, text, type Grid } from "@/lib/sheets/import";
 import type { SheetTab, Workbook } from "@/lib/sheets/layout";
 import { COMPANY } from "@/lib/company";
-import { categoryKey, cleanName, parseUom, productKey, stockForCategoryName, type Uom } from "./catalog";
+import { LEVEL_KEYS, NO_LEVELS, categoryKey, cleanName, levelsProblem, parseUom, productKey, stockForCategoryName, type StockLevels, type Uom } from "./catalog";
 
 /**
  * Product list import (Excel / CSV): the master product sheet, our own "Download list" export, or any sheet with a
@@ -23,6 +23,10 @@ const COLS = {
   category: ["mappedcategory", "category", "productcategory", "group"],
   uom: ["uom", "unit", "units", "unitofmeasurement", "unitofmeasure"],
   price: ["salepriceinr", "saleprice", "sellingprice", "price", "rate", "mrp"],
+  minStock: ["minimumstock", "minimumstocklevel", "minstock", "reorderlevel"],
+  maxStock: ["maximumstock", "maximumstocklevel", "maxstock"],
+  criticalStock: ["criticalstock", "criticalstocklevel"],
+  leadTimeDays: ["leadtimedays", "leadtime", "procurementleadtimedays", "averageprocurementleadtime", "averageprocurementleadtimedays"],
 } as const;
 type ColKey = keyof typeof COLS;
 
@@ -46,6 +50,8 @@ const toPrice = (v: unknown): number | null | "bad" => {
   return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : "bad";
 };
 
+const LEVEL_NAME: Record<keyof StockLevels, string> = { minStock: "Minimum stock", maxStock: "Maximum stock", criticalStock: "Critical stock", leadTimeDays: "Lead time (days)" };
+
 export interface ImportChange {
   field: string;
   from: string | number | null;
@@ -60,6 +66,8 @@ export interface ImportRow {
   tracksStock: boolean;
   uom: Uom;
   price: number;
+  /** Stock levels filled in on the sheet */
+  levels: Partial<StockLevels>;
   changes: ImportChange[];
 }
 export interface ProductImportPreview {
@@ -179,6 +187,26 @@ async function plan(buf: Buffer, file: string, updateExisting: boolean) {
       continue;
     }
 
+    // Stock levels: only for products that keep stock; a blank cell never clears a saved level.
+    const levels: Partial<StockLevels> = {};
+    let badLevel: string | null = null;
+    if (catStock ?? existing?.tracksStock) {
+      for (const k of LEVEL_KEYS) {
+        const v = toPrice(cell(k));
+        if (v === null) continue;
+        if (v === "bad" || (k === "leadTimeDays" && (!Number.isInteger(v) || v > 730))) {
+          badLevel = `${LEVEL_NAME[k]} "${text(cell(k))}" is not a valid number`;
+          break;
+        }
+        levels[k] = v;
+      }
+      badLevel ??= levelsProblem({ ...NO_LEVELS, ...Object.fromEntries(LEVEL_KEYS.map((k) => [k, levels[k] ?? existing?.[k] ?? null])) });
+    }
+    if (badLevel) {
+      issues.push({ row: rowNo, name, message: badLevel });
+      continue;
+    }
+
     if (!existing) {
       if (!catName || catStock === null) {
         issues.push({ row: rowNo, name, message: "New product without a category" });
@@ -188,7 +216,7 @@ async function plan(buf: Buffer, file: string, updateExisting: boolean) {
         issues.push({ row: rowNo, name, message: "New product without a unit (UOM)" });
         continue;
       }
-      out.push({ existing: null, categoryKey: catK, row: { row: rowNo, name, code: null, action: "new", category: catName, tracksStock: catStock, uom, price: price ?? 0, changes: [] } });
+      out.push({ existing: null, categoryKey: catK, row: { row: rowNo, name, code: null, action: "new", category: catName, tracksStock: catStock, uom, price: price ?? 0, levels, changes: [] } });
       continue;
     }
 
@@ -204,6 +232,7 @@ async function plan(buf: Buffer, file: string, updateExisting: boolean) {
     }
     if (uom && uom !== existing.uom) changes.push({ field: "Unit", from: existing.uom, to: uom });
     if (price !== null && price !== existing.salePrice) changes.push({ field: "Sale price", from: existing.salePrice, to: price });
+    for (const k of LEVEL_KEYS) if (levels[k] !== undefined && levels[k] !== (existing[k] ?? null)) changes.push({ field: LEVEL_NAME[k], from: existing[k] ?? null, to: levels[k]! });
     if (!changes.length) {
       unchanged++;
       continue;
@@ -211,7 +240,7 @@ async function plan(buf: Buffer, file: string, updateExisting: boolean) {
     out.push({
       existing,
       categoryKey: catName ? catK : categoryKey(existing.categoryName),
-      row: { row: rowNo, name, code: existing.code, action: "update", category: catName ?? existing.categoryName, tracksStock, uom: uom ?? existing.uom, price: price ?? existing.salePrice, changes },
+      row: { row: rowNo, name, code: existing.code, action: "update", category: catName ?? existing.categoryName, tracksStock, uom: uom ?? existing.uom, price: price ?? existing.salePrice, levels, changes },
     });
   }
 
@@ -277,7 +306,8 @@ export async function applyProductImport(buf: Buffer, file: string, actor: Actor
         tracksStock: cat.tracksStock,
         uom: p.row.uom,
         salePrice: p.row.price,
-        reorderLevel: null,
+        ...NO_LEVELS,
+        ...p.row.levels,
         stockQty: 0,
         description: null,
         active: true,
@@ -308,10 +338,11 @@ export async function applyProductImport(buf: Buffer, file: string, actor: Actor
     const set: Partial<Product> = { updatedAt: now };
     for (const ch of p.row.changes) {
       if (ch.field === "Name") Object.assign(set, { name: p.row.name, nameKey: productKey(p.row.name) });
-      if (ch.field === "Category" && cat) Object.assign(set, { categoryId: cat._id, categoryName: cat.name, tracksStock: cat.tracksStock, ...(cat.tracksStock ? {} : { reorderLevel: null }) });
+      if (ch.field === "Category" && cat) Object.assign(set, { categoryId: cat._id, categoryName: cat.name, tracksStock: cat.tracksStock, ...(cat.tracksStock ? {} : NO_LEVELS) });
       if (ch.field === "Unit") set.uom = p.row.uom;
       if (ch.field === "Sale price") set.salePrice = p.row.price;
     }
+    Object.assign(set, p.row.levels);
     try {
       // Guard: stock-dependent changes only if the stock is still what the preview saw.
       const r = await productsCol.updateOne({ _id: ex._id, stockQty: ex.stockQty }, { $set: set });
@@ -344,7 +375,7 @@ export async function productsWorkbook(): Promise<Workbook> {
     name: "Products",
     title: [
       `${COMPANY.name} · Product list`,
-      `${products.length} products · Edit Product Name, Category, UOM or Sale Price and upload it again (Products → Import). Rows are matched by Code.`,
+      `${products.length} products · Edit any column except Available Stock and Status, and upload it again (Products → Import). Rows are matched by Code.`,
     ],
     columns: [
       { header: "Code", kind: "text", width: 11 },
@@ -352,8 +383,11 @@ export async function productsWorkbook(): Promise<Workbook> {
       { header: "Category", kind: "text", width: 24 },
       { header: "UOM", kind: "text", width: 8 },
       { header: "Sale Price (INR)", kind: "money", width: 15 },
-      { header: "Stock", kind: "rate", width: 11 },
-      { header: "Reorder Level", kind: "rate", width: 13 },
+      { header: "Available Stock", kind: "rate", width: 13 },
+      { header: "Minimum Stock", kind: "rate", width: 13 },
+      { header: "Maximum Stock", kind: "rate", width: 13 },
+      { header: "Critical Stock", kind: "rate", width: 13 },
+      { header: "Lead Time (days)", kind: "int", width: 13 },
       { header: "Status", kind: "text", width: 10 },
     ],
     rows: products.map((p) => [
@@ -363,7 +397,10 @@ export async function productsWorkbook(): Promise<Workbook> {
       p.uom,
       p.salePrice,
       p.tracksStock ? p.stockQty : null,
-      p.reorderLevel ?? null,
+      p.minStock ?? null,
+      p.maxStock ?? null,
+      p.criticalStock ?? null,
+      p.leadTimeDays ?? null,
       p.active ? "Active" : "Off",
     ]),
     footer: [],

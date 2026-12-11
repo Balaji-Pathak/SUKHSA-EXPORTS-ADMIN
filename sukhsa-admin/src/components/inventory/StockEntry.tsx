@@ -2,12 +2,13 @@
 
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowDownToLine, ArrowUpFromLine, Pencil, Search, Trash2, X } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, Ban, PackageX, Pencil, Search, X } from "lucide-react";
 import { Modal, FormError } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
-import { confirmDialog, toast } from "@/components/ui/dialogs";
+import { promptDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
-import { INSUFFICIENT, fmtQty, qtyProblem, roundQty, type MovementKind } from "@/lib/inventory/catalog";
+import { todayIST } from "@/lib/dates";
+import { INSUFFICIENT, REJECT_REASONS, fmtQty, movementLabel, qtyProblem, roundQty, stockEffect, type MovementKind, type StockDirection } from "@/lib/inventory/catalog";
 
 /** A product you can record stock for (what the picker and the form need). */
 export interface StockPick {
@@ -19,17 +20,16 @@ export interface StockPick {
   categoryName?: string;
 }
 
-const signed = (kind: MovementKind, qty: number) => (kind === "in" ? qty : -qty);
 /** "32x14" also finds "32*14". */
 const loose = (s: string) => s.toUpperCase().replace(/[×*]/g, "X").replace(/\s+/g, " ").trim();
 
-// ---------- IN / OUT switch ----------
+// ---------- IN / OUT / Rejected switch ----------
 
-function KindSwitch({ kind, onChange, big = false }: { kind: MovementKind; onChange: (k: MovementKind) => void; big?: boolean }) {
+function KindSwitch({ kind, onChange, big = false, kinds = ["in", "out"] }: { kind: MovementKind; onChange: (k: MovementKind) => void; big?: boolean; kinds?: readonly MovementKind[] }) {
   const item = (k: MovementKind) => {
     const on = kind === k;
-    const Icon = k === "in" ? ArrowDownToLine : ArrowUpFromLine;
-    const tone = k === "in" ? "border-brand bg-brand text-on-brand" : "border-red-500 bg-red-500 text-white";
+    const Icon = k === "in" ? ArrowDownToLine : k === "out" ? ArrowUpFromLine : PackageX;
+    const tone = k === "in" ? "border-brand bg-brand text-on-brand" : k === "out" ? "border-red-500 bg-red-500 text-white" : "border-amber-600 bg-amber-600 text-white";
     return (
       <button
         key={k}
@@ -37,18 +37,17 @@ function KindSwitch({ kind, onChange, big = false }: { kind: MovementKind; onCha
         role="radio"
         aria-checked={on}
         onClick={() => onChange(k)}
-        className={`flex flex-1 items-center justify-center gap-2 rounded-xl border font-bold transition ${big ? "py-4 text-lg" : "py-2.5 text-sm"} ${
+        className={`flex flex-1 items-center justify-center gap-2 rounded-xl border font-bold transition ${big ? "py-4 text-base" : "py-2.5 text-sm"} ${
           on ? tone : "border-line bg-surface text-ink-soft hover:text-ink"
         }`}
       >
-        <Icon className={big ? "size-5" : "size-4"} /> {k === "in" ? "IN" : "OUT"}
+        <Icon className={big ? "size-5" : "size-4"} /> {movementLabel({ kind: k })}
       </button>
     );
   };
   return (
-    <div role="radiogroup" aria-label="IN or OUT" className="flex gap-2">
-      {item("in")}
-      {item("out")}
+    <div role="radiogroup" aria-label="Type of entry" className="flex gap-2">
+      {kinds.map(item)}
     </div>
   );
 }
@@ -74,7 +73,7 @@ function ProductPicker({ products, value, onChange, big }: { products: StockPick
         <div className="min-w-0">
           <div className="truncate font-semibold text-ink">{value.name}</div>
           <div className="text-xs text-ink-soft">
-            {value.code} · In stock: <b className="text-ink">{fmtQty(value.stockQty)}</b>
+            {value.code} · Available: <b className="text-ink">{fmtQty(value.stockQty)}</b>
           </div>
         </div>
         <button
@@ -149,13 +148,13 @@ function ProductPicker({ products, value, onChange, big }: { products: StockPick
 // ---------- quantity with the OUT check ----------
 
 /** `available` = stock that can still go out (null = no limit, e.g. IN). */
-function QtyField({ qty, setQty, available, big }: { qty: string; setQty: (v: string) => void; available: number | null; big?: boolean }) {
+function QtyField({ qty, setQty, available, big, label = "Quantity" }: { qty: string; setQty: (v: string) => void; available: number | null; big?: boolean; label?: string }) {
   const n = Number(qty);
   const short = qty !== "" && available !== null && Number.isFinite(n) && n > available;
   const bad = qty !== "" ? qtyProblem(n) : null;
   return (
     <label className="block">
-      <span className={field.label}>Quantity</span>
+      <span className={field.label}>{label}</span>
       <input
         value={qty}
         onChange={(e) => setQty(e.target.value)}
@@ -179,34 +178,50 @@ function QtyField({ qty, setQty, available, big }: { qty: string; setQty: (v: st
   );
 }
 
-// ---------- record IN / OUT ----------
+// ---------- record IN / OUT / Rejected ----------
+
+const KIND_HELP: Record<MovementKind, string> = {
+  in: "Good pieces received or made. Adds to the available stock.",
+  out: "Pieces sent out or used. Takes them off the available stock.",
+  rejected: "Bad pieces. Recorded separately, never counted as available stock.",
+};
 
 /**
- * Product + IN / OUT + quantity. Give `product` to fix the product (product page, Stock Levels row),
- * or `products` to pick one (guards, Stock Movements). OUT can't be more than the stock (the server checks it too).
+ * Type (IN / OUT / Rejected) + product + quantity; a rejection also needs a reason and a date.
+ * Give `product` to fix the product (product page, Stock Levels row), or `products` to pick one (guards, Stock History).
+ * Nothing can take the stock below 0 (the server checks it too).
  */
-export function StockEntryForm({ product, products = [], onDone, big = false }: { product?: StockPick; products?: StockPick[]; onDone?: () => void; big?: boolean }) {
+export function StockEntryForm({ product, products = [], onDone, big = false, initialKind = "in" }: { product?: StockPick; products?: StockPick[]; onDone?: () => void; big?: boolean; initialKind?: MovementKind }) {
   const router = useRouter();
   const [picked, setPicked] = useState<StockPick | null>(product ?? null);
-  const [kind, setKind] = useState<MovementKind>("in");
+  const [kind, setKind] = useState<MovementKind>(initialKind);
+  const [direction, setDirection] = useState<StockDirection>("in");
+  const [reason, setReason] = useState("");
+  const [otherReason, setOtherReason] = useState("");
+  const [date, setDate] = useState(todayIST());
+  const [remarks, setRemarks] = useState("");
   const [qty, setQty] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const p = product ?? picked;
   const n = Number(qty);
-  const available = kind === "out" && p ? p.stockQty : null;
-  const blocked = !p || qty === "" || !!qtyProblem(n) || (available !== null && n > available);
-  const after = p && qty !== "" && !qtyProblem(n) ? roundQty(p.stockQty + signed(kind, n)) : null;
+  const rejected = kind === "rejected";
+  const effect = stockEffect({ kind, direction, qty: n });
+  const available = p && effect < 0 ? p.stockQty : null;
+  const fullReason = (reason === "Other" ? otherReason : reason).trim();
+  const blocked = !p || (rejected && (fullReason.length < 3 || !date)) || qty === "" || !!qtyProblem(n) || (available !== null && n > available);
+  const after = p && qty !== "" && !qtyProblem(n) ? roundQty(p.stockQty + effect) : null;
 
   const submit = () => {
     if (!p || blocked) return;
     setError(null);
     start(async () => {
       try {
-        await api("/api/v1/inventory/movements", { body: { productId: p._id, kind, qty: n } });
-        toast(`${kind === "in" ? "IN" : "OUT"} ${fmtQty(n)} · ${p.name}`);
+        await api("/api/v1/inventory/movements", { body: { productId: p._id, kind, qty: n, ...(rejected ? { direction, reason: fullReason, date, remarks } : {}) } });
+        toast(`${movementLabel({ kind, direction })} ${fmtQty(n)} · ${p.name}`);
         setQty("");
-        if (!product) setPicked({ ...p, stockQty: roundQty(p.stockQty + signed(kind, n)) });
+        setRemarks("");
+        if (!product) setPicked({ ...p, stockQty: roundQty(p.stockQty + effect) });
         router.refresh();
         onDone?.();
       } catch (e) {
@@ -223,31 +238,90 @@ export function StockEntryForm({ product, products = [], onDone, big = false }: 
       }}
       className="space-y-4"
     >
-      <KindSwitch kind={kind} onChange={setKind} big={big} />
+      <div>
+        <KindSwitch kind={kind} onChange={setKind} big={big} kinds={["in", "out", "rejected"]} />
+        <p className="mt-2 text-xs text-ink-faint">{KIND_HELP[kind]}</p>
+      </div>
+      {rejected && (
+        <fieldset>
+          <legend className={field.label}>When were the pieces rejected?</legend>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {(
+              [
+                ["in", "Coming IN", "Bad when they reached us. Stock stays the same."],
+                ["out", "Going OUT", "Bad pieces from our stock. Stock goes down."],
+              ] as const
+            ).map(([v, title, help]) => (
+              <label key={v} className={`flex cursor-pointer gap-2.5 rounded-xl border p-3 transition ${direction === v ? "border-amber-600 bg-amber-500/10" : "border-line hover:border-ink-faint"}`}>
+                <input type="radio" name="direction" value={v} checked={direction === v} onChange={() => setDirection(v)} className="mt-0.5 accent-amber-600" />
+                <span>
+                  <span className="block text-sm font-semibold text-ink">{title}</span>
+                  <span className="block text-xs text-ink-soft">{help}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
       {!product && (
         <div>
           <span className={field.label}>Product</span>
           <ProductPicker products={products} value={picked} onChange={setPicked} big={big} />
         </div>
       )}
-      <QtyField qty={qty} setQty={setQty} available={available} big={big} />
+      <QtyField qty={qty} setQty={setQty} available={available} big={big} label={rejected ? "Rejected quantity" : "Quantity"} />
+      {rejected && (
+        <>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block">
+              <span className={field.label}>Reason</span>
+              <select value={reason} onChange={(e) => setReason(e.target.value)} required className={field.input}>
+                <option value="" disabled>
+                  Choose a reason
+                </option>
+                {REJECT_REASONS.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className={field.label}>Date</span>
+              <input type="date" value={date} max={todayIST()} onChange={(e) => setDate(e.target.value)} required className={field.input} />
+            </label>
+          </div>
+          {reason === "Other" && (
+            <label className="block">
+              <span className={field.label}>What was wrong?</span>
+              <input value={otherReason} onChange={(e) => setOtherReason(e.target.value)} required minLength={3} maxLength={120} className={field.input} />
+            </label>
+          )}
+          <label className="block">
+            <span className={field.label}>Remarks (optional)</span>
+            <textarea value={remarks} onChange={(e) => setRemarks(e.target.value)} rows={2} maxLength={500} className={field.input} />
+          </label>
+        </>
+      )}
       {p && after !== null && after >= 0 && (
         <p className="text-sm text-ink-soft">
-          Stock now {fmtQty(p.stockQty)} → after this <b className="text-ink">{fmtQty(after)}</b>
+          Available now {fmtQty(p.stockQty)} → after this <b className="text-ink">{fmtQty(after)}</b>
         </p>
       )}
       <FormError message={error} />
-      <button type="submit" disabled={pending || blocked} className={`${btn.primary} w-full ${big ? "py-3.5 text-base" : ""} ${kind === "out" ? "bg-red-500!" : ""}`}>
-        {pending ? "Saving…" : `Save ${kind === "in" ? "IN" : "OUT"}`}
+      <button type="submit" disabled={pending || blocked} className={`${btn.primary} w-full ${big ? "py-3.5 text-base" : ""} ${kind === "out" ? "bg-red-500!" : rejected ? "bg-amber-600! text-white!" : ""}`}>
+        {pending ? "Saving…" : rejected ? "Save rejected" : `Save ${movementLabel({ kind })}`}
       </button>
     </form>
   );
 }
 
 /** Button + dialog around StockEntryForm. */
-export function StockEntryButton({ product, products, compact = false }: { product?: StockPick; products?: StockPick[]; compact?: boolean }) {
+export function StockEntryButton({ product, products, compact = false, initialKind }: { product?: StockPick; products?: StockPick[]; compact?: boolean; initialKind?: MovementKind }) {
   const [open, setOpen] = useState(false);
   const [key, setKey] = useState(0);
+  const label = initialKind === "rejected" ? "Record rejected stock" : "Record stock";
+  const Icon = initialKind === "rejected" ? PackageX : ArrowDownToLine;
   return (
     <>
       <button
@@ -258,30 +332,32 @@ export function StockEntryButton({ product, products, compact = false }: { produ
         }}
         className={compact ? btn.ghost : product ? btn.secondary : btn.primary}
       >
-        <ArrowDownToLine className={compact ? "size-3.5" : "size-4"} /> {compact ? "IN / OUT" : "Record IN / OUT"}
+        <Icon className={compact ? "size-3.5" : "size-4"} /> {label}
       </button>
-      <Modal open={open} onClose={() => setOpen(false)} title={product ? `IN / OUT · ${product.name}` : "Record IN / OUT"} subtitle={product ? `In stock: ${fmtQty(product.stockQty)}` : "IN adds to the product's stock, OUT takes it away."}>
-        <StockEntryForm key={key} product={product} products={products} onDone={() => setOpen(false)} />
+      <Modal open={open} onClose={() => setOpen(false)} title={product ? `${label} · ${product.name}` : label} subtitle={product ? `Available: ${fmtQty(product.stockQty)} ${product.uom}` : undefined}>
+        <StockEntryForm key={key} initialKind={initialKind} product={product} products={products} onDone={() => setOpen(false)} />
       </Modal>
     </>
   );
 }
 
-// ---------- edit / delete an entry ----------
+// ---------- edit / cancel an entry ----------
 
 export interface MovementRow {
   _id: string;
   productName: string;
   uom: string;
   kind: MovementKind;
+  direction?: StockDirection | null;
+  cancelled?: unknown;
   qty: number;
 }
 
 /**
- * Edit (IN / OUT and quantity) or delete one entry. `stockNow` = the product's current stock: the form shows
+ * Edit (IN / OUT and quantity) or cancel one entry. A rejection can only be cancelled, by Admin (canManage). `stockNow` = the product's current stock: the form shows
  * what the stock becomes and stops a change that would take it below 0 (the server checks it too).
  */
-export function MovementActions({ movement: m, stockNow }: { movement: MovementRow; stockNow: number | null }) {
+export function MovementActions({ movement: m, stockNow, canManage = false }: { movement: MovementRow; stockNow: number | null; canManage?: boolean }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<MovementKind>(m.kind);
@@ -290,12 +366,13 @@ export function MovementActions({ movement: m, stockNow }: { movement: MovementR
   const [pending, start] = useTransition();
   const n = Number(qty);
   // Stock without this entry, then with the edited one.
-  const base = stockNow === null ? null : roundQty(stockNow - signed(m.kind, m.qty));
-  const after = base !== null && qty !== "" && !qtyProblem(n) ? roundQty(base + signed(kind, n)) : null;
+  const base = stockNow === null ? null : roundQty(stockNow - stockEffect(m));
+  const after = base !== null && qty !== "" && !qtyProblem(n) ? roundQty(base + stockEffect({ kind, qty: n })) : null;
   const available = kind === "out" && base !== null ? base : null;
   const changed = kind !== m.kind || n !== m.qty;
   const blocked = qty === "" || !!qtyProblem(n) || (after !== null && after < 0) || !changed;
-  const deleteLeaves = stockNow === null ? null : roundQty(stockNow - signed(m.kind, m.qty));
+  const rejected = m.kind === "rejected";
+  if (m.cancelled || (rejected && !canManage)) return null;
 
   const save = () =>
     start(async () => {
@@ -312,40 +389,45 @@ export function MovementActions({ movement: m, stockNow }: { movement: MovementR
 
   return (
     <span className="inline-flex items-center gap-1">
-      <button
-        type="button"
-        className={btn.ghost}
-        onClick={() => {
-          setKind(m.kind);
-          setQty(String(m.qty));
-          setError(null);
-          setOpen(true);
-        }}
-        aria-label={`Edit ${m.kind === "in" ? "IN" : "OUT"} ${m.qty} ${m.productName}`}
-      >
-        <Pencil className="size-3.5" /> Edit
-      </button>
+      {!rejected && (
+        <button
+          type="button"
+          className={btn.ghost}
+          onClick={() => {
+            setKind(m.kind);
+            setQty(String(m.qty));
+            setError(null);
+            setOpen(true);
+          }}
+          aria-label={`Edit ${movementLabel(m)} ${m.qty} ${m.productName}`}
+        >
+          <Pencil className="size-3.5" /> Edit
+        </button>
+      )}
       <button
         type="button"
         disabled={pending}
         className={`${btn.ghost} hover:text-red-600!`}
-        aria-label={`Delete ${m.kind === "in" ? "IN" : "OUT"} ${m.qty} ${m.productName}`}
+        aria-label={`Cancel ${movementLabel(m)} ${m.qty} ${m.productName}`}
         onClick={async () => {
-          if (deleteLeaves !== null && deleteLeaves < 0) {
-            toast(`Can't delete: ${m.productName} would go below 0 (only ${fmtQty(stockNow!)} left).`, "error");
+          if (base !== null && base < 0) {
+            toast(`Can't cancel: ${m.productName} would go below 0 (only ${fmtQty(stockNow!)} left).`, "error");
             return;
           }
-          const ok = await confirmDialog({
-            title: `Delete this ${m.kind === "in" ? "IN" : "OUT"}?`,
-            message: `${m.kind === "in" ? "IN" : "OUT"} ${fmtQty(m.qty)} · ${m.productName}.${deleteLeaves !== null ? ` Stock becomes ${fmtQty(deleteLeaves)}.` : ""}`,
-            confirmLabel: "Delete",
+          const why = await promptDialog({
+            title: "Cancel this entry?",
+            message: `${movementLabel(m)} ${fmtQty(m.qty)} · ${m.productName}.${base !== null ? ` Available stock becomes ${fmtQty(base)}.` : ""} It stays in the history, marked cancelled.`,
+            label: rejected ? "Reason" : "Reason (optional)",
+            required: rejected,
+            confirmLabel: "Cancel entry",
+            cancelLabel: "Keep it",
             tone: "danger",
           });
-          if (!ok) return;
+          if (why === null) return;
           start(async () => {
             try {
-              await api(`/api/v1/inventory/movements/${m._id}`, { method: "DELETE" });
-              toast("Entry deleted");
+              await api(`/api/v1/inventory/movements/${m._id}`, { method: "DELETE", body: { reason: why } });
+              toast("Entry cancelled");
               router.refresh();
             } catch (e) {
               toast((e as Error).message, "error");
@@ -353,7 +435,7 @@ export function MovementActions({ movement: m, stockNow }: { movement: MovementR
           });
         }}
       >
-        <Trash2 className="size-3.5" /> Delete
+        <Ban className="size-3.5" /> Cancel
       </button>
       <Modal open={open} onClose={() => setOpen(false)} title={`Edit entry · ${m.productName}`} subtitle="The product's stock changes by the difference.">
         <form
@@ -368,7 +450,7 @@ export function MovementActions({ movement: m, stockNow }: { movement: MovementR
           {after !== null && after < 0 && kind === "in" && <p className="text-sm font-semibold text-red-600">This would take the stock below 0.</p>}
           {after !== null && after >= 0 && stockNow !== null && (
             <p className="text-sm text-ink-soft">
-              Stock now {fmtQty(stockNow)} → after this <b className="text-ink">{fmtQty(after)}</b>
+              Available now {fmtQty(stockNow)} → after this <b className="text-ink">{fmtQty(after)}</b>
             </p>
           )}
           <FormError message={error} />

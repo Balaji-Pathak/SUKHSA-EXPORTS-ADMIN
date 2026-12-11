@@ -5,16 +5,22 @@ import { getClient, getDb } from "@/lib/mongodb";
 import { COLLECTIONS, INDEXES, type Product, type ProductCategory, type StockMovement } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { logChange } from "./audit";
-import { INSUFFICIENT, MOVEMENT_KINDS, UOMS, categoryKey, cleanName, fmtQty, productKey, qtyProblem, roundQty, type MovementKind, type Uom } from "@/lib/inventory/catalog";
+import { IDLE_DAYS, INSUFFICIENT, LEVEL_KEYS, NO_LEVELS, UOMS, categoryKey, cleanName, fmtQty, levelsProblem, movementLabel, productKey, qtyProblem, roundQty, stockEffect, stockStatus, type MovementKind, type StockDirection, type StockLevels, type Uom } from "@/lib/inventory/catalog";
+import { ABOVE_MAX, BELOW_MIN, CRITICAL } from "@/lib/inventory/stock-filters";
+import { suggestedOrder } from "@/lib/inventory/planning";
+import { INVENTORY_MANAGE_ROLES } from "@/lib/access";
+import { DATE_RE, istMoment, shiftDate, todayIST } from "@/lib/dates";
 import type { ClientSession } from "mongodb";
 
 /**
  * Products & Inventory.
  *   Categories: the only grouping. Each says whether its products keep stock (goods) or not (services, charges).
  *   Products:   one per name (productKey), with category, unit and sale price.
- *   Stock:      only products whose category keeps stock. Simple IN / OUT movements; product.stockQty is the
- *               running total and changes in the same transaction as every movement (create, edit, delete),
- *               so the movements always add up to the stock. Stock never goes below 0 (checked by the database).
+ *   Stock:      only products whose category keeps stock. IN / OUT / REJECTED entries; product.stockQty is the
+ *               available (usable) stock and changes in the same transaction as every entry (create, edit, cancel),
+ *               so the entries always add up to the stock. Stock never goes below 0 (checked by the database).
+ *               Rejected goods are never part of it. Entries are cancelled, never deleted.
+ *   Levels:     minimum / maximum / critical stock and the procurement lead time, per product.
  */
 
 // ---------- collections ----------
@@ -65,6 +71,9 @@ export const categoryView = (c: ProductCategory) => ({
 });
 export type CategoryView = ReturnType<typeof categoryView>;
 
+/** A product's stock levels, with null for anything not set. */
+export const levelsOf = (p: Partial<StockLevels>): StockLevels => ({ minStock: p.minStock ?? null, maxStock: p.maxStock ?? null, criticalStock: p.criticalStock ?? null, leadTimeDays: p.leadTimeDays ?? null });
+
 export const productView = (p: Product) => ({
   _id: String(p._id),
   code: p.code,
@@ -74,7 +83,7 @@ export const productView = (p: Product) => ({
   tracksStock: p.tracksStock,
   uom: p.uom,
   salePrice: p.salePrice,
-  reorderLevel: p.reorderLevel ?? null,
+  ...levelsOf(p),
   stockQty: p.stockQty,
   description: p.description ?? "",
   active: p.active,
@@ -91,8 +100,15 @@ export const movementView = (m: StockMovement) => ({
   uom: m.uom,
   kind: m.kind,
   qty: m.qty,
+  effect: stockEffect(m),
+  direction: m.direction ?? null,
+  reason: m.reason ?? null,
+  remarks: m.remarks ?? null,
+  date: m.date ?? null,
   at: m.at.toISOString(),
   by: m.by.name || m.by.email.replace(/^guard:/, ""),
+  byRole: m.by.role,
+  cancelled: m.voided ? { at: m.voided.at.toISOString(), by: m.voided.by.name || m.voided.by.email, reason: m.voided.reason } : null,
   edited: m.updatedAt ? { at: m.updatedAt.toISOString(), by: m.updatedBy?.name || m.updatedBy?.email || "" } : null,
 });
 export type MovementView = ReturnType<typeof movementView>;
@@ -156,7 +172,7 @@ export async function updateCategory(id: string, patch: z.infer<typeof categoryP
   }
   const sync: Partial<Product> = {};
   if (set.name && set.name !== before.name) sync.categoryName = set.name;
-  if (set.tracksStock !== undefined) Object.assign(sync, { tracksStock: set.tracksStock }, set.tracksStock ? {} : { reorderLevel: null });
+  if (set.tracksStock !== undefined) Object.assign(sync, { tracksStock: set.tracksStock }, set.tracksStock ? {} : NO_LEVELS);
   if (Object.keys(sync).length) await products.updateMany({ categoryId: _id }, { $set: sync });
   const changes: Record<string, { from: unknown; to: unknown }> = {};
   for (const k of ["name", "tracksStock", "description", "active"] as const) if (set[k] !== undefined && set[k] !== before[k]) changes[k] = { from: before[k] ?? null, to: set[k] };
@@ -179,17 +195,21 @@ export async function deleteCategory(id: string, actor: Actor) {
 // ---------- products ----------
 
 const price = z.coerce.number({ error: "Enter the sale price" }).min(0, "Sale price can't be negative").max(100_000_000).transform(money);
+const level = (what: string) => z.coerce.number({ error: `Enter the ${what.toLowerCase()}` }).min(0, `${what} can't be negative`).max(100_000_000, `${what} is too large`).transform(roundQty).nullable().optional();
 export const productInput = z.object({
   name: z.string({ error: "Enter the product name" }).transform(cleanName).pipe(z.string().min(2, "Product name is too short").max(160, "Product name is too long")),
   categoryId: z.string({ error: "Choose a category" }).min(1, "Choose a category"),
   uom: z.enum(UOMS, { error: "Choose a unit" }),
   salePrice: price.default(0),
-  reorderLevel: z.coerce.number().min(0, "Reorder level can't be negative").max(100_000_000).nullable().optional(),
+  minStock: level("Minimum stock level"),
+  maxStock: level("Maximum stock level"),
+  criticalStock: level("Critical stock level"),
+  leadTimeDays: z.coerce.number({ error: "Enter the lead time in days" }).int("Lead time must be whole days").min(0, "Lead time can't be negative").max(730, "Lead time can be at most 730 days").nullable().optional(),
   description: z.string().trim().max(500).nullable().optional(),
 });
 export const productPatch = productInput.partial().extend({ active: z.boolean().optional() });
 
-export const STOCK_FILTERS = ["in", "zero", "low", "none"] as const;
+export const STOCK_FILTERS = ["in", "zero", "critical", "low", "over", "none"] as const;
 export const PRICE_FILTERS = ["set", "unset"] as const;
 export const STATUS_FILTERS = ["active", "inactive"] as const;
 
@@ -205,7 +225,7 @@ export interface ProductQuery {
   prices?: (typeof PRICE_FILTERS)[number][];
   priceMin?: number;
   priceMax?: number;
-  /** in = above 0, zero = 0, low = at or below reorder level, none = category keeps no stock */
+  /** in = above 0, zero = 0, critical / low / over = against the product's stock levels, none = category keeps no stock */
   stocks?: (typeof STOCK_FILTERS)[number][];
   /** Only products that keep stock (Stock Levels page) */
   stocked?: boolean;
@@ -243,7 +263,11 @@ function productFilter(q: ProductQuery): Filter<Product> {
         ? { tracksStock: true, stockQty: 0 }
         : k === "none"
           ? { tracksStock: false }
-          : { tracksStock: true, reorderLevel: { $ne: null }, $expr: { $lte: ["$stockQty", "$reorderLevel"] } },
+          : k === "critical"
+            ? CRITICAL
+            : k === "over"
+              ? ABOVE_MAX
+              : BELOW_MIN,
   );
   if (stockOr.length) and.push(stockOr.length === 1 ? stockOr[0]! : { $or: stockOr });
   const text = q.q?.trim();
@@ -321,7 +345,14 @@ async function assertNameFree(name: string, exceptId?: ObjectId) {
   if (other) throw new ApiError(409, `"${other.name}" (${other.code}) already exists. Edit that product instead of adding it again.`);
 }
 
-const reorderFor = (tracksStock: boolean, v: number | null | undefined) => (tracksStock && v != null ? roundQty(v) : null);
+/** The levels to save: none for products that keep no stock; otherwise they must make sense together. */
+function checkedLevels(tracksStock: boolean, v: Partial<StockLevels>): StockLevels {
+  if (!tracksStock) return NO_LEVELS;
+  const l = levelsOf(v);
+  const bad = levelsProblem(l);
+  if (bad) throw new ApiError(400, bad);
+  return l;
+}
 
 export async function createProduct(input: z.infer<typeof productInput>, actor: Actor) {
   const { products } = await cols();
@@ -339,7 +370,7 @@ export async function createProduct(input: z.infer<typeof productInput>, actor: 
     tracksStock: cat.tracksStock,
     uom: input.uom,
     salePrice: input.salePrice,
-    reorderLevel: reorderFor(cat.tracksStock, input.reorderLevel),
+    ...checkedLevels(cat.tracksStock, input),
     stockQty: 0,
     description: input.description || null,
     active: true,
@@ -375,12 +406,16 @@ export async function updateProduct(id: string, patch: z.infer<typeof productPat
   const tracksStock = set.tracksStock ?? before.tracksStock;
   if (patch.uom !== undefined && patch.uom !== before.uom) set.uom = patch.uom;
   if (patch.salePrice !== undefined) set.salePrice = patch.salePrice;
-  if (patch.reorderLevel !== undefined || set.tracksStock !== undefined) set.reorderLevel = reorderFor(tracksStock, patch.reorderLevel !== undefined ? patch.reorderLevel : before.reorderLevel);
+  if (set.tracksStock !== undefined || LEVEL_KEYS.some((k) => patch[k] !== undefined)) {
+    const next = levelsOf(before);
+    for (const k of LEVEL_KEYS) if (patch[k] !== undefined) next[k] = patch[k];
+    Object.assign(set, checkedLevels(tracksStock, next));
+  }
   if (patch.description !== undefined) set.description = patch.description || null;
   if (patch.active !== undefined) set.active = patch.active;
 
   const changes: Record<string, { from: unknown; to: unknown }> = {};
-  for (const k of ["name", "categoryName", "uom", "salePrice", "reorderLevel", "description", "active"] as const)
+  for (const k of ["name", "categoryName", "uom", "salePrice", ...LEVEL_KEYS, "description", "active"] as const)
     if (k in set && (set[k] ?? null) !== (before[k] ?? null)) changes[k] = { from: before[k] ?? null, to: set[k] ?? null };
   if (!Object.keys(changes).length) return productView(before);
   set.updatedAt = new Date();
@@ -394,17 +429,17 @@ export async function updateProduct(id: string, patch: z.infer<typeof productPat
   return productView({ ...before, ...set });
 }
 
-/** Delete a product added by mistake. Once it has stock history it can only be switched off. */
+/** Delete a product added by mistake. Once it has stock history it can only be made inactive. */
 export async function deleteProduct(id: string, actor: Actor) {
   const { products, movements } = await cols();
   const p = await getProduct(id);
   if (await movements.countDocuments({ productId: p._id }, { limit: 1 }))
-    throw new ApiError(400, `${p.name} has stock history, so it can't be deleted. Switch it off instead (it stays in past records).`);
+    throw new ApiError(400, `${p.name} has stock history, so it can't be deleted. Make it inactive instead (it stays in past records).`);
   await products.deleteOne({ _id: p._id });
   await logChange(actor, { action: "product.delete", entity: "product", entityId: id, changes: { product: { from: `${p.code} ${p.name}`, to: null } } });
 }
 
-// ---------- stock: IN / OUT ----------
+// ---------- stock: IN / OUT / REJECTED ----------
 
 const qtyField = z.coerce
   .number({ error: "Enter the quantity" })
@@ -413,20 +448,35 @@ const qtyField = z.coerce
     const bad = qtyProblem(n);
     if (bad) ctx.addIssue({ code: "custom", message: bad });
   });
-export const movementInput = z.object({
-  productId: z.string({ error: "Choose a product" }).min(1, "Choose a product"),
-  kind: z.enum(MOVEMENT_KINDS, { error: "Choose IN or OUT" }),
-  qty: qtyField,
-});
-export const movementPatch = z.object({ kind: z.enum(MOVEMENT_KINDS).optional(), qty: qtyField.optional() });
-
-const signed = (kind: MovementKind, qty: number) => (kind === "in" ? qty : -qty);
+const productField = z.string({ error: "Choose a product" }).min(1, "Choose a product");
+const IN_OUT = ["in", "out"] as const;
+export const movementInput = z.discriminatedUnion(
+  "kind",
+  [
+    z.object({ kind: z.enum(IN_OUT), productId: productField, qty: qtyField }),
+    z.object({
+      kind: z.literal("rejected"),
+      productId: productField,
+      qty: qtyField,
+      direction: z.enum(IN_OUT, { error: "Choose Coming IN or Going OUT" }),
+      reason: z.string({ error: "Give the rejection reason" }).transform(cleanName).pipe(z.string().min(3, "Give the rejection reason").max(120, "Reason is too long")),
+      date: z
+        .string({ error: "Choose the date" })
+        .refine((d) => DATE_RE.test(d) && shiftDate(d, 0) === d, "Choose a valid date")
+        .refine((d) => d <= todayIST(), "The date can't be in the future"),
+      remarks: z.string().trim().max(500, "Remarks are too long").nullable().optional(),
+    }),
+  ],
+  { error: "Choose IN, OUT or Rejected" },
+);
+export const movementPatch = z.object({ kind: z.enum(IN_OUT).optional(), qty: qtyField.optional() });
+export const cancelInput = z.object({ reason: z.string().trim().max(300, "Reason is too long").nullable().optional() });
 
 /**
  * Add `delta` to a product's stock inside the transaction. A decrease only matches while the stock is at least
  * that much, so the check and the change are one atomic database step (two OUTs at the same moment can't both pass).
  */
-async function moveStock(productId: ObjectId, delta: number, session: ClientSession, what: "out" | "edit" | "delete") {
+async function moveStock(productId: ObjectId, delta: number, session: ClientSession, what: "out" | "edit") {
   const { products } = await cols();
   if (delta === 0) return;
   const r = await products.updateOne(
@@ -457,15 +507,15 @@ async function inTransaction<T>(fn: (session: ClientSession) => Promise<T>): Pro
   }
 }
 
-const MOVEMENT_KIND_TEXT: Record<MovementKind, string> = { in: "IN", out: "OUT" };
+const entryText = (m: Pick<StockMovement, "kind" | "direction" | "qty">) => `${movementLabel(m)} ${fmtQty(m.qty)}`;
 const person = (a: Actor) => ({ id: a.id, email: a.email, name: a.name ?? null });
 
-/** Record IN or OUT for one product: the movement and the new stock are saved together. */
+/** Record IN, OUT or REJECTED for one product: the entry and the new stock are saved together. */
 export async function recordMovement(input: z.infer<typeof movementInput>, actor: Actor) {
   const { movements } = await cols();
   const p = await getProduct(input.productId);
   if (!p.tracksStock) throw new ApiError(400, `${p.name} is in "${p.categoryName}", which keeps no stock.`);
-  if (!p.active) throw new ApiError(400, `${p.name} is switched off. Switch it on to record stock.`);
+  if (!p.active) throw new ApiError(400, `${p.name} is inactive. Activate it to record stock.`);
   const qty = roundQty(input.qty);
   const doc: StockMovement = {
     productId: p._id!,
@@ -474,23 +524,26 @@ export async function recordMovement(input: z.infer<typeof movementInput>, actor
     uom: p.uom,
     kind: input.kind,
     qty,
+    ...(input.kind === "rejected" ? { direction: input.direction, reason: input.reason, remarks: input.remarks || null, date: input.date } : {}),
     at: new Date(),
     by: { ...person(actor), role: actor.role },
   };
+  const effect = stockEffect(doc);
   await inTransaction(async (session) => {
-    await moveStock(p._id!, signed(input.kind, qty), session, input.kind === "out" ? "out" : "edit");
+    await moveStock(p._id!, effect, session, effect < 0 ? "out" : "edit");
     doc._id = (await movements.insertOne({ ...doc }, { session })).insertedId;
   });
   await logChange(actor, {
-    action: `stock.${input.kind}`,
+    action: input.kind === "rejected" ? "stock.reject" : `stock.${input.kind}`,
     entity: "stock",
     entityId: String(p._id),
-    changes: { [`${p.code} ${p.name}`]: { from: null, to: `${input.kind === "in" ? "IN" : "OUT"} ${fmtQty(qty)}` } },
+    changes: { [`${p.code} ${p.name}`]: { from: null, to: entryText(doc) } },
+    ...(doc.reason ? { reason: doc.reason } : {}),
   });
   return movementView(doc);
 }
 
-/** Change the direction or quantity of a movement; the product's stock moves by the difference. */
+/** Correct an IN / OUT entry; the product's stock moves by the difference. Rejections are cancelled and recorded again. */
 export async function updateMovement(id: string, patch: z.infer<typeof movementPatch>, actor: Actor) {
   const { movements } = await cols();
   const _id = oid(id, "Stock movement");
@@ -499,6 +552,8 @@ export async function updateMovement(id: string, patch: z.infer<typeof movementP
   await inTransaction(async (session) => {
     const m = await movements.findOne({ _id }, { session });
     if (!m) throw notFound("Stock movement");
+    if (m.voided) throw new ApiError(409, "This entry was cancelled, so it can't be changed.");
+    if (m.kind === "rejected") throw new ApiError(400, "A rejection can't be edited. Cancel it and record it again.");
     before = m;
     const kind = patch.kind ?? m.kind;
     const qty = patch.qty !== undefined ? roundQty(patch.qty) : m.qty;
@@ -506,10 +561,14 @@ export async function updateMovement(id: string, patch: z.infer<typeof movementP
       after = m;
       return;
     }
-    const delta = roundQty(signed(kind, qty) - signed(m.kind, m.qty));
+    const delta = roundQty(stockEffect({ kind, qty }) - stockEffect(m));
     await moveStock(m.productId, delta, session, "edit");
     const set = { kind, qty, updatedAt: new Date(), updatedBy: person(actor) };
-    const r = await movements.updateOne({ _id, kind: m.kind, qty: m.qty }, { $set: set }, { session });
+    const r = await movements.updateOne(
+      { _id, kind: m.kind, qty: m.qty, voided: null },
+      { $set: set, $push: { revisions: { kind: m.kind, qty: m.qty, at: set.updatedAt, by: set.updatedBy } } },
+      { session },
+    );
     if (!r.matchedCount) throw new ApiError(409, "This entry was changed by someone else just now. Reload and try again.");
     after = { ...m, ...set };
   });
@@ -521,37 +580,49 @@ export async function updateMovement(id: string, patch: z.infer<typeof movementP
       action: "stock.update",
       entity: "stock",
       entityId: String(b.productId),
-      changes: { [`${b.productCode} ${b.productName}`]: { from: `${MOVEMENT_KIND_TEXT[b.kind]} ${fmtQty(b.qty)}`, to: `${MOVEMENT_KIND_TEXT[a.kind]} ${fmtQty(a.qty)}` } },
+      changes: { [`${b.productCode} ${b.productName}`]: { from: entryText(b), to: entryText(a) } },
     });
   return movementView(a);
 }
 
-/** Delete a movement and undo its effect on the stock (an IN can't be removed if that stock is already gone). */
-export async function deleteMovement(id: string, actor: Actor) {
+/**
+ * Cancel a wrong entry: its effect on the stock is undone and it stays in the history, marked cancelled
+ * (an IN can't be cancelled if that stock is already gone). Rejections: Admin / Super Admin only, with a reason.
+ */
+export async function cancelMovement(id: string, input: z.infer<typeof cancelInput>, actor: Actor) {
   const { movements } = await cols();
-  const _id = oid(id, "Stock movement");
-  let gone: StockMovement | null = null;
+  const _id = oid(id, "Stock entry");
+  const reason = input.reason || null;
+  let done: StockMovement | null = null;
   await inTransaction(async (session) => {
     const m = await movements.findOne({ _id }, { session });
-    if (!m) throw notFound("Stock movement");
-    await moveStock(m.productId, -signed(m.kind, m.qty), session, "delete");
-    const r = await movements.deleteOne({ _id, kind: m.kind, qty: m.qty }, { session });
-    if (!r.deletedCount) throw new ApiError(409, "This entry was changed by someone else just now. Reload and try again.");
-    gone = m;
+    if (!m) throw notFound("Stock entry");
+    if (m.voided) throw new ApiError(409, "This entry is already cancelled.");
+    if (m.kind === "rejected") {
+      if (!INVENTORY_MANAGE_ROLES.includes(actor.role)) throw new ApiError(403, "Only Admin or the Super Admin can cancel a rejection");
+      if (!reason) throw new ApiError(400, "Say why this rejection is being cancelled");
+    }
+    await moveStock(m.productId, roundQty(-stockEffect(m)), session, "edit");
+    const r = await movements.updateOne({ _id, kind: m.kind, qty: m.qty, voided: null }, { $set: { voided: { at: new Date(), by: person(actor), reason } } }, { session });
+    if (!r.matchedCount) throw new ApiError(409, "This entry was changed by someone else just now. Reload and try again.");
+    done = m;
   });
-  const m = gone as StockMovement | null;
-  if (!m) throw notFound("Stock movement");
+  const m = done as StockMovement | null;
+  if (!m) throw notFound("Stock entry");
   await logChange(actor, {
-    action: "stock.delete",
+    action: "stock.cancel",
     entity: "stock",
     entityId: String(m.productId),
-    changes: { [`${m.productCode} ${m.productName}`]: { from: `${MOVEMENT_KIND_TEXT[m.kind]} ${fmtQty(m.qty)}`, to: null } },
+    changes: { [`${m.productCode} ${m.productName}`]: { from: entryText(m), to: "Cancelled" } },
+    ...(reason ? { reason } : {}),
   });
 }
 
 export interface MovementQuery {
   productId?: string;
   kind?: MovementKind;
+  /** Rejected entries: found on arrival or in stock */
+  direction?: StockDirection;
   q?: string;
   /** Only entries made by this person (the guard's own list) */
   byId?: string;
@@ -563,6 +634,7 @@ export async function listMovements(q: MovementQuery) {
   const f: Filter<StockMovement> = {};
   if (q.productId && ObjectId.isValid(q.productId)) f.productId = new ObjectId(q.productId);
   if (q.kind) f.kind = q.kind;
+  if (q.direction) f.direction = q.direction;
   if (q.byId) f["by.id"] = q.byId;
   if (q.q?.trim()) {
     const rx = { $regex: looseRx(q.q.trim()), $options: "i" };
@@ -572,6 +644,13 @@ export async function listMovements(q: MovementQuery) {
   const page = Math.max(q.page ?? 1, 1);
   const [rows, total] = await Promise.all([movements.find(f).sort({ at: -1, _id: -1 }).skip((page - 1) * perPage).limit(perPage).toArray(), movements.countDocuments(f)]);
   return { rows: rows.map(movementView), total, page, pages: Math.max(1, Math.ceil(total / perPage)) };
+}
+
+/** All pieces of one product ever rejected (IN + OUT, without cancelled entries). */
+export async function rejectedTotal(productId: string) {
+  const { movements } = await cols();
+  const [r] = await movements.aggregate<{ qty: number }>([{ $match: { productId: oid(productId, "Product"), kind: "rejected", voided: null } }, { $group: { _id: null, qty: { $sum: "$qty" } } }]).toArray();
+  return roundQty(r?.qty ?? 0);
 }
 
 /** Products you can record IN / OUT for (active, in a category that keeps stock): for the product picker. */
@@ -586,24 +665,92 @@ export async function stockProducts() {
 }
 export type StockProduct = Awaited<ReturnType<typeof stockProducts>>[number];
 
-/** Stock summary for the Stock page header (active products that keep stock). */
+const STOCKED: Filter<Product> = { tracksStock: true, active: true };
+
+/** Stock counts for the Stock Levels page (active products that keep stock). A critical product counts as below minimum too. */
 export async function stockSummary() {
   const { products } = await cols();
+  const n = (f: Filter<Product>) => products.countDocuments(f);
+  const [items, out, critical, low, over, unset] = await Promise.all([
+    n(STOCKED),
+    n({ ...STOCKED, stockQty: { $lte: 0 } }),
+    n(CRITICAL),
+    n(BELOW_MIN),
+    n(ABOVE_MAX),
+    n({ ...STOCKED, minStock: null }),
+  ]);
+  return { items, out, critical, low, over, unset };
+}
+
+/** Needs attention: how many products are below their critical level, and the emptiest few. */
+export async function criticalStock(limit = 5) {
+  const { products } = await cols();
+  const [count, rows] = await Promise.all([
+    products.countDocuments(CRITICAL),
+    products.find(CRITICAL, { projection: { name: 1, stockQty: 1, criticalStock: 1 } }).sort({ stockQty: 1, name: 1 }).limit(limit).toArray(),
+  ]);
+  return { count, items: rows.map((p) => ({ _id: String(p._id), name: p.name, stockQty: p.stockQty, criticalStock: p.criticalStock ?? 0 })) };
+}
+
+/** Products below their minimum, with how much to order and when it would arrive if ordered today. Most urgent first. */
+export async function reorderList() {
+  const { products } = await cols();
+  const today = todayIST();
+  const rows = await products.find(BELOW_MIN).collation({ locale: "en", numericOrdering: true }).sort({ name: 1 }).toArray();
+  return rows
+    .map((p) => {
+      const v = productView(p);
+      return { ...v, status: stockStatus(v), toOrder: suggestedOrder(v), arrival: v.leadTimeDays === null ? null : shiftDate(today, v.leadTimeDays) };
+    })
+    .sort((a, b) => Number(b.status === "critical") - Number(a.status === "critical") || a.stockQty / (a.minStock || 1) - b.stockQty / (b.minStock || 1));
+}
+export type ReorderRow = Awaited<ReturnType<typeof reorderList>>[number];
+
+/**
+ * Products with no IN or OUT in the last IDLE_DAYS days: "idle" moved before that, "never" has no IN / OUT at all.
+ * Rejections and cancelled entries don't count as movement.
+ */
+export async function idleProducts({ view, q, page: pageNo = 1, perPage = 50 }: { view: "idle" | "never"; q?: string; page?: number; perPage?: number }) {
+  const { products } = await cols();
+  const today = todayIST();
+  const page = Math.max(1, pageNo);
+  const cutoff = istMoment(shiftDate(today, -(IDLE_DAYS - 1)), "00:00");
+  const match = productFilter({ q, stocked: true });
   const [r] = await products
-    .aggregate<{ items: number; inStock: number; low: number; value: number }>([
-      { $match: { tracksStock: true, active: true } },
+    .aggregate<{ idle: { n: number }[]; never: { n: number }[]; rows: (Product & { lastAt?: Date })[] }>([
+      { $match: match },
       {
-        $group: {
-          _id: null,
-          items: { $sum: 1 },
-          inStock: { $sum: { $cond: [{ $gt: ["$stockQty", 0] }, 1, 0] } },
-          low: { $sum: { $cond: [{ $and: [{ $isNumber: "$reorderLevel" }, { $lte: ["$stockQty", "$reorderLevel"] }] }, 1, 0] } },
-          value: { $sum: { $multiply: ["$stockQty", "$salePrice"] } },
+        $lookup: {
+          from: COLLECTIONS.stockMovements,
+          localField: "_id",
+          foreignField: "productId",
+          pipeline: [{ $match: { kind: { $in: ["in", "out"] }, voided: null } }, { $sort: { at: -1 } }, { $limit: 1 }, { $project: { at: 1 } }],
+          as: "last",
+        },
+      },
+      { $set: { lastAt: { $first: "$last.at" } } },
+      { $unset: "last" },
+      {
+        $facet: {
+          idle: [{ $match: { lastAt: { $ne: null, $lt: cutoff } } }, { $count: "n" }],
+          never: [{ $match: { lastAt: null } }, { $count: "n" }],
+          rows: [
+            { $match: view === "never" ? { lastAt: null } : { lastAt: { $ne: null, $lt: cutoff } } },
+            { $sort: view === "never" ? { stockQty: -1, name: 1 } : { lastAt: 1, name: 1 } },
+            { $skip: (page - 1) * perPage },
+            { $limit: perPage },
+          ],
         },
       },
     ])
     .toArray();
-  return r ?? { items: 0, inStock: 0, low: 0, value: 0 };
+  const counts = { idle: r?.idle[0]?.n ?? 0, never: r?.never[0]?.n ?? 0 };
+  const daysBetween = (from: string) => Math.round((Date.parse(today) - Date.parse(from)) / 86_400_000);
+  const rows = (r?.rows ?? []).map((p) => {
+    const v = productView(p);
+    return { ...v, status: stockStatus(v), lastMoved: p.lastAt ? todayIST(p.lastAt) : null, idleDays: p.lastAt ? daysBetween(todayIST(p.lastAt)) : null, addedOn: todayIST(p.createdAt) };
+  });
+  return { rows, counts, page, pages: Math.max(1, Math.ceil(counts[view] / perPage)) };
 }
 
 export type { Uom };

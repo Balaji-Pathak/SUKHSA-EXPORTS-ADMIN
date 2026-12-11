@@ -8,7 +8,7 @@ import { AppShell } from "@/components/shell/AppShell";
 import { GuardNav } from "@/components/gate/GuardNav";
 
 /**
- * Gate Desk layout. Guards get a focused screen with just two links: Gate Desk and Stock IN / OUT.
+ * Gate Desk layout. Guards get a focused screen with just two links: Gate Desk and Record Stock.
  * Admins, the CEO and supervisors keep their normal sidebar, so they never lose their navigation.
  */
 export default async function GateLayout({ children }: { children: ReactNode }) {

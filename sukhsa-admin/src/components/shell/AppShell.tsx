@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type Order, type PayrollRun, type Product } from "@/lib/schema";
+import { CRITICAL } from "@/lib/inventory/stock-filters";
 import { todayIST } from "@/lib/dates";
 import type { AppRole } from "@/lib/access";
 import { AppFrame } from "./AppFrame";
@@ -37,8 +38,8 @@ async function loadBadges(role: AppRole) {
           : Promise.resolve(0),
       // Orders with a product past its expected delivery date (its earliest pending date is before today).
       db.collection<Order>(COLLECTIONS.orders).countDocuments({ nextDelivery: { $lt: todayIST() } }),
-      // Stocked products at or below their reorder level.
-      db.collection<Product>(COLLECTIONS.products).countDocuments({ active: true, reorderLevel: { $ne: null }, $expr: { $lte: ["$stockQty", "$reorderLevel"] } }),
+      // Products below their critical stock level (the same number as Needs attention on the overview).
+      db.collection<Product>(COLLECTIONS.products).countDocuments(CRITICAL),
     ]);
     if (user.role === "super_admin") badges.approvals = payroll;
     if (user.role === "admin") badges.payroll = payroll;

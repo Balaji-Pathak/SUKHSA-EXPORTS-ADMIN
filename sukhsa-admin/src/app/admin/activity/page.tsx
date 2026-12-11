@@ -20,6 +20,8 @@ const AREAS = [
   { value: "work", label: "Work allotment" },
   { value: "order", label: "Orders" },
   { value: "model", label: "Product models" },
+  { value: "product", label: "Products" },
+  { value: "stock", label: "Stock" },
   { value: "user", label: "Users" },
   { value: "guard", label: "Guards" },
 ];

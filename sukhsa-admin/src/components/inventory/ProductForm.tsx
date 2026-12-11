@@ -6,7 +6,7 @@ import { Pencil } from "lucide-react";
 import { Modal, FormError } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
 import { api } from "@/lib/client/api";
-import { UOMS, UOM_LABEL, type Uom } from "@/lib/inventory/catalog";
+import { LEVEL_KEYS, UOMS, UOM_LABEL, levelsProblem, type StockLevels, type Uom } from "@/lib/inventory/catalog";
 
 export interface CategoryOption {
   _id: string;
@@ -14,13 +14,12 @@ export interface CategoryOption {
   tracksStock: boolean;
   active: boolean;
 }
-export interface ProductValues {
+export interface ProductValues extends StockLevels {
   _id: string;
   name: string;
   categoryId: string;
   uom: Uom;
   salePrice: number;
-  reorderLevel: number | null;
   stockQty: number;
   description: string;
 }
@@ -41,16 +40,23 @@ export function ProductForm({ categories, product, onDone }: { categories: Categ
 
   const submit = (fd: FormData) => {
     setError(null);
-    const reorder = String(fd.get("reorderLevel") ?? "").trim();
+    const levels = Object.fromEntries(
+      LEVEL_KEYS.map((k) => {
+        const v = String(fd.get(k) ?? "").trim();
+        return [k, tracksStock && v !== "" ? Number(v) : null];
+      }),
+    ) as unknown as StockLevels;
     const body = {
       name: String(fd.get("name") ?? ""),
       categoryId,
       uom: String(fd.get("uom") ?? ""),
       salePrice: Number(fd.get("salePrice") || 0),
-      reorderLevel: tracksStock && reorder !== "" ? Number(reorder) : null,
+      ...levels,
       description: String(fd.get("description") ?? ""),
     };
     if (!body.categoryId) return setError("Choose a category");
+    const bad = levelsProblem(levels);
+    if (bad) return setError(bad);
     start(async () => {
       try {
         const res = editing
@@ -81,16 +87,16 @@ export function ProductForm({ categories, product, onDone }: { categories: Categ
             {usable.map((c) => (
               <option key={c._id} value={c._id} disabled={hasStock && !c.tracksStock}>
                 {c.name}
-                {!c.active ? " (off)" : ""}
-                {hasStock && !c.tracksStock ? " (keeps no stock)" : ""}
+                {!c.active ? " (inactive)" : ""}
+                {hasStock && !c.tracksStock ? " (stock not tracked)" : ""}
               </option>
             ))}
           </select>
-          {category && <span className={field.hint}>{tracksStock ? "Keeps stock" : "No stock (services, charges and other non-inventory lines)"}</span>}
+          {category && <span className={field.hint}>{tracksStock ? "Stock is tracked" : "Stock is not tracked (services and charges)"}</span>}
           {!usable.length && <span className={`${field.hint} text-red-600!`}>Add a category first (Products &amp; Inventory → Categories).</span>}
         </label>
         <label className="block">
-          <span className={field.label}>Unit (UOM)</span>
+          <span className={field.label}>Unit</span>
           <select name="uom" required defaultValue={product?.uom ?? ""} className={field.input}>
             <option value="" disabled>
               Choose a unit
@@ -110,14 +116,29 @@ export function ProductForm({ categories, product, onDone }: { categories: Categ
           <input name="salePrice" type="number" min={0} step="0.01" inputMode="decimal" defaultValue={product?.salePrice ?? 0} className={field.input} />
           <span className={field.hint}>0 = not set yet</span>
         </label>
-        {tracksStock && (
-          <label className="block">
-            <span className={field.label}>Reorder level (optional)</span>
-            <input name="reorderLevel" type="number" min={0} step="any" inputMode="decimal" defaultValue={product?.reorderLevel ?? ""} placeholder="e.g. 50" className={field.input} />
-            <span className={field.hint}>Shown as low stock at or below this</span>
-          </label>
-        )}
       </div>
+
+      {tracksStock && (
+        <fieldset className="rounded-2xl border border-line p-4">
+          <legend className="px-1.5 text-sm font-bold text-ink">Stock levels (optional)</legend>
+          <div className="grid grid-cols-2 gap-4">
+            {(
+              [
+                ["minStock", "Minimum stock", "e.g. 10", "Keep at least this much"],
+                ["maxStock", "Maximum stock", "e.g. 50", "Don't keep more than this"],
+                ["criticalStock", "Critical stock", "e.g. 5", "Below this, it shows in Needs attention"],
+                ["leadTimeDays", "Lead time (days)", "e.g. 15", "Average days to receive it after ordering"],
+              ] as const
+            ).map(([k, label, eg, hint]) => (
+              <label key={k} className="block">
+                <span className={field.label}>{label}</span>
+                <input name={k} type="number" min={0} max={k === "leadTimeDays" ? 730 : undefined} step={k === "leadTimeDays" ? 1 : "any"} inputMode="decimal" defaultValue={product?.[k] ?? ""} placeholder={eg} className={field.input} />
+                <span className={field.hint}>{hint}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
 
       <label className="block">
         <span className={field.label}>Description (optional)</span>

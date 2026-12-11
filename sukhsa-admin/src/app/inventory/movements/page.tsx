@@ -1,27 +1,29 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { ObjectId } from "mongodb";
-import { ArrowLeftRight, Search } from "lucide-react";
+import { History, Search } from "lucide-react";
 import { requireRole } from "@/lib/session";
-import { INVENTORY_ROLES, STOCK_EDIT_ROLES } from "@/lib/access";
+import { INVENTORY_MANAGE_ROLES, INVENTORY_ROLES, STOCK_EDIT_ROLES } from "@/lib/access";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type Product } from "@/lib/schema";
 import { listMovements, stockProducts } from "@/lib/services/inventory";
-import { fmtQty, type MovementKind } from "@/lib/inventory/catalog";
-import { Badge, Card, EmptyState, PageHeader, Pagination, field, table } from "@/components/ui/ui";
+import { MOVEMENT_KINDS, fmtQty, type MovementKind } from "@/lib/inventory/catalog";
+import { Card, EmptyState, PageHeader, Pagination, field, table } from "@/components/ui/ui";
+import { EntryBadge, StockChange } from "@/components/inventory/StockUi";
 import { MovementActions, StockEntryButton } from "@/components/inventory/StockEntry";
 import { pageTitle } from "@/lib/company";
 
-export const metadata: Metadata = { title: pageTitle("Stock Movements") };
+export const metadata: Metadata = { title: pageTitle("Stock History") };
 
 type SP = { q?: string; kind?: string; productId?: string; page?: string };
 const when = (iso: string) => new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
 
 export default async function MovementsPage({ searchParams }: { searchParams: Promise<SP> }) {
   const user = await requireRole(INVENTORY_ROLES);
+  const canManage = INVENTORY_MANAGE_ROLES.includes(user.role);
   const canEdit = STOCK_EDIT_ROLES.includes(user.role);
   const sp = await searchParams;
-  const kind: MovementKind | undefined = sp.kind === "in" || sp.kind === "out" ? sp.kind : undefined;
+  const kind: MovementKind | undefined = MOVEMENT_KINDS.find((k) => k === sp.kind);
   const [list, products] = await Promise.all([listMovements({ q: sp.q, kind, productId: sp.productId, page: Number(sp.page) || 1 }), canEdit ? stockProducts() : []]);
   // Current stock of the products on this page (edit / delete show what the stock becomes).
   const ids = [...new Set(list.rows.map((m) => m.productId))].map((id) => new ObjectId(id));
@@ -44,8 +46,8 @@ export default async function MovementsPage({ searchParams }: { searchParams: Pr
   return (
     <div className="animate-rise">
       <PageHeader
-        title="Stock Movements"
-        subtitle={canEdit ? "Every IN and OUT, newest first. Editing or deleting an entry corrects the product's stock." : "Every IN and OUT, newest first."}
+        title="Stock History"
+        subtitle="Every IN, OUT and rejected entry, newest first. A cancelled entry stays here but no longer counts."
         actions={canEdit ? <StockEntryButton products={products} /> : undefined}
       />
       <Card>
@@ -65,22 +67,24 @@ export default async function MovementsPage({ searchParams }: { searchParams: Pr
             {chip("All", undefined)}
             {chip("IN", "in")}
             {chip("OUT", "out")}
+            {chip("Rejected", "rejected")}
           </div>
         </div>
         {list.rows.length === 0 ? (
-          <EmptyState icon={ArrowLeftRight} title={sp.q || kind ? "No entries match" : "No stock movements yet"}>
-            {sp.q || kind ? "Try a different search or filter." : "Every IN and OUT shows here once it is recorded."}
+          <EmptyState icon={History} title={sp.q || kind ? "No entries match" : "No stock entries yet"}>
+            {sp.q || kind ? "Try a different search or filter." : "Entries show here once they are recorded."}
           </EmptyState>
         ) : (
           <div className={table.wrap}>
             <table className={table.table}>
               <thead>
                 <tr>
-                  <th className={table.th}>When</th>
+                  <th className={table.th}>Date &amp; time</th>
                   <th className={table.th}>Product</th>
-                  <th className={table.th}>IN / OUT</th>
-                  <th className={table.thNum}>Qty</th>
-                  <th className={table.th}>By</th>
+                  <th className={table.th}>Type</th>
+                  <th className={table.thNum}>Quantity</th>
+                  <th className={table.thNum}>Change in stock</th>
+                  <th className={table.th}>Recorded by</th>
                   {canEdit && <th className={table.th} aria-label="Actions" />}
                 </tr>
               </thead>
@@ -97,15 +101,22 @@ export default async function MovementsPage({ searchParams }: { searchParams: Pr
                       </Link>
                       <span className="font-normal text-ink-faint"> · {m.productCode}</span>
                     </td>
-                    <td className={table.td}>{m.kind === "in" ? <Badge tone="green">IN</Badge> : <Badge tone="red">OUT</Badge>}</td>
-                    <td className={`${table.num} font-semibold ${m.kind === "out" ? "text-red-600!" : "text-brand!"}`}>
-                      {m.kind === "in" ? "+" : "−"}
-                      {fmtQty(m.qty)}
+                    <td className={table.td}>
+                      <EntryBadge m={m} />
+                      {(m.cancelled || m.reason) && (
+                        <div className="mt-0.5 max-w-56 truncate text-xs text-ink-faint" title={m.cancelled ? `Cancelled ${when(m.cancelled.at)} by ${m.cancelled.by}${m.cancelled.reason ? `: ${m.cancelled.reason}` : ""}` : (m.remarks ?? undefined)}>
+                          {m.cancelled ? `by ${m.cancelled.by}${m.cancelled.reason ? `: ${m.cancelled.reason}` : ""}` : m.reason}
+                        </div>
+                      )}
                     </td>
+                    <td className={`${table.num} ${m.cancelled ? "line-through opacity-60" : ""}`}>
+                      {fmtQty(m.qty)} <span className="text-xs text-ink-faint">{m.uom}</span>
+                    </td>
+                    <td className={table.num}><StockChange m={m} /></td>
                     <td className={table.td}>{m.by}</td>
                     {canEdit && (
                       <td className={`${table.td} text-right`}>
-                        <MovementActions movement={m} stockNow={stockNow.get(m.productId) ?? null} />
+                        <MovementActions movement={m} stockNow={stockNow.get(m.productId) ?? null} canManage={canManage} />
                       </td>
                     )}
                   </tr>
