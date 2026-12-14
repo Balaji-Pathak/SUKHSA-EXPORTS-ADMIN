@@ -174,6 +174,8 @@ export interface OrderItem {
   spares?: import("@/lib/orders/fields").Spare[];
   /** Stone orders (Sarvottam, see orders/stone.ts): the inventory product, its name and category at the time of ordering, and the packing */
   productId?: string | null;
+  /** A Fix + Runner pair: the Runner stone (productId is the Fix one). Each piece ordered = one of each. */
+  pairProductId?: string | null;
   productName?: string | null;
   stoneType?: string | null;
   packing?: string | null;

@@ -3,7 +3,9 @@ import type { Metadata } from "next";
 import { ArrowDownToLine, Boxes, CircleAlert, PackageX, Search, TriangleAlert, Warehouse, X } from "lucide-react";
 import { requireRole } from "@/lib/session";
 import { INVENTORY_ROLES, STOCK_EDIT_ROLES } from "@/lib/access";
-import { listCategories, listProducts, stockSummary, type ProductQuery } from "@/lib/services/inventory";
+import { listCategories, listProducts, monthlyMovements, stockSummary, type ProductQuery } from "@/lib/services/inventory";
+import { BarChart, compactNumber } from "@/components/ui/BarChart";
+import { daysInMonth } from "@/lib/dates";
 import { fmtQty } from "@/lib/inventory/catalog";
 import { Card, EmptyState, PageHeader, Pagination, StatCard, btn, field, table } from "@/components/ui/ui";
 import { FilterSelect } from "@/components/inventory/InventoryActions";
@@ -21,11 +23,15 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
   const status = (["critical", "low", "zero", "over"] as const).find((s) => s === sp.status);
   const byStock = sp.sort === "low" || sp.sort === "high";
   const sort: ProductQuery["sort"] = byStock ? "stock" : "name";
-  const [list, summary, categories] = await Promise.all([
+  const [list, summary, categories, months] = await Promise.all([
     listProducts({ q: sp.q, stocked: true, categoryIds: sp.category ? [sp.category] : undefined, stocks: status ? [status] : undefined, sort, dir: sp.sort === "high" ? "desc" : "asc", page: Number(sp.page) || 1 }),
     stockSummary(),
     listCategories(),
+    monthlyMovements(6),
   ]);
+  // Month by month: what came in, went out and was rejected; net = how much the available stock changed.
+  const monthRows = months.map((m) => ({ ...m, rejected: m.rejectedSupplier + m.rejectedFactory, net: m.in - m.out - m.rejectedFactory, short: m.label.slice(0, 3) + " " + m.month.slice(2, 4) }));
+  const historyOf = (m: string) => `/inventory/movements?from=${m}-01&to=${m}-${String(daysInMonth(m)).padStart(2, "0")}`;
   const stockCats = categories.filter((c) => c.tracksStock && c.active);
 
   const filtered = !!(sp.q || sp.category || status || byStock);
@@ -75,6 +81,61 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
         <StatCard icon={CircleAlert} label="Below minimum" tone="accent" value={summary.low} hint="includes the critical ones" />
         <StatCard icon={PackageX} label="Out of stock" tone="ink" value={summary.out} hint="nothing available" />
       </div>
+
+      {/* Stock movement, last 6 months */}
+      <Card className="mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
+          <div>
+            <h2 className="text-sm font-bold text-ink">Stock movement by month</h2>
+            <p className="text-xs text-ink-faint">Last 6 months · all products together · cancelled entries not counted · click a month to see its entries</p>
+          </div>
+          <Link href="/inventory/movements" className="text-xs font-semibold text-brand hover:underline">Stock History</Link>
+        </div>
+        <div className="grid gap-6 p-5 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+          <BarChart
+            label="Stock IN, OUT and rejected for the last 6 months"
+            series={[
+              { key: "in", label: "IN", color: "bg-brand" },
+              { key: "out", label: "OUT", color: "bg-accent" },
+              { key: "rejected", label: "Rejected", color: "bg-red-500" },
+            ]}
+            groups={monthRows.map((m) => ({ label: m.short, values: { in: m.in, out: m.out, rejected: m.rejected }, href: historyOf(m.month), title: `${m.label}: open its entries` }))}
+            format={compactNumber}
+            height={170}
+          />
+          <div className={table.wrap}>
+            <table className={`${table.table} text-xs`}>
+              <thead>
+                <tr>
+                  <th className={table.th} />
+                  {monthRows.map((m) => <th key={m.month} className={table.thNum}><Link href={historyOf(m.month)} className="hover:text-brand">{m.short}</Link></th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {[
+                  { l: "IN", k: "in" as const, c: "text-brand" },
+                  { l: "OUT", k: "out" as const, c: "text-ink" },
+                  { l: "Rejected · Supplier", k: "rejectedSupplier" as const, c: "text-red-600" },
+                  { l: "Rejected · In Factory", k: "rejectedFactory" as const, c: "text-red-600" },
+                ].map((r) => (
+                  <tr key={r.k} className={table.row}>
+                    <td className={`${table.td} whitespace-nowrap`}>{r.l}</td>
+                    {monthRows.map((m) => <td key={m.month} className={`${table.num} ${m[r.k] ? `font-semibold ${r.c}` : "text-ink-faint"}`}>{m[r.k] ? fmtQty(m[r.k]) : "–"}</td>)}
+                  </tr>
+                ))}
+                <tr className="border-t-2 border-line">
+                  <td className={`${table.td} whitespace-nowrap font-bold text-ink`} title="IN − OUT − rejected in factory (supplier defects never entered the stock)">Net change</td>
+                  {monthRows.map((m) => (
+                    <td key={m.month} className={`${table.num} font-bold ${m.net > 0 ? "text-brand" : m.net < 0 ? "text-red-600" : "text-ink-faint"}`}>
+                      {m.net > 0 ? "+" : ""}{m.net ? fmtQty(m.net) : "0"}
+                    </td>
+                  ))}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </Card>
 
       <Card>
         <div className="grid gap-3 border-b border-line p-4 sm:grid-cols-3 xl:grid-cols-[minmax(0,1fr)_12rem_13rem_13rem_auto] xl:items-end">

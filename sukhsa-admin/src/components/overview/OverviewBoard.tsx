@@ -10,6 +10,7 @@ import { STONE_ORDERS } from "@/lib/orders/stone";
 import { Card } from "@/components/ui/ui";
 import { RunStatus } from "@/components/admin/RunStatus";
 import { DueBadge } from "@/components/orders/OrderUi";
+import { LineChart } from "@/components/ui/BarChart";
 
 type People = Awaited<ReturnType<typeof ceoOverview>>;
 
@@ -228,6 +229,24 @@ export function OverviewBoard({ p, b, approvals, shortShifts = 0 }: { p: People;
             {p.lastWithPay ? <>Last: {p.lastWithPay.label} {fmtRupees(p.lastWithPay.total)} · </> : null}
             <Link href="/admin/sheets" className="font-semibold text-brand hover:underline">Sheets & Export</Link>
           </Foot>
+        </Panel>
+
+        {/* Payroll trend: a smooth line over the same months; hover a point for its amount, click to open that month */}
+        <Panel title="Payroll trend" href="/admin/payroll" link="Payroll" className="lg:col-span-2">
+          <div className="px-5 pb-3 pt-9">
+            <LineChart
+              label="Payroll trend for the last 6 months"
+              points={p.trend.map((t, i) => ({
+                label: t.label.slice(0, 3),
+                value: t.total,
+                href: `/admin/payroll?month=${t.month}`,
+                title: `${t.label}: ${fmtRupees(t.total)} payable${i === p.trend.length - 1 ? " (so far)" : ""}`,
+              }))}
+              format={compact}
+              height={180}
+              lastOpen
+            />
+          </div>
         </Panel>
       </div>
     </div>

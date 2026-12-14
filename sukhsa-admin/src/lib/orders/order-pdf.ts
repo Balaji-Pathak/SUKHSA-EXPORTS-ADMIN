@@ -37,6 +37,7 @@ export interface PdfOrderItem {
   spares?: Spare[] | null;
   /** Stone orders (Sarvottam) */
   productName?: string | null;
+  pairProductId?: string | null;
   stoneType?: string | null;
   packing?: string | null;
   delivered: boolean;
@@ -210,6 +211,7 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
           ["Brand", it.brand],
           ["Color", it.color],
           ["Packing", it.packing ?? ""],
+          ...(it.pairProductId ? ([["Pieces", `${it.quantity.toLocaleString("en-IN")} Fix + ${it.quantity.toLocaleString("en-IN")} Runner`]] as [string, string][]) : []),
         ]
       : [
       ...(it.variant ? ([["Variant", variantLabel(it.variant)]] as [string, string][]) : []),
@@ -262,7 +264,7 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
       head: [
         [
           { content: `Product ${i + 1}  ·  ${t(modelName(it))}`, colSpan: 4 },
-          { content: `${it.quantity.toLocaleString("en-IN")} pcs  ·  ${when}`, colSpan: 2, styles: { halign: "right", textColor: it.delivered ? BRAND : INK } },
+          { content: `${it.quantity.toLocaleString("en-IN")} ${it.pairProductId ? "pairs" : "pcs"}  ·  ${when}`, colSpan: 2, styles: { halign: "right", textColor: it.delivered ? BRAND : INK } },
         ],
       ],
       body: rows,

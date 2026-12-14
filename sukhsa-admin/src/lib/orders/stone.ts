@@ -26,6 +26,28 @@ export interface StoneOption {
   size: string;
   /** The rest, e.g. "Fix Stone, Red"; the whole name when it doesn't follow that pattern (e.g. "18 inch Desi Pat") */
   variant: string;
+  /** A pair (Fix + Runner of one color): the two products' ids, Fix first. Its own id is "<fix id>+<runner id>". */
+  pair?: [string, string];
+}
+
+/** The colors that are also offered as a pair (one Fix + one Runner stone for each piece ordered). */
+export const PAIR_COLORS = ["Red", "Black"];
+export const pairId = (fixId: string, runnerId: string) => `${fixId}+${runnerId}`;
+
+/**
+ * Pair options for every type + size that has both the Fix and the Runner stone of a color, e.g. "30 BT Fix + Runner Stone, Red".
+ * Ordering 20 of a pair means 20 Fix + 20 Runner stones (when stock is taken out on delivery, both go down by 20).
+ */
+export function pairOptions(singles: StoneOption[]): StoneOption[] {
+  const out: StoneOption[] = [];
+  for (const fix of singles) {
+    const color = PAIR_COLORS.find((c) => fix.variant === `Fix Stone, ${c}`);
+    if (!color) continue;
+    const runner = singles.find((s) => s.type === fix.type && s.size === fix.size && s.variant === `Runner Stone, ${color}`);
+    if (!runner) continue;
+    out.push({ id: pairId(fix.id, runner.id), name: fix.name.replace(/fix\s+stone/i, "Fix + Runner Stone"), type: fix.type, size: fix.size, variant: `Fix + Runner Stone, ${color}`, pair: [fix.id, runner.id] });
+  }
+  return out;
 }
 
 /** "30 BT Fix Stone, Red" → size "30", variant "Fix Stone, Red". */

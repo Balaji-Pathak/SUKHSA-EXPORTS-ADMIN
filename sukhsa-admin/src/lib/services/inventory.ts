@@ -10,7 +10,7 @@ import { ABOVE_MAX, BELOW_MIN, CRITICAL } from "@/lib/inventory/stock-filters";
 import { suggestedOrder } from "@/lib/inventory/planning";
 import { INVENTORY_MANAGE_ROLES } from "@/lib/access";
 import { COMPANY } from "@/lib/company";
-import { DATE_RE, istMoment, shiftDate, todayIST } from "@/lib/dates";
+import { DATE_RE, currentMonthIST, istMoment, monthLabel, shiftDate, shiftMonth, todayIST } from "@/lib/dates";
 import type { ClientSession } from "mongodb";
 
 /**
@@ -690,12 +690,18 @@ export interface MovementQuery {
   q?: string;
   /** Only entries made by this person (the guard's own list) */
   byId?: string;
+  /** Recorded on or after / on or before these days (YYYY-MM-DD, India time) */
+  from?: string;
+  to?: string;
   page?: number;
   perPage?: number;
 }
-export async function listMovements(q: MovementQuery) {
-  const { movements } = await cols();
+/** Start of a day in India time. */
+const istDayStart = (d: string) => new Date(`${d}T00:00:00+05:30`);
+function movementFilter(q: MovementQuery): Filter<StockMovement> {
   const f: Filter<StockMovement> = {};
+  if (q.from && DATE_RE.test(q.from)) f.at = { ...(f.at as object), $gte: istDayStart(q.from) };
+  if (q.to && DATE_RE.test(q.to)) f.at = { ...(f.at as object), $lt: new Date(istDayStart(q.to).getTime() + 86400000) };
   if (q.productId && ObjectId.isValid(q.productId)) f.productId = new ObjectId(q.productId);
   if (q.kind) f.kind = q.kind;
   if (q.direction) f.direction = q.direction;
@@ -704,10 +710,44 @@ export async function listMovements(q: MovementQuery) {
     const rx = { $regex: looseRx(q.q.trim()), $options: "i" };
     f.$or = [{ productName: rx }, { productCode: rx }];
   }
+  return f;
+}
+export async function listMovements(q: MovementQuery) {
+  const { movements } = await cols();
+  const f = movementFilter(q);
   const perPage = Math.min(Math.max(q.perPage ?? 50, 5), 200);
   const page = Math.max(q.page ?? 1, 1);
   const [rows, total] = await Promise.all([movements.find(f).sort({ at: -1, _id: -1 }).skip((page - 1) * perPage).limit(perPage).toArray(), movements.countDocuments(f)]);
   return { rows: rows.map(movementView), total, page, pages: Math.max(1, Math.ceil(total / perPage)) };
+}
+
+/** Totals of the entries matching a filter (cancelled entries left out): IN, OUT and rejected. Units are added as they are. */
+export async function movementTotals(q: MovementQuery) {
+  const { movements } = await cols();
+  const rows = await movements.aggregate<{ _id: MovementKind; qty: number; n: number }>([{ $match: { ...movementFilter(q), voided: null } }, { $group: { _id: "$kind", qty: { $sum: "$qty" }, n: { $sum: 1 } } }]).toArray();
+  const get = (k: MovementKind) => rows.find((r) => r._id === k);
+  return { in: roundQty(get("in")?.qty ?? 0), out: roundQty(get("out")?.qty ?? 0), rejected: roundQty(get("rejected")?.qty ?? 0), entries: rows.reduce((s, r) => s + r.n, 0) };
+}
+
+/**
+ * Stock movement month by month (India time), oldest first, cancelled entries left out: IN, OUT and rejected
+ * (defect from the supplier / in factory). Every unit is added as it is (pieces and kg together).
+ */
+export async function monthlyMovements(months = 6) {
+  const { movements } = await cols();
+  const last = currentMonthIST();
+  const first = shiftMonth(last, -(months - 1));
+  const rows = await movements
+    .aggregate<{ _id: { m: string; k: MovementKind; d: StockDirection | null }; qty: number }>([
+      { $match: { voided: null, at: { $gte: istDayStart(`${first}-01`) } } },
+      { $group: { _id: { m: { $dateToString: { format: "%Y-%m", date: "$at", timezone: "Asia/Kolkata" } }, k: "$kind", d: { $ifNull: ["$direction", null] } }, qty: { $sum: "$qty" } } },
+    ])
+    .toArray();
+  return Array.from({ length: months }, (_, i) => {
+    const m = shiftMonth(first, i);
+    const sum = (k: MovementKind, d?: StockDirection) => roundQty(rows.filter((r) => r._id.m === m && r._id.k === k && (!d || r._id.d === d)).reduce((s, r) => s + r.qty, 0));
+    return { month: m, label: monthLabel(m), in: sum("in"), out: sum("out"), rejectedSupplier: sum("rejected", "in"), rejectedFactory: sum("rejected", "out") };
+  });
 }
 
 /** All pieces of one product ever rejected (IN + OUT, without cancelled entries). */

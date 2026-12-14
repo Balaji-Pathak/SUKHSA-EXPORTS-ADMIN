@@ -6,7 +6,7 @@ import { CheckCircle2, Copy, Gem, PackagePlus, Plus, Save, Send, Trash2 } from "
 import { btn, field } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { MAX_PRODUCTS, QTY_MAX, ddmmyyyy } from "@/lib/orders/fields";
-import { STONE_BRANDS, STONE_COLORS, STONE_PACKING, stoneParts, type StoneOption } from "@/lib/orders/stone";
+import { STONE_BRANDS, STONE_COLORS, STONE_PACKING, pairId, stoneParts, type StoneOption } from "@/lib/orders/stone";
 import { todayIST } from "@/lib/dates";
 import { cameFromApp } from "@/lib/client/nav-history";
 
@@ -19,6 +19,7 @@ export interface StoneOrderToEdit {
   items: {
     id: string;
     productId?: string | null;
+    pairProductId?: string | null;
     productName?: string | null;
     stoneType?: string | null;
     quantity: number;
@@ -59,6 +60,8 @@ const OTHER = "__other__";
 const req = <span className="text-red-600">*</span>;
 const Err = ({ msg }: { msg?: string }) => (msg ? <span className="mt-1 block text-xs text-red-600">{msg}</span> : null);
 const sizeText = (s: string) => s || "No size";
+/** The form's id for a saved line: the product, or "<fix>+<runner>" for a pair. */
+const savedId = (it: { productId?: string | null; pairProductId?: string | null }) => (it.productId ? (it.pairProductId ? pairId(it.productId, it.pairProductId) : it.productId) : "");
 
 /** A dropdown. With allowOther (Brand), "Other" lets a value that isn't listed be typed. */
 function Pick({ label, options, value, onChange, error, allowOther = false, disabled = false, placeholder = "Choose…", optional = false }: {
@@ -134,8 +137,11 @@ export function StoneOrderForm({ mode, catalog, edit }: { mode: "public" | "pane
   // Editing: a stone that is no longer offered (switched off) still shows on its saved line.
   const options = useMemo(() => {
     const all = [...catalog];
-    for (const it of edit?.items ?? [])
-      if (it.productId && it.productName && !all.some((s) => s.id === it.productId)) all.push({ id: it.productId, name: it.productName, type: it.stoneType ?? "", ...stoneParts(it.productName) });
+    for (const it of edit?.items ?? []) {
+      const id = savedId(it);
+      if (id && it.productName && !all.some((s) => s.id === id))
+        all.push({ id, name: it.productName, type: it.stoneType ?? "", ...stoneParts(it.productName), ...(it.pairProductId ? { variant: stoneParts(it.productName).variant, pair: [it.productId!, it.pairProductId] as [string, string] } : {}) });
+    }
     return all;
   }, [catalog, edit]);
   const types = useMemo(() => [...new Set(options.map((s) => s.type))], [options]);
@@ -146,7 +152,7 @@ export function StoneOrderForm({ mode, catalog, edit }: { mode: "public" | "pane
   const [items, setItems] = useState<Draft[]>(() =>
     edit
       ? edit.items.map((it, i) => {
-          const s = options.find((x) => x.id === it.productId);
+          const s = options.find((x) => x.id === savedId(it));
           return {
             key: i === 0 ? 0 : -i,
             type: s?.type ?? it.stoneType ?? "",
@@ -409,14 +415,17 @@ export function StoneOrderForm({ mode, catalog, edit }: { mode: "public" | "pane
               </div>
               {/* what the customer wants with it */}
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                <label className="block">
-                  <span className={field.label}>Quantity {req}</span>
-                  <input type="number" inputMode="numeric" min={1} max={QTY_MAX} step={1} value={p.quantity} onChange={(e) => update(i, { quantity: e.target.value }, ["quantity"])} placeholder="e.g. 25" className={`${field.input} ${err(k("quantity")) ? "border-red-400" : ""}`} aria-invalid={!!err(k("quantity"))} />
-                  <Err msg={err(k("quantity"))} />
-                </label>
                 <Pick key={`brand-${p.key}`} label="Brand" options={list(STONE_BRANDS)} allowOther value={p.brand} onChange={(v) => update(i, { brand: v }, ["brand"])} error={err(k("brand"))} />
                 <Pick label="Color" options={list(STONE_COLORS)} value={p.color} onChange={(v) => update(i, { color: v }, ["color"])} error={err(k("color"))} />
                 <Pick label="Packing" options={list(STONE_PACKING)} value={p.packing} onChange={(v) => update(i, { packing: v }, ["packing"])} error={err(k("packing"))} />
+                <label className="block">
+                  <span className={field.label}>Quantity{chosen?.pair ? " (pairs)" : ""} {req}</span>
+                  <input type="number" inputMode="numeric" min={1} max={QTY_MAX} step={1} value={p.quantity} onChange={(e) => update(i, { quantity: e.target.value }, ["quantity"])} placeholder={chosen?.pair ? "e.g. 20 pairs" : "e.g. 25"} className={`${field.input} ${err(k("quantity")) ? "border-red-400" : ""}`} aria-invalid={!!err(k("quantity"))} />
+                  {chosen?.pair && !err(k("quantity")) && (
+                    <span className={field.hint}>{Number(p.quantity) > 0 ? `${p.quantity} Fix + ${p.quantity} Runner stones` : "Each pair = 1 Fix + 1 Runner stone"}</span>
+                  )}
+                  <Err msg={err(k("quantity"))} />
+                </label>
               </div>
               <div className="grid gap-4 sm:grid-cols-3">
                 <label className="block sm:col-span-2">

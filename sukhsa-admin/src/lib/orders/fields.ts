@@ -149,6 +149,7 @@ export type ProductInput = Record<ChoiceKey, string> & {
   spares?: Spare[];
   /** Stone orders (Sarvottam): the product's name, its type and the packing */
   productName?: string | null;
+  pairProductId?: string | null;
   stoneType?: string | null;
   packing?: string | null;
 };
@@ -173,10 +174,10 @@ export function orderDescription(o: { address: string; email?: string | null; it
         `Type: ${p.stoneType ?? ""}`,
         `Size: ${p.size}`,
         `Variant: ${p.variant ?? ""}`,
-        `Qty: ${p.quantity}`,
         `Brand: ${p.brand}`,
         `Color: ${p.color}`,
         `Packing: ${p.packing ?? ""}`,
+        p.pairProductId ? `Qty: ${p.quantity} pairs (${p.quantity} Fix + ${p.quantity} Runner)` : `Qty: ${p.quantity}`,
         `Delivery Date: ${ddmmyyyy(p.expectedDelivery)}`,
         `Special note: ${p.note || "No note"}`,
       );

@@ -6,14 +6,17 @@ import { COLLECTIONS, type OrderItem, type Product, type ProductCategory } from 
 import { ApiError } from "@/lib/api/errors";
 import { DATE_RE } from "@/lib/dates";
 import { MAX_PRODUCTS, QTY_MAX } from "@/lib/orders/fields";
-import { NOT_STONE_CATEGORIES, STONE_COLORS, STONE_PACKING, stoneParts, stoneSizeLabel, type StoneOption } from "@/lib/orders/stone";
+import { NOT_STONE_CATEGORIES, STONE_COLORS, STONE_PACKING, pairId, pairOptions, stoneParts, stoneSizeLabel, type StoneOption } from "@/lib/orders/stone";
 
 /**
  * Stone orders (Sarvottam): the products that can be ordered and the checks on an order line.
  * See orders/stone.ts for what an order line holds.
  */
 
-/** Active stone products (every category except Semi-Finished and Raw Material), by type, size and variant. */
+/**
+ * Active stone products (every category except Semi-Finished and Raw Material), by type, size and variant,
+ * with the Fix + Runner pairs (Red, Black) where a size has both stones.
+ */
 export async function stoneCatalog(): Promise<StoneOption[]> {
   const db = await getDb();
   const [cats, products] = await Promise.all([
@@ -23,10 +26,10 @@ export async function stoneCatalog(): Promise<StoneOption[]> {
   const stoneCats = cats.filter((c) => !NOT_STONE_CATEGORIES.includes(c.name.trim().toLowerCase()));
   const order = new Map(stoneCats.map((c, i) => [String(c._id), i]));
   const name = new Map(stoneCats.map((c) => [String(c._id), c.name]));
-  return products
+  const singles: StoneOption[] = products
     .filter((p) => order.has(String(p.categoryId)))
-    .map((p) => ({ id: String(p._id), name: p.name, type: name.get(String(p.categoryId))!, ...stoneParts(p.name) }))
-    .sort(
+    .map((p) => ({ id: String(p._id), name: p.name, type: name.get(String(p.categoryId))!, ...stoneParts(p.name) }));
+  return [...singles, ...pairOptions(singles)].sort(
       (a, b) =>
         order.get(idOfType(stoneCats, a.type))! - order.get(idOfType(stoneCats, b.type))! ||
         (Number(a.size) || 9999) - (Number(b.size) || 9999) ||
@@ -40,7 +43,7 @@ const choice = (label: string, options: string[]) =>
 
 /** One order line as sent by the form. The product's name, type, size and variant are read from the inventory, never taken from the form. */
 export const stoneProductInput = z.object({
-  productId: z.string({ message: "Choose the product" }).trim().min(1, "Choose the product").max(40),
+  productId: z.string({ message: "Choose the product" }).trim().min(1, "Choose the product").max(60),
   quantity: z.coerce
     .number({ message: "Enter the quantity" })
     .int("Quantity must be a whole number")
@@ -67,19 +70,26 @@ export type StoneOrderInput = z.infer<typeof stoneOrderInput>;
  */
 export async function stoneItems(items: StoneOrderInput["items"], before: (OrderItem | null)[] = []) {
   const catalog = new Map((await stoneCatalog()).map((s) => [s.id, s]));
-  const missing = items.filter((p, i) => !catalog.has(p.productId) && before[i]?.productId === p.productId).map((p) => p.productId);
-  // Products kept from the saved order but no longer offered: read them as they are now (name and category).
+  const savedId = (b: OrderItem | null | undefined) => (b?.productId ? (b.pairProductId ? pairId(b.productId, b.pairProductId) : b.productId) : null);
+  const missing = items.filter((p, i) => !catalog.has(p.productId) && savedId(before[i]) === p.productId).map((p) => p.productId);
+  // Stones kept from the saved order but no longer offered (switched off): read them as they are now.
   if (missing.length) {
     const db = await getDb();
-    const ids = missing.filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id));
-    const kept = await db.collection<Product>(COLLECTIONS.products).find({ _id: { $in: ids } }, { projection: { name: 1, categoryName: 1 } }).toArray();
-    for (const p of kept) catalog.set(String(p._id), { id: String(p._id), name: p.name, type: p.categoryName, ...stoneParts(p.name) });
+    const ids = missing.flatMap((id) => id.split("+")).filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id));
+    const kept = new Map((await db.collection<Product>(COLLECTIONS.products).find({ _id: { $in: ids } }, { projection: { name: 1, categoryName: 1 } }).toArray()).map((p) => [String(p._id), p]));
+    for (const id of missing) {
+      const [a, b] = id.split("+").map((x) => kept.get(x!));
+      if (!a || (id.includes("+") && !b)) continue;
+      const one: StoneOption = { id: String(a._id), name: a.name, type: a.categoryName, ...stoneParts(a.name) };
+      catalog.set(id, b ? { ...one, id, name: a.name.replace(/fix\s+stone/i, "Fix + Runner Stone"), variant: one.variant.replace(/^Fix Stone/, "Fix + Runner Stone"), pair: [String(a._id), String(b._id)] } : one);
+    }
   }
   return items.map((p, i) => {
     const s = catalog.get(p.productId);
     if (!s) throw new ApiError(400, `Product ${i + 1}: choose a stone from the list`, [{ field: `items.${i}.productId`, message: "Choose a stone from the list" }]);
     return {
-      productId: s.id,
+      productId: s.pair ? s.pair[0] : s.id,
+      pairProductId: s.pair ? s.pair[1] : null,
       productName: s.name,
       stoneType: s.type,
       size: stoneSizeLabel(s),
