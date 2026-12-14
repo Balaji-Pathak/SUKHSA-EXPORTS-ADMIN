@@ -33,6 +33,8 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
     const q = new URLSearchParams(Object.entries({ ...sp, page: undefined, ...patch } as SP).filter((e): e is [string, string] => !!e[1]));
     return `/inventory/products${q.size ? `?${q}` : ""}`;
   };
+  // Clear: every filter, the category tab (same "category" filter) and the search; the sort order stays.
+  const clearHref = href(Object.fromEntries([...FILTERS, "q"].map((k) => [k, ""])) as SP);
   const tab = (label: string, id: string | undefined, n: number) => {
     const on = (sp.category ?? undefined) === id;
     return (
@@ -108,7 +110,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
             <input name="q" defaultValue={sp.q} placeholder="Search everything (name, code, category)" className={`${field.input} pl-9`} />
           </form>
           {active > 0 && (
-            <Link href={sp.category ? `/inventory/products?category=${sp.category}` : "/inventory/products"} className={btn.ghost}>
+            <Link href={clearHref} className={btn.ghost}>
               <X className="size-3.5" /> Clear {active} filter{active === 1 ? "" : "s"}
             </Link>
           )}

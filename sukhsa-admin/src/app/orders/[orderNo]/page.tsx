@@ -1,11 +1,11 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { ArrowLeft, CalendarDays, Hash, Mail, MapPin, Package, Pencil, StickyNote, UserRound, Wrench } from "lucide-react";
+import { ArrowLeft, CalendarDays, Cog, Hash, Mail, MapPin, Package, Pencil, StickyNote, UserRound, Wrench } from "lucide-react";
 import { auth } from "@/auth";
 import { getOrder, orderView } from "@/lib/services/orders";
 import { todayIST } from "@/lib/dates";
-import { orderDescription, variantLabel } from "@/lib/orders/fields";
+import { orderDescription, spareLabel, variantLabel } from "@/lib/orders/fields";
 import type { OrderItem } from "@/lib/schema";
 import { pageTitle } from "@/lib/company";
 import { Badge, Card, btn } from "@/components/ui/ui";
@@ -155,6 +155,21 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
               <div className="flex items-start gap-2 border-t border-line bg-accent-soft px-5 py-3 text-sm">
                 <Wrench className="mt-0.5 size-4 shrink-0 text-accent" />
                 <span><b className="text-ink">Special requirements:</b> <span className="text-ink">{it.specialRequirements}</span></span>
+              </div>
+            )}
+            {!!it.spares?.length && (
+              <div className="flex items-start gap-2 border-t border-line px-5 py-3 text-sm">
+                <Cog className="mt-0.5 size-4 shrink-0 text-ink-faint" />
+                <div className="min-w-0">
+                  <b className="text-ink">Spares</b> <span className="text-ink-faint">· loose, with this product</span>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {it.spares.map((s, j) => (
+                      <span key={j} className="rounded-full border border-line bg-surface-2 px-2.5 py-1 text-xs font-semibold text-ink">
+                        {spareLabel(s)} <span className="text-ink-soft">× {s.qty}</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
             <div className="flex items-start gap-2 border-t border-line px-5 py-3 text-sm">

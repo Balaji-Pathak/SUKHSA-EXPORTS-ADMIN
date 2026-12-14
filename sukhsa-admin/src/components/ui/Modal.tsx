@@ -17,7 +17,7 @@ export function Modal({
   title: string;
   subtitle?: string;
   /** "xl" = wide working screen (e.g. Build Monthly Attendance) */
-  size?: "md" | "xl";
+  size?: "md" | "lg" | "xl";
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -37,7 +37,7 @@ export function Modal({
       ref={ref}
       onClose={onClose}
       onClick={(e) => e.target === ref.current && onClose()}
-      className={`m-auto w-[calc(100%-2rem)] rounded-3xl border text-left font-normal whitespace-normal border-line bg-surface p-0 text-ink shadow-soft backdrop:bg-black/40 backdrop:backdrop-blur-sm ${size === "xl" ? "max-w-6xl" : "max-w-lg"}`}
+      className={`m-auto w-[calc(100%-2rem)] rounded-3xl border text-left font-normal whitespace-normal border-line bg-surface p-0 text-ink shadow-soft backdrop:bg-black/40 backdrop:backdrop-blur-sm ${size === "xl" ? "max-w-6xl" : size === "lg" ? "max-w-2xl" : "max-w-lg"}`}
     >
       <div className="flex items-start justify-between gap-4 border-b border-line px-6 py-4">
         <div className="min-w-0">

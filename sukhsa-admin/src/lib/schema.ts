@@ -170,6 +170,8 @@ export interface OrderItem {
   /** "YYYY-MM-DD" */
   expectedDelivery: string;
   note: string;
+  /** Loose parts wanted with this product (see SPARE_PARTS in orders/fields.ts) */
+  spares?: import("@/lib/orders/fields").Spare[];
   delivered: boolean;
   deliveredAt: Date | null;
   deliveredBy?: string | null;

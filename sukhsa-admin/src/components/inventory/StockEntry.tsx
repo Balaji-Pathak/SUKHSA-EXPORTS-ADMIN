@@ -25,7 +25,7 @@ const loose = (s: string) => s.toUpperCase().replace(/[×*]/g, "X").replace(/\s+
 
 // ---------- IN / OUT / Rejected switch ----------
 
-function KindSwitch({ kind, onChange, big = false, kinds = ["in", "out"] }: { kind: MovementKind; onChange: (k: MovementKind) => void; big?: boolean; kinds?: readonly MovementKind[] }) {
+export function KindSwitch({ kind, onChange, big = false, kinds = ["in", "out"] }: { kind: MovementKind; onChange: (k: MovementKind) => void; big?: boolean; kinds?: readonly MovementKind[] }) {
   const item = (k: MovementKind) => {
     const on = kind === k;
     const Icon = k === "in" ? ArrowDownToLine : k === "out" ? ArrowUpFromLine : PackageX;
@@ -238,10 +238,15 @@ export function StockEntryForm({ product, products = [], onDone, big = false, in
       }}
       className="space-y-4"
     >
-      <div>
-        <KindSwitch kind={kind} onChange={setKind} big={big} kinds={["in", "out", "rejected"]} />
-        <p className="mt-2 text-xs text-ink-faint">{KIND_HELP[kind]}</p>
-      </div>
+      {/* Opened for rejected stock: only rejected (IN / OUT are recorded on the Record Stock page) */}
+      {initialKind === "rejected" ? (
+        <p className="text-xs text-ink-faint">{KIND_HELP.rejected}</p>
+      ) : (
+        <div>
+          <KindSwitch kind={kind} onChange={setKind} big={big} kinds={["in", "out", "rejected"]} />
+          <p className="mt-2 text-xs text-ink-faint">{KIND_HELP[kind]}</p>
+        </div>
+      )}
       {rejected && (
         <fieldset>
           <legend className={field.label}>Where is the defect from?</legend>

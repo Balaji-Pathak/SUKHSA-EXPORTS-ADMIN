@@ -8,6 +8,8 @@ import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { CHOICE_FIELDS, GLASS_OPTIONS, NA, NA_FIELDS, codeOfModel, editableInOrder, isBT, optionsFor, pulleyPerOrder, MAX_PRODUCTS, MODEL_SPEC_KEYS, QTY_MAX, VARIANTS, ddmmyyyy, fieldOf, variantLabel, type ChoiceKey } from "@/lib/orders/fields";
 import { todayIST } from "@/lib/dates";
 import { cameFromApp } from "@/lib/client/nav-history";
+import { SparesPicker } from "./SparesPicker";
+import type { Spare } from "@/lib/orders/fields";
 
 /** A saved product model (same shape as modelView() on the server). */
 export interface ModelOption {
@@ -31,6 +33,7 @@ type Draft = Record<ChoiceKey, string> & {
   quantity: string;
   expectedDelivery: string;
   note: string;
+  spares: Spare[];
   /** Editing an order: the saved product's id, its saved delivery date, the model it was made from, delivered or not */
   itemId?: string;
   savedDate?: string;
@@ -51,7 +54,7 @@ export interface OrderToEdit {
   orderNo: string;
   address: string;
   email: string;
-  items: (Record<ChoiceKey, string> & { id: string; variant?: string | null; glass?: string | null; modelCode?: string | null; specialRequirements?: string | null; quantity: number; expectedDelivery: string; note: string; delivered: boolean })[];
+  items: (Record<ChoiceKey, string> & { id: string; variant?: string | null; glass?: string | null; modelCode?: string | null; specialRequirements?: string | null; quantity: number; expectedDelivery: string; note: string; spares?: Spare[] | null; delivered: boolean })[];
 }
 
 /** A saved product back into the form (as "Create new product" until the models are loaded). */
@@ -67,6 +70,7 @@ const draftOf = (it: OrderToEdit["items"][number], key: number): Draft => ({
   quantity: String(it.quantity),
   expectedDelivery: it.expectedDelivery,
   note: it.note ?? "",
+  spares: it.spares ?? [],
   itemId: it.id,
   savedDate: it.expectedDelivery,
   savedModelCode: it.modelCode ?? null,
@@ -92,7 +96,7 @@ type Errors = Record<string, string>;
 // and the browser match (a module-level counter keeps counting on the server across page loads).
 let nextKey = 1;
 const blankSpecs = () => Object.fromEntries(CHOICE_FIELDS.map((f) => [f.key, ""])) as Record<ChoiceKey, string>;
-const emptyProduct = (mode: Draft["mode"], key = nextKey++): Draft => ({ key, mode, modelId: "", ...blankSpecs(), variant: "", glass: "", specialRequirements: "", quantity: "", expectedDelivery: "", note: "" });
+const emptyProduct = (mode: Draft["mode"], key = nextKey++): Draft => ({ key, mode, modelId: "", ...blankSpecs(), variant: "", glass: "", specialRequirements: "", quantity: "", expectedDelivery: "", note: "", spares: [] });
 
 const OTHER = "__other__";
 const req = <span className="text-red-600">*</span>;
@@ -295,6 +299,10 @@ export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: Ord
     );
     clearErr(i, [String(k)]);
   };
+  const setSpares = (i: number, spares: Spare[]) => {
+    setFormError(null);
+    setItems((list) => list.map((p, j) => (j === i ? { ...p, spares } : p)));
+  };
   /** Switch a product between "Select existing model" and "Create new product" (Quantity, Color, Brand, date and note stay). */
   const setMode = (i: number, m: Draft["mode"]) => {
     setItems((list) =>
@@ -321,7 +329,7 @@ export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: Ord
   };
   const remove = async (i: number) => {
     const p = items[i];
-    const filled = p.modelId || CHOICE_FIELDS.some((f) => p[f.key]) || p.quantity || p.expectedDelivery || p.note;
+    const filled = p.modelId || CHOICE_FIELDS.some((f) => p[f.key]) || p.quantity || p.expectedDelivery || p.note || p.spares.length;
     if (filled && !(await confirmDialog({ title: `Remove product ${i + 1}?`, message: "What you entered for this product will be cleared.", tone: "danger", confirmLabel: "Remove" }))) return;
     setItems((list) => list.filter((_, j) => j !== i));
     setErrors({});
@@ -493,6 +501,7 @@ export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: Ord
             </div>
           </>
         );
+        const sparesBlock = <SparesPicker spares={p.spares} productSize={p.size} onChange={(v) => setSpares(i, v)} title={`Spares for product ${i + 1}${m ? ` · ${m.code}` : p.size ? ` · ${p.size}` : ""}`} />;
         return (
           <section key={p.key} className="rounded-2xl border border-line bg-surface shadow-soft">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3">
@@ -587,7 +596,8 @@ export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: Ord
                 )}
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                   {perItem}
-                  {dateAndNote}
+                  {dateAndNote}
+                  {sparesBlock}
                 </div>
               </div>
             ) : (
@@ -611,7 +621,8 @@ export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: Ord
                 {MODEL_SPEC_KEYS.map((k) => (
                   <Choice key={`${k}-${p.key}-${isBT(p.size) ? "bt" : "jt"}`} id={`p${p.key}-${k}`} label={fieldOf(k).label} options={optionsFor(k, p.size)} value={p[k]} onChange={(v) => setItem(i, k, v)} error={err(`items.${i}.${k}`)} />
                 ))}
-                {dateAndNote}
+                {dateAndNote}
+                {sparesBlock}
               </div>
             )}
           </section>

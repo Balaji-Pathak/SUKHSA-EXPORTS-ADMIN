@@ -1,14 +1,13 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { Boxes, CircleAlert, PackageX, Search, TriangleAlert, Warehouse, X } from "lucide-react";
+import { ArrowDownToLine, Boxes, CircleAlert, PackageX, Search, TriangleAlert, Warehouse, X } from "lucide-react";
 import { requireRole } from "@/lib/session";
 import { INVENTORY_ROLES, STOCK_EDIT_ROLES } from "@/lib/access";
-import { listCategories, listProducts, stockProducts, stockSummary, type ProductQuery } from "@/lib/services/inventory";
+import { listCategories, listProducts, stockSummary, type ProductQuery } from "@/lib/services/inventory";
 import { fmtQty } from "@/lib/inventory/catalog";
 import { Card, EmptyState, PageHeader, Pagination, StatCard, btn, field, table } from "@/components/ui/ui";
 import { FilterSelect } from "@/components/inventory/InventoryActions";
 import { StockStatusBadge } from "@/components/inventory/StockUi";
-import { StockEntryButton } from "@/components/inventory/StockEntry";
 import { pageTitle } from "@/lib/company";
 
 export const metadata: Metadata = { title: pageTitle("Stock Levels") };
@@ -22,11 +21,10 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
   const status = (["critical", "low", "zero", "over"] as const).find((s) => s === sp.status);
   const byStock = sp.sort === "low" || sp.sort === "high";
   const sort: ProductQuery["sort"] = byStock ? "stock" : "name";
-  const [list, summary, categories, pickable] = await Promise.all([
+  const [list, summary, categories] = await Promise.all([
     listProducts({ q: sp.q, stocked: true, categoryIds: sp.category ? [sp.category] : undefined, stocks: status ? [status] : undefined, sort, dir: sp.sort === "high" ? "desc" : "asc", page: Number(sp.page) || 1 }),
     stockSummary(),
     listCategories(),
-    canManage ? stockProducts() : [],
   ]);
   const stockCats = categories.filter((c) => c.tracksStock && c.active);
 
@@ -62,7 +60,13 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
       <PageHeader
         title="Stock Levels"
         subtitle="How much of each product is available now, against the levels you set."
-        actions={canManage ? <StockEntryButton products={pickable} /> : undefined}
+        actions={
+          canManage ? (
+            <Link href="/inventory/record" className={btn.primary}>
+              <ArrowDownToLine className="size-4" /> Record stock
+            </Link>
+          ) : undefined
+        }
       />
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -139,7 +143,11 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
                       <td className={table.td}><StockStatusBadge p={p} /></td>
                       {canManage && (
                         <td className={`${table.td} text-right`}>
-                          {p.active && <StockEntryButton compact product={p} />}
+                          {p.active && (
+                            <Link href={`/inventory/record?q=${encodeURIComponent(p.code)}`} className={btn.ghost}>
+                              <ArrowDownToLine className="size-3.5" /> Record stock
+                            </Link>
+                          )}
                         </td>
                       )}
                     </tr>

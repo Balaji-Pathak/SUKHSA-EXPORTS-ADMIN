@@ -484,6 +484,15 @@ export const movementInput = z.discriminatedUnion(
   ],
   { error: "Choose IN, OUT or Rejected" },
 );
+/** IN or OUT for many products at once (Record Stock page): one quantity per product. */
+export const MAX_BULK = 300;
+export const bulkMovementInput = z.object({
+  kind: z.enum(IN_OUT, { error: "Choose IN or OUT" }),
+  items: z
+    .array(z.object({ productId: productField, qty: qtyField }))
+    .min(1, "Enter a quantity for at least one product")
+    .max(MAX_BULK, `At most ${MAX_BULK} products at a time`),
+});
 export const movementPatch = z.object({ kind: z.enum(IN_OUT).optional(), qty: qtyField.optional() });
 /** Cancelling needs no reason (a reason is kept only if an API caller sends one). */
 export const cancelInput = z.object({ reason: z.string().trim().max(300, "Reason is too long").nullable().optional() });
@@ -557,6 +566,46 @@ export async function recordMovement(input: z.infer<typeof movementInput>, actor
     ...(doc.reason ? { reason: doc.reason } : {}),
   });
   return movementView(doc);
+}
+
+/**
+ * Record IN or OUT for many products together. All or nothing: if one product can't take it (not enough stock for
+ * OUT, inactive, stock not tracked), nothing is saved and the error names that product.
+ */
+export async function recordMovements(input: z.infer<typeof bulkMovementInput>, actor: Actor) {
+  const { products, movements } = await cols();
+  const ids = input.items.map((i) => oid(i.productId, "Product"));
+  if (new Set(ids.map(String)).size !== ids.length) throw new ApiError(400, "The same product is listed twice. Enter each product once.");
+  const found = new Map((await products.find({ _id: { $in: ids } }).toArray()).map((p) => [String(p._id), p]));
+  const at = new Date();
+  const by = { ...person(actor), role: actor.role };
+  const docs: StockMovement[] = input.items.map((it, i) => {
+    const p = found.get(String(ids[i]));
+    if (!p) throw notFound("Product");
+    if (!p.tracksStock) throw new ApiError(400, `${p.name} is in "${p.categoryName}", which keeps no stock.`);
+    if (!p.active) throw new ApiError(400, `${p.name} is inactive. Activate it to record stock.`);
+    return { productId: p._id!, productCode: p.code, productName: p.name, uom: p.uom ?? "", kind: input.kind, qty: roundQty(it.qty), at, by };
+  });
+  await inTransaction(async (session) => {
+    for (const d of docs) {
+      try {
+        await moveStock(d.productId, stockEffect(d), session, input.kind === "out" ? "out" : "edit");
+      } catch (e) {
+        // Say which product: "14JT HANDI: Not enough stock. Available stock: 3."
+        if (e instanceof ApiError && e.status === 409) throw new ApiError(409, `${d.productName}: ${e.message}`);
+        throw e;
+      }
+    }
+    const r = await movements.insertMany(docs.map((d) => ({ ...d })), { session });
+    docs.forEach((d, i) => (d._id = r.insertedIds[i]));
+  });
+  await logChange(actor, {
+    action: `stock.${input.kind}`,
+    entity: "stock",
+    entityId: `bulk:${docs.length}`,
+    changes: Object.fromEntries(docs.map((d) => [`${d.productCode} ${d.productName}`, { from: null, to: entryText(d) }])),
+  });
+  return { saved: docs.length, totalQty: roundQty(docs.reduce((s, d) => s + d.qty, 0)), movements: docs.map(movementView) };
 }
 
 /** Correct an IN / OUT entry; the product's stock moves by the difference. Rejections are cancelled and recorded again. */

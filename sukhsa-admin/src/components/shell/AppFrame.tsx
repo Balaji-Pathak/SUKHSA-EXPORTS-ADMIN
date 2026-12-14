@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Suspense, use, useEffect, useState, type ReactNode } from "react";
 import {
+  ArrowDownToLine,
   ArrowLeftRight,
   BadgeCheck,
   Boxes,
@@ -89,6 +90,7 @@ function navFor(role: AppRole): Section[] {
     items: [
       { href: "/inventory/products", label: "Products", icon: PackageSearch, also: ["/inventory/import"] },
       { href: "/inventory/categories", label: "Categories", icon: Layers },
+      { href: "/inventory/record", label: "Record Stock", short: "Record", icon: ArrowDownToLine },
       { href: "/inventory/stock", label: "Stock Levels", short: "Stock", icon: Warehouse, badge: "lowStock" },
       { href: "/inventory/movements", label: "Stock History", short: "History", icon: ArrowLeftRight },
       { href: "/inventory/rejected", label: "Rejected Stock", short: "Rejected", icon: PackageX },
@@ -131,7 +133,7 @@ function navFor(role: AppRole): Section[] {
           ],
         },
         orders,
-        { ...inventory, items: pick(["/inventory/products", "/inventory/stock", "/inventory/movements", "/inventory/rejected"]) },
+        { ...inventory, items: pick(["/inventory/products", "/inventory/record", "/inventory/stock", "/inventory/movements", "/inventory/rejected"]) },
       ],
     },
   ];

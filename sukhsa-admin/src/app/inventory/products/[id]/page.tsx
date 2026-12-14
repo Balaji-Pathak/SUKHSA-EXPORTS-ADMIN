@@ -1,14 +1,14 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { ArrowLeft, Boxes, CheckCircle2, History, IndianRupee, Warehouse } from "lucide-react";
+import { ArrowDownToLine, ArrowLeft, Boxes, CheckCircle2, History, IndianRupee, Warehouse } from "lucide-react";
 import { requireRole } from "@/lib/session";
 import { INVENTORY_MANAGE_ROLES, INVENTORY_ROLES, STOCK_EDIT_ROLES } from "@/lib/access";
 import { ApiError } from "@/lib/api/errors";
 import { getProduct, listCategories, listMovements, productView, rejectedTotal } from "@/lib/services/inventory";
 import { fmtQty } from "@/lib/inventory/catalog";
 import { todayIST } from "@/lib/dates";
-import { Badge, Card, CardHeader, EmptyState, PageHeader, StatCard, table } from "@/components/ui/ui";
+import { Badge, Card, CardHeader, EmptyState, PageHeader, StatCard, btn, table } from "@/components/ui/ui";
 import { EditProductButton } from "@/components/inventory/ProductForm";
 import { ProductStatusActions } from "@/components/inventory/InventoryActions";
 import { OrderCheck } from "@/components/inventory/OrderCheck";
@@ -67,7 +67,14 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
         actions={
           canManage || canStock ? (
             <>
-              {canStock && stocked && p.active && <StockEntryButton product={p} />}
+              {canStock && stocked && p.active && (
+                <>
+                  <Link href={`/inventory/record?q=${encodeURIComponent(p.code)}`} className={btn.secondary}>
+                    <ArrowDownToLine className="size-4" /> Record stock
+                  </Link>
+                  <StockEntryButton product={p} initialKind="rejected" />
+                </>
+              )}
               {canManage && <EditProductButton categories={categories.map((c) => ({ _id: c._id, name: c.name, tracksStock: c.tracksStock, active: c.active }))} product={p} />}
               {canManage && <ProductStatusActions id={p._id} name={p.name} active={p.active} canDelete={!moves?.total} />}
             </>

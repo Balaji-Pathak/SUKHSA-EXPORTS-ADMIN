@@ -11,7 +11,7 @@
  */
 import { jsPDF } from "jspdf";
 import { autoTable, type RowInput } from "jspdf-autotable";
-import { ddmmyyyy, variantLabel } from "./fields";
+import { SPARE_OTHER, SPARE_PARTS, ddmmyyyy, variantLabel, type Spare } from "./fields";
 import { todayIST } from "@/lib/dates";
 
 export interface PdfOrderItem {
@@ -34,6 +34,7 @@ export interface PdfOrderItem {
   stone: string;
   expectedDelivery: string;
   note: string;
+  spares?: Spare[] | null;
   delivered: boolean;
   deliveredAt: string | null;
 }
@@ -226,6 +227,14 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
         { content: "Special\nrequirements", styles: { textColor: AMBER, fontStyle: "bold", fontSize: 7.5, cellPadding: 1.5, fillColor: AMBER_SOFT } },
         { content: t(it.specialRequirements), colSpan: 5, styles: { fontStyle: "bold", fillColor: AMBER_SOFT } },
       ]);
+    // Spares are listed in their own table below; here only a pointer, so they are not missed.
+    if (it.spares?.length) {
+      const n = it.spares.reduce((s, x) => s + x.qty, 0);
+      rows.push([
+        { content: "Spares", styles: { textColor: AMBER, fontStyle: "bold", fillColor: AMBER_SOFT } },
+        { content: `${it.spares.length} spare${it.spares.length === 1 ? "" : "s"} · ${n.toLocaleString("en-IN")} pcs  -  see the Spares table below`, colSpan: 5, styles: { fontStyle: "bold", fillColor: AMBER_SOFT } },
+      ]);
+    }
     rows.push([{ content: "Note", styles: { textColor: FAINT } }, { content: t(it.note) || "No note", colSpan: 5, styles: { textColor: it.note ? INK : FAINT } }]);
     const when = it.delivered ? `Delivered${it.deliveredAt ? ` ${new Date(it.deliveredAt).toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric" })}` : ""}` : `Delivery ${ddmmyyyy(it.expectedDelivery)}`;
     autoTable(doc, {
@@ -247,7 +256,37 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
     y = lastY() + 6;
   });
 
-  // ---- 5. Sign-off
+  // ---- 5. Spares: loose parts wanted with the products, one row each (only when the order has any)
+  const spares = o.items.flatMap((it) => it.spares ?? []);
+  if (spares.length) {
+    if (y + 30 > H - 18) {
+      doc.addPage();
+      y = 22;
+    }
+    const spareQty = spares.reduce((a, s) => a + s.qty, 0);
+    autoTable(doc, {
+      startY: heading("Spares (loose parts with the order)", y + 4),
+      margin: { left: M, right: M, top: 16, bottom: 18 },
+      theme: "grid",
+      styles: { font: "helvetica", fontSize: 9, textColor: INK, lineColor: LINE, lineWidth: 0.25, cellPadding: 2, valign: "middle", overflow: "linebreak" },
+      headStyles: { fillColor: AMBER, textColor: [255, 255, 255], fontStyle: "bold" },
+      footStyles: { fillColor: AMBER_SOFT, textColor: INK, fontStyle: "bold" },
+      alternateRowStyles: { fillColor: ROW },
+      columnStyles: { 0: { cellWidth: 9, halign: "center" }, 1: { cellWidth: 40 }, 3: { cellWidth: 35 }, 4: { halign: "right", cellWidth: 22, fontStyle: "bold" } },
+      head: [["#", "Part", "Option", "For size", { content: "Qty", styles: { halign: "right" } }]],
+      body: spares.map((s, i) => [
+        String(i + 1),
+        s.part === SPARE_OTHER ? "Other" : (SPARE_PARTS.find((p) => p.key === s.part)?.label ?? s.part),
+        { content: t(s.value), styles: { fontStyle: "bold" } },
+        s.size || "Any",
+        s.qty.toLocaleString("en-IN"),
+      ]),
+      foot: [[{ content: "Total", colSpan: 4 }, { content: spareQty.toLocaleString("en-IN"), styles: { halign: "right" } }]],
+    });
+    y = lastY() + 6;
+  }
+
+  // ---- 6. Sign-off
   y += 12;
   if (y + 8 > H - 16) {
     doc.addPage();

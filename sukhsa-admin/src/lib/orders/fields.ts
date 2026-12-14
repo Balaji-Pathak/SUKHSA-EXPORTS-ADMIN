@@ -102,6 +102,31 @@ export const optionsFor = (k: ChoiceKey, size?: string | null) =>
 /** BT models don't save a pulley: it is picked in each order from the size's pulleys. */
 export const pulleyPerOrder = (size?: string | null) => isBT(size);
 
+/**
+ * Spares: loose parts the customer wants along with a product (not fitted on it), e.g. 2 extra pulleys.
+ * Each spare is one part + one of that part's options + the machine size it is for (any size, e.g. a 16JT pulley in a
+ * 14JT order; blank when it doesn't matter) + a quantity. "Other" is anything else, typed in.
+ */
+export interface Spare {
+  /** A SPARE_PARTS key, or "other" */
+  part: string;
+  value: string;
+  /** Machine size it is for (a Size option, e.g. "16JT"), or "" / missing when it doesn't matter */
+  size?: string;
+  qty: number;
+}
+export const SPARE_OTHER = "other";
+const realOptions = (k: ChoiceKey) => fieldOf(k).options.filter((o) => o !== NA && o !== "NONE");
+export const SPARE_PARTS: { key: string; label: string; options: string[] }[] = [
+  ...(["plate", "angle", "khuta", "pulley", "stone", "belt", "shaft", "handi", "hoper"] as ChoiceKey[]).map((k) => ({ key: k, label: fieldOf(k).label, options: realOptions(k) })),
+  { key: "glass", label: "Glass", options: GLASS_OPTIONS },
+];
+export const SPARE_SIZES = () => fieldOf("size").options;
+export const spareLabel = (s: Spare) => `${s.part === SPARE_OTHER ? s.value : `${SPARE_PARTS.find((p) => p.key === s.part)?.label ?? s.part} ${s.value}`}${s.size ? ` (${s.size})` : ""}`;
+/** "Pulley 10" 2 B × 2, Shaft 40MM × 1" */
+export const sparesText = (list?: Spare[] | null) => (list ?? []).map((s) => `${spareLabel(s)} × ${s.qty}`).join(", ");
+export const MAX_SPARES = 30;
+
 export const QTY_MAX = 100000;
 /** Plenty for one order (the Google Form stopped at 5). */
 export const MAX_PRODUCTS = 50;
@@ -120,6 +145,8 @@ export type ProductInput = Record<ChoiceKey, string> & {
   /** "YYYY-MM-DD" */
   expectedDelivery: string;
   note: string;
+  /** Loose parts wanted with this product */
+  spares?: Spare[];
 };
 
 /** "2026-12-06" -> "06/12/2026" (how the team reads dates). */
@@ -153,6 +180,7 @@ export function orderDescription(o: { address: string; email?: string | null; it
       `Stone: ${p.stone}`,
       `Delivery Date: ${ddmmyyyy(p.expectedDelivery)}`,
       ...(p.specialRequirements ? [`Special requirements: ${p.specialRequirements}`] : []),
+      ...(p.spares?.length ? [`Spares: ${sparesText(p.spares)}`] : []),
       `Note: ${p.note || "No note"}`,
     );
   });

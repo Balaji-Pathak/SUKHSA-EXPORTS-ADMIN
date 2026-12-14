@@ -6,7 +6,7 @@ import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, INDEXES, type Order, type OrderItem } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { DATE_RE, todayIST } from "@/lib/dates";
-import { CHOICE_FIELDS, GLASS_OPTIONS, MAX_PRODUCTS, NA, NA_FIELDS, QTY_MAX, VARIANT_CODES, isBT, type ChoiceKey } from "@/lib/orders/fields";
+import { CHOICE_FIELDS, GLASS_OPTIONS, MAX_PRODUCTS, MAX_SPARES, NA, NA_FIELDS, QTY_MAX, SPARE_OTHER, SPARE_PARTS, VARIANT_CODES, isBT, sparesText, type ChoiceKey } from "@/lib/orders/fields";
 import { logChange } from "./audit";
 import { checkAgainstModel } from "./product-models";
 import { notifyRoles } from "./notifications";
@@ -40,6 +40,20 @@ export const productInput = z.object({
     .max(QTY_MAX, `Quantity can be at most ${QTY_MAX}`),
   expectedDelivery: z.string().regex(DATE_RE, "Choose the expected delivery date"),
   note: z.string().trim().max(500, "Note is too long").default(""),
+  /** Loose parts wanted with this product: a listed part and option (or "Other", typed) and a quantity */
+  spares: z
+    .array(
+      z
+        .object({
+          part: z.string().refine((v) => v === SPARE_OTHER || SPARE_PARTS.some((p) => p.key === v), "Choose a listed part"),
+          value: z.string().trim().min(1, "Choose the spare").max(80, "Spare is too long"),
+          size: z.string().trim().refine((v) => v === "" || CHOICE_FIELDS.find((f) => f.key === "size")!.options.includes(v), "Choose a listed size").default(""),
+          qty: z.coerce.number({ message: "Enter the spare quantity" }).int("Spare quantity must be a whole number").min(1, "Spare quantity must be at least 1").max(QTY_MAX, `Spare quantity can be at most ${QTY_MAX}`),
+        })
+        .refine((s) => s.part === SPARE_OTHER || SPARE_PARTS.find((p) => p.key === s.part)!.options.includes(s.value), { message: "Choose one of the listed options", path: ["value"] }),
+    )
+    .max(MAX_SPARES, `At most ${MAX_SPARES} spares per product`)
+    .default([]),
   /** BT sizes only */
   glass: z.string().trim().nullable().optional(),
 }).superRefine((p, ctx) => {
@@ -231,6 +245,7 @@ export async function updateOrder(orderId: string, input: OrderInput, itemIds: (
       const b = it[k] ?? null;
       if ((a === "" ? null : a) !== (b === "" ? null : b)) changes[`product ${i + 1} ${k}`] = { from: a, to: b };
     }
+    if (sparesText(old.spares) !== sparesText(it.spares)) changes[`product ${i + 1} spares`] = { from: sparesText(old.spares) || null, to: sparesText(it.spares) || null };
     if (o.items.indexOf(old) !== i) changes[`product ${o.items.indexOf(old) + 1} moved`] = { from: o.items.indexOf(old) + 1, to: i + 1 };
   });
   o.items.filter((x) => !items.some((it) => it.id === x.id)).forEach((x) => (changes[`product ${o.items.indexOf(x) + 1} removed`] = { from: label(x), to: null }));

@@ -1,16 +1,16 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { ObjectId } from "mongodb";
-import { History, Search } from "lucide-react";
+import { ArrowDownToLine, History, Search } from "lucide-react";
 import { requireRole } from "@/lib/session";
 import { INVENTORY_MANAGE_ROLES, INVENTORY_ROLES, STOCK_EDIT_ROLES } from "@/lib/access";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type Product } from "@/lib/schema";
-import { listMovements, stockProducts } from "@/lib/services/inventory";
+import { listMovements } from "@/lib/services/inventory";
 import { MOVEMENT_KINDS, fmtQty, type MovementKind } from "@/lib/inventory/catalog";
-import { Card, EmptyState, PageHeader, Pagination, field, table } from "@/components/ui/ui";
+import { Card, EmptyState, PageHeader, Pagination, btn, field, table } from "@/components/ui/ui";
 import { EntryBadge, StockChange } from "@/components/inventory/StockUi";
-import { MovementActions, StockEntryButton } from "@/components/inventory/StockEntry";
+import { MovementActions } from "@/components/inventory/StockEntry";
 import { pageTitle } from "@/lib/company";
 
 export const metadata: Metadata = { title: pageTitle("Stock History") };
@@ -24,7 +24,7 @@ export default async function MovementsPage({ searchParams }: { searchParams: Pr
   const canEdit = STOCK_EDIT_ROLES.includes(user.role);
   const sp = await searchParams;
   const kind: MovementKind | undefined = MOVEMENT_KINDS.find((k) => k === sp.kind);
-  const [list, products] = await Promise.all([listMovements({ q: sp.q, kind, productId: sp.productId, page: Number(sp.page) || 1 }), canEdit ? stockProducts() : []]);
+  const list = await listMovements({ q: sp.q, kind, productId: sp.productId, page: Number(sp.page) || 1 });
   // Current stock of the products on this page (edit / delete show what the stock becomes).
   const ids = [...new Set(list.rows.map((m) => m.productId))].map((id) => new ObjectId(id));
   const stockNow = new Map(
@@ -48,7 +48,13 @@ export default async function MovementsPage({ searchParams }: { searchParams: Pr
       <PageHeader
         title="Stock History"
         subtitle="Every IN, OUT and rejected entry, newest first. A cancelled entry stays here but no longer counts."
-        actions={canEdit ? <StockEntryButton products={products} /> : undefined}
+        actions={
+          canEdit ? (
+            <Link href="/inventory/record" className={btn.primary}>
+              <ArrowDownToLine className="size-4" /> Record stock
+            </Link>
+          ) : undefined
+        }
       />
       <Card>
         <div className="flex flex-col gap-3 border-b border-line p-4 lg:flex-row lg:items-center lg:justify-between">
