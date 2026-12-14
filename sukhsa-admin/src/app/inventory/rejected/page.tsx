@@ -36,7 +36,7 @@ export default async function RejectedPage({ searchParams }: { searchParams: Pro
 
   return (
     <div className="animate-rise">
-      <PageHeader title="Rejected Stock" subtitle="Bad pieces, kept apart from the available stock. Coming IN = bad when they reached us. Going OUT = bad pieces from our stock." actions={<StockEntryButton products={products} initialKind="rejected" />} />
+      <PageHeader title="Rejected Stock" subtitle="Defective pieces, kept apart from the available stock." actions={<StockEntryButton products={products} initialKind="rejected" />} />
       <Card>
         <div className="flex flex-col gap-3 border-b border-line p-4 lg:flex-row lg:items-center lg:justify-between">
           <form className="relative w-full lg:max-w-sm" action="/inventory/rejected">
@@ -46,8 +46,8 @@ export default async function RejectedPage({ searchParams }: { searchParams: Pro
           </form>
           <div className="flex flex-wrap gap-1.5">
             {chip("All", undefined)}
-            {chip("Coming IN", "in")}
-            {chip("Going OUT", "out")}
+            {chip("Defect from the Supplier", "in")}
+            {chip("In Factory", "out")}
           </div>
         </div>
         {list.rows.length === 0 ? (
@@ -80,7 +80,7 @@ export default async function RejectedPage({ searchParams }: { searchParams: Pro
                     </td>
                     <td className={table.td}>
                       <EntryBadge m={m} />
-                      {m.cancelled && <div className="mt-0.5 max-w-56 whitespace-normal text-xs text-ink-faint">{m.cancelled.by}, {when(m.cancelled.at)}: {m.cancelled.reason}</div>}
+                      {m.cancelled && <div className="mt-0.5 max-w-56 whitespace-normal text-xs text-ink-faint">{m.cancelled.by}, {when(m.cancelled.at)}{m.cancelled.reason ? `: ${m.cancelled.reason}` : ""}</div>}
                     </td>
                     <td className={`${table.num} font-semibold ${m.cancelled ? "line-through opacity-60" : ""}`}>
                       {fmtQty(m.qty)} <span className="text-xs font-normal text-ink-faint">{m.uom}</span>

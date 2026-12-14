@@ -66,19 +66,19 @@ export function stockForCategoryName(name: string): boolean {
  */
 export const MOVEMENT_KINDS = ["in", "out", "rejected"] as const;
 export type MovementKind = (typeof MOVEMENT_KINDS)[number];
-/** When goods were rejected: "in" = coming in (on arrival), "out" = going out (already in our stock). */
+/** Where the defect came from: "in" = from the supplier (bad on arrival), "out" = in the factory (bad pieces from our stock). Stored as in / out. */
 export type StockDirection = "in" | "out";
 export const MOVEMENT_LABEL: Record<MovementKind, string> = { in: "IN", out: "OUT", rejected: "Rejected" };
 /** The two kinds of rejection, in plain words. */
-export const REJECTED_WHEN: Record<StockDirection, string> = { in: "Coming IN", out: "Going OUT" };
+export const REJECTED_WHEN: Record<StockDirection, string> = { in: "Defect from the Supplier", out: "In Factory" };
 export const movementLabel = (m: { kind: MovementKind; direction?: StockDirection | null }) => (m.kind === "rejected" && m.direction ? `Rejected · ${REJECTED_WHEN[m.direction]}` : MOVEMENT_LABEL[m.kind]);
 
 /**
  * What one entry does to the available (usable) stock. The whole system uses only this rule:
  *   IN            + qty
  *   OUT           − qty
- *   Rejected IN   0      bad on arrival: never became usable stock
- *   Rejected OUT  − qty  bad goods found in our stock: taken off the usable stock
+ *   Rejected · Defect from the Supplier  0      bad on arrival: never became usable stock
+ *   Rejected · In Factory                − qty  bad pieces found in our stock: taken off the usable stock
  * So a rejection can never increase the available stock.
  */
 export function stockEffect(m: { kind: MovementKind; direction?: StockDirection | null; qty: number }): number {
@@ -87,6 +87,8 @@ export function stockEffect(m: { kind: MovementKind; direction?: StockDirection 
   return m.direction === "out" ? -m.qty : 0;
 }
 
+
+/** Rejection reasons to choose from; "Other" asks what was wrong. */
 export const REJECT_REASONS = ["Damaged", "Defective / poor quality", "Wrong size or specification", "Wrong item", "Rusted / expired", "Other"] as const;
 
 /** A product with no IN / OUT for this many days is "not moving". */

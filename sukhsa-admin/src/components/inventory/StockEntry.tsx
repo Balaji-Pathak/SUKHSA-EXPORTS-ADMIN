@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { ArrowDownToLine, ArrowUpFromLine, Ban, PackageX, Pencil, Search, X } from "lucide-react";
 import { Modal, FormError } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
-import { promptDialog, toast } from "@/components/ui/dialogs";
+import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
 import { todayIST } from "@/lib/dates";
 import { INSUFFICIENT, REJECT_REASONS, fmtQty, movementLabel, qtyProblem, roundQty, stockEffect, type MovementKind, type StockDirection } from "@/lib/inventory/catalog";
@@ -187,7 +187,7 @@ const KIND_HELP: Record<MovementKind, string> = {
 };
 
 /**
- * Type (IN / OUT / Rejected) + product + quantity; a rejection also needs a reason and a date.
+ * Type (IN / OUT / Rejected) + product + quantity; a rejection also needs a reason (required) and a date.
  * Give `product` to fix the product (product page, Stock Levels row), or `products` to pick one (guards, Stock History).
  * Nothing can take the stock below 0 (the server checks it too).
  */
@@ -199,7 +199,6 @@ export function StockEntryForm({ product, products = [], onDone, big = false, in
   const [reason, setReason] = useState("");
   const [otherReason, setOtherReason] = useState("");
   const [date, setDate] = useState(todayIST());
-  const [remarks, setRemarks] = useState("");
   const [qty, setQty] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -217,10 +216,11 @@ export function StockEntryForm({ product, products = [], onDone, big = false, in
     setError(null);
     start(async () => {
       try {
-        await api("/api/v1/inventory/movements", { body: { productId: p._id, kind, qty: n, ...(rejected ? { direction, reason: fullReason, date, remarks } : {}) } });
+        await api("/api/v1/inventory/movements", { body: { productId: p._id, kind, qty: n, ...(rejected ? { direction, reason: fullReason, date } : {}) } });
         toast(`${movementLabel({ kind, direction })} ${fmtQty(n)} · ${p.name}`);
         setQty("");
-        setRemarks("");
+        setReason("");
+        setOtherReason("");
         if (!product) setPicked({ ...p, stockQty: roundQty(p.stockQty + effect) });
         router.refresh();
         onDone?.();
@@ -244,16 +244,16 @@ export function StockEntryForm({ product, products = [], onDone, big = false, in
       </div>
       {rejected && (
         <fieldset>
-          <legend className={field.label}>When were the pieces rejected?</legend>
+          <legend className={field.label}>Where is the defect from?</legend>
           <div className="grid gap-2 sm:grid-cols-2">
             {(
               [
-                ["in", "Coming IN", "Bad when they reached us. Stock stays the same."],
-                ["out", "Going OUT", "Bad pieces from our stock. Stock goes down."],
+                ["in", "Defect from the Supplier", "Bad when they reached us. Stock stays the same."],
+                ["out", "In Factory", "Went bad in our factory. Stock goes down."],
               ] as const
             ).map(([v, title, help]) => (
-              <label key={v} className={`flex cursor-pointer gap-2.5 rounded-xl border p-3 transition ${direction === v ? "border-amber-600 bg-amber-500/10" : "border-line hover:border-ink-faint"}`}>
-                <input type="radio" name="direction" value={v} checked={direction === v} onChange={() => setDirection(v)} className="mt-0.5 accent-amber-600" />
+              <label key={v} className={`flex! cursor-pointer gap-2.5 rounded-xl border p-3 transition ${direction === v ? "border-amber-600 bg-amber-500/10" : "border-line hover:border-ink-faint"}`}>
+                <input type="radio" name="direction" value={v} checked={direction === v} onChange={() => setDirection(v)} className="mt-0.5 w-auto shrink-0 accent-amber-600" />
                 <span>
                   <span className="block text-sm font-semibold text-ink">{title}</span>
                   <span className="block text-xs text-ink-soft">{help}</span>
@@ -274,7 +274,7 @@ export function StockEntryForm({ product, products = [], onDone, big = false, in
         <>
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block">
-              <span className={field.label}>Reason</span>
+              <span className={field.label}>Reason *</span>
               <select value={reason} onChange={(e) => setReason(e.target.value)} required className={field.input}>
                 <option value="" disabled>
                   Choose a reason
@@ -287,20 +287,16 @@ export function StockEntryForm({ product, products = [], onDone, big = false, in
               </select>
             </label>
             <label className="block">
-              <span className={field.label}>Date</span>
+              <span className={field.label}>Date *</span>
               <input type="date" value={date} max={todayIST()} onChange={(e) => setDate(e.target.value)} required className={field.input} />
             </label>
           </div>
           {reason === "Other" && (
             <label className="block">
-              <span className={field.label}>What was wrong?</span>
-              <input value={otherReason} onChange={(e) => setOtherReason(e.target.value)} required minLength={3} maxLength={120} className={field.input} />
+              <span className={field.label}>What was wrong? *</span>
+              <input value={otherReason} onChange={(e) => setOtherReason(e.target.value)} required minLength={3} maxLength={120} placeholder="e.g. Cracked body" className={field.input} />
             </label>
           )}
-          <label className="block">
-            <span className={field.label}>Remarks (optional)</span>
-            <textarea value={remarks} onChange={(e) => setRemarks(e.target.value)} rows={2} maxLength={500} className={field.input} />
-          </label>
         </>
       )}
       {p && after !== null && after >= 0 && (
@@ -414,19 +410,17 @@ export function MovementActions({ movement: m, stockNow, canManage = false }: { 
             toast(`Can't cancel: ${m.productName} would go below 0 (only ${fmtQty(stockNow!)} left).`, "error");
             return;
           }
-          const why = await promptDialog({
+          const yes = await confirmDialog({
             title: "Cancel this entry?",
             message: `${movementLabel(m)} ${fmtQty(m.qty)} · ${m.productName}.${base !== null ? ` Available stock becomes ${fmtQty(base)}.` : ""} It stays in the history, marked cancelled.`,
-            label: rejected ? "Reason" : "Reason (optional)",
-            required: rejected,
             confirmLabel: "Cancel entry",
             cancelLabel: "Keep it",
             tone: "danger",
           });
-          if (why === null) return;
+          if (!yes) return;
           start(async () => {
             try {
-              await api(`/api/v1/inventory/movements/${m._id}`, { method: "DELETE", body: { reason: why } });
+              await api(`/api/v1/inventory/movements/${m._id}`, { method: "DELETE", body: {} });
               toast("Entry cancelled");
               router.refresh();
             } catch (e) {

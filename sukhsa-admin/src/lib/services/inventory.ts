@@ -458,18 +458,20 @@ export const movementInput = z.discriminatedUnion(
       kind: z.literal("rejected"),
       productId: productField,
       qty: qtyField,
-      direction: z.enum(IN_OUT, { error: "Choose Coming IN or Going OUT" }),
+      direction: z.enum(IN_OUT, { error: "Choose Defect from the Supplier or In Factory" }),
       reason: z.string({ error: "Give the rejection reason" }).transform(cleanName).pipe(z.string().min(3, "Give the rejection reason").max(120, "Reason is too long")),
       date: z
         .string({ error: "Choose the date" })
         .refine((d) => DATE_RE.test(d) && shiftDate(d, 0) === d, "Choose a valid date")
         .refine((d) => d <= todayIST(), "The date can't be in the future"),
+      /** Older entries had separate remarks; new ones put everything in the reason. */
       remarks: z.string().trim().max(500, "Remarks are too long").nullable().optional(),
     }),
   ],
   { error: "Choose IN, OUT or Rejected" },
 );
 export const movementPatch = z.object({ kind: z.enum(IN_OUT).optional(), qty: qtyField.optional() });
+/** Cancelling needs no reason (a reason is kept only if an API caller sends one). */
 export const cancelInput = z.object({ reason: z.string().trim().max(300, "Reason is too long").nullable().optional() });
 
 /**
@@ -600,7 +602,6 @@ export async function cancelMovement(id: string, input: z.infer<typeof cancelInp
     if (m.voided) throw new ApiError(409, "This entry is already cancelled.");
     if (m.kind === "rejected") {
       if (!INVENTORY_MANAGE_ROLES.includes(actor.role)) throw new ApiError(403, "Only Admin or the Super Admin can cancel a rejection");
-      if (!reason) throw new ApiError(400, "Say why this rejection is being cancelled");
     }
     await moveStock(m.productId, roundQty(-stockEffect(m)), session, "edit");
     const r = await movements.updateOne({ _id, kind: m.kind, qty: m.qty, voided: null }, { $set: { voided: { at: new Date(), by: person(actor), reason } } }, { session });
@@ -621,7 +622,7 @@ export async function cancelMovement(id: string, input: z.infer<typeof cancelInp
 export interface MovementQuery {
   productId?: string;
   kind?: MovementKind;
-  /** Rejected entries: found on arrival or in stock */
+  /** Rejected entries: defect from the supplier (in) or in factory (out) */
   direction?: StockDirection;
   q?: string;
   /** Only entries made by this person (the guard's own list) */

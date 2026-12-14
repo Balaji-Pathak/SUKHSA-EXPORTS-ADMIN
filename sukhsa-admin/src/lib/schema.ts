@@ -95,7 +95,7 @@ export interface StockMovement {
   uom: string;
   kind: import("@/lib/inventory/catalog").MovementKind;
   qty: number;
-  /** Rejected only: found on arrival ("in") or in our stock ("out") */
+  /** Rejected only: defect from the supplier ("in") or in factory ("out") */
   direction?: import("@/lib/inventory/catalog").StockDirection;
   reason?: string;
   remarks?: string | null;
