@@ -15,7 +15,7 @@ export interface StockPick {
   _id: string;
   code: string;
   name: string;
-  uom: string;
+  uom: string | null;
   stockQty: number;
   categoryName?: string;
 }
@@ -330,7 +330,7 @@ export function StockEntryButton({ product, products, compact = false, initialKi
       >
         <Icon className={compact ? "size-3.5" : "size-4"} /> {label}
       </button>
-      <Modal open={open} onClose={() => setOpen(false)} title={product ? `${label} · ${product.name}` : label} subtitle={product ? `Available: ${fmtQty(product.stockQty)} ${product.uom}` : undefined}>
+      <Modal open={open} onClose={() => setOpen(false)} title={product ? `${label} · ${product.name}` : label} subtitle={product ? `Available: ${fmtQty(product.stockQty)}${product.uom ? ` ${product.uom}` : ""}` : undefined}>
         <StockEntryForm key={key} initialKind={initialKind} product={product} products={products} onDone={() => setOpen(false)} />
       </Modal>
     </>

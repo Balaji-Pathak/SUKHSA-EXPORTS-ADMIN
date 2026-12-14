@@ -9,7 +9,7 @@ import { Badge, Card, EmptyState, PageHeader, Pagination, btn, field, table } fr
 import type { ReactNode } from "react";
 import { EditProductButton } from "@/components/inventory/ProductForm";
 import { ColumnFilter } from "@/components/inventory/ColumnFilter";
-import { pageTitle } from "@/lib/company";
+import { COMPANY, pageTitle } from "@/lib/company";
 
 export const metadata: Metadata = { title: pageTitle("Products") };
 
@@ -136,6 +136,8 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
                   {head("Product", "name", <ColumnFilter title="Product" boxes={[{ param: "name", label: "Name contains", placeholder: "e.g. pulley or 32x14" }]} />)}
                   {head("Category", "category", <ColumnFilter title="Category" param="category" options={categories.map((c) => ({ value: c._id, label: c.active ? c.name : `${c.name} (inactive)` }))} />)}
                   {head("Unit", "uom", <ColumnFilter title="Unit" param="uom" options={UOMS.map((u) => ({ value: u, label: u }))} />)}
+                  {COMPANY.productSizeWeight && <th className={table.th}>Size (MM)</th>}
+                  {COMPANY.productSizeWeight && <th className={table.thNum}>Weight</th>}
                   {head(
                     "Sale price",
                     "price",
@@ -189,7 +191,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
               <tbody>
                 {list.rows.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="px-4 py-12 text-center text-sm text-ink-faint">
+                    <td colSpan={COMPANY.productSizeWeight ? 10 : 8} className="px-4 py-12 text-center text-sm text-ink-faint">
                       No products match these filters.
                     </td>
                   </tr>
@@ -206,7 +208,9 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
                         </Link>
                       </td>
                       <td className={table.td}>{p.categoryName}</td>
-                      <td className={table.td}>{p.uom}</td>
+                      <td className={table.td}>{p.uom ?? <span className="text-ink-faint">—</span>}</td>
+                      {COMPANY.productSizeWeight && <td className={table.td}>{p.size ?? <span className="text-ink-faint">—</span>}</td>}
+                      {COMPANY.productSizeWeight && <td className={table.num}>{p.weight ?? <span className="text-ink-faint">—</span>}</td>}
                       <td className={table.num}>{p.salePrice ? `₹${p.salePrice.toLocaleString("en-IN", { maximumFractionDigits: 2 })}` : <span className="text-ink-faint">₹0</span>}</td>
                       <td className={table.num}>
                         {p.tracksStock ? (

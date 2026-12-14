@@ -9,6 +9,7 @@ import { IDLE_DAYS, INSUFFICIENT, LEVEL_KEYS, NO_LEVELS, UOMS, categoryKey, clea
 import { ABOVE_MAX, BELOW_MIN, CRITICAL } from "@/lib/inventory/stock-filters";
 import { suggestedOrder } from "@/lib/inventory/planning";
 import { INVENTORY_MANAGE_ROLES } from "@/lib/access";
+import { COMPANY } from "@/lib/company";
 import { DATE_RE, istMoment, shiftDate, todayIST } from "@/lib/dates";
 import type { ClientSession } from "mongodb";
 
@@ -82,6 +83,8 @@ export const productView = (p: Product) => ({
   categoryName: p.categoryName,
   tracksStock: p.tracksStock,
   uom: p.uom,
+  size: p.size ?? null,
+  weight: p.weight ?? null,
   salePrice: p.salePrice,
   ...levelsOf(p),
   stockQty: p.stockQty,
@@ -199,7 +202,13 @@ const level = (what: string) => z.coerce.number({ error: `Enter the ${what.toLow
 export const productInput = z.object({
   name: z.string({ error: "Enter the product name" }).transform(cleanName).pipe(z.string().min(2, "Product name is too short").max(160, "Product name is too long")),
   categoryId: z.string({ error: "Choose a category" }).min(1, "Choose a category"),
-  uom: z.enum(UOMS, { error: "Choose a unit" }),
+  // A blank unit is allowed only where products have Size and Weight (Sarvottam).
+  uom: z
+    .preprocess((v) => (v === "" ? null : v), z.enum(UOMS, { error: "Choose a unit" }).nullable())
+    .refine((v) => v !== null || !!COMPANY.productSizeWeight, "Choose a unit"),
+  // Sarvottam only (saved only when COMPANY.productSizeWeight); blank = not known.
+  size: z.preprocess((v) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim() || null : v), z.string().max(60, "Size is too long").nullable()).optional(),
+  weight: z.preprocess((v) => (v === "" ? null : v), z.coerce.number({ error: "Weight must be a number" }).min(0, "Weight can't be negative").max(1_000_000, "Weight is too large").transform(roundQty).nullable()).optional(),
   salePrice: price.default(0),
   minStock: level("Minimum stock level"),
   maxStock: level("Maximum stock level"),
@@ -369,6 +378,7 @@ export async function createProduct(input: z.infer<typeof productInput>, actor: 
     categoryName: cat.name,
     tracksStock: cat.tracksStock,
     uom: input.uom,
+    ...(COMPANY.productSizeWeight ? { size: input.size ?? null, weight: input.weight ?? null } : {}),
     salePrice: input.salePrice,
     ...checkedLevels(cat.tracksStock, input),
     stockQty: 0,
@@ -405,6 +415,10 @@ export async function updateProduct(id: string, patch: z.infer<typeof productPat
   }
   const tracksStock = set.tracksStock ?? before.tracksStock;
   if (patch.uom !== undefined && patch.uom !== before.uom) set.uom = patch.uom;
+  if (COMPANY.productSizeWeight) {
+    if (patch.size !== undefined) set.size = patch.size;
+    if (patch.weight !== undefined) set.weight = patch.weight;
+  }
   if (patch.salePrice !== undefined) set.salePrice = patch.salePrice;
   if (set.tracksStock !== undefined || LEVEL_KEYS.some((k) => patch[k] !== undefined)) {
     const next = levelsOf(before);
@@ -415,7 +429,7 @@ export async function updateProduct(id: string, patch: z.infer<typeof productPat
   if (patch.active !== undefined) set.active = patch.active;
 
   const changes: Record<string, { from: unknown; to: unknown }> = {};
-  for (const k of ["name", "categoryName", "uom", "salePrice", ...LEVEL_KEYS, "description", "active"] as const)
+  for (const k of ["name", "categoryName", "uom", "size", "weight", "salePrice", ...LEVEL_KEYS, "description", "active"] as const)
     if (k in set && (set[k] ?? null) !== (before[k] ?? null)) changes[k] = { from: before[k] ?? null, to: set[k] ?? null };
   if (!Object.keys(changes).length) return productView(before);
   set.updatedAt = new Date();
@@ -523,7 +537,7 @@ export async function recordMovement(input: z.infer<typeof movementInput>, actor
     productId: p._id!,
     productCode: p.code,
     productName: p.name,
-    uom: p.uom,
+    uom: p.uom ?? "",
     kind: input.kind,
     qty,
     ...(input.kind === "rejected" ? { direction: input.direction, reason: input.reason, remarks: input.remarks || null, date: input.date } : {}),

@@ -49,6 +49,7 @@ const FORMAT: Record<ColKind, { type: string; pattern: string } | null> = {
   money: { type: "CURRENCY", pattern: '"₹"#,##0.00;-"₹"#,##0.00' },
   rupees: { type: "CURRENCY", pattern: '"₹"#,##0;-"₹"#,##0' },
   rate: { type: "CURRENCY", pattern: '"₹"#,##0.00' },
+  qty: null,
 };
 
 /** Rows exactly as they appear in the sheet: title lines, a blank row, header, body, totals. */

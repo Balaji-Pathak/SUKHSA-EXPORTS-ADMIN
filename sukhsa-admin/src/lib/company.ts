@@ -27,6 +27,8 @@ export interface Company {
   googleAccountHint?: string;
   /** The older attendance app whose guard passwords were carried over (Sukhsa only) */
   legacyAttendanceApp?: string;
+  /** Products have Size (text, e.g. "2615*50*2.5") and Weight, and the unit may be left blank (Sarvottam) */
+  productSizeWeight?: boolean;
 }
 
 export const COMPANIES: Record<CompanyId, Company> = {
@@ -46,6 +48,7 @@ export const COMPANIES: Record<CompanyId, Company> = {
     shortName: "Sarvottam",
     category: { permanent: "Sarvottam Permanent", temporary: "Sarvottam Temporary" },
     domain: "ses-admin.sukhsa.in",
+    productSizeWeight: true,
   },
 };
 

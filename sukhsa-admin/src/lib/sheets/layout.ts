@@ -21,7 +21,8 @@ import { COMPANY } from "@/lib/company";
  */
 
 export type Cell = string | number | null;
-export type ColKind = "text" | "int" | "hours" | "money" | "rupees" | "rate";
+/** qty = a plain number (stock, weight): no ₹, decimals only when there are some */
+export type ColKind = "text" | "int" | "hours" | "money" | "rupees" | "rate" | "qty";
 export interface Column {
   header: string;
   kind: ColKind;

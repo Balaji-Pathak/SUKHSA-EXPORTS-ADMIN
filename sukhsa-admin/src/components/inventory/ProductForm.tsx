@@ -6,6 +6,7 @@ import { Pencil } from "lucide-react";
 import { Modal, FormError } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
 import { api } from "@/lib/client/api";
+import { COMPANY } from "@/lib/company";
 import { LEVEL_KEYS, UOMS, UOM_LABEL, levelsProblem, type StockLevels, type Uom } from "@/lib/inventory/catalog";
 
 export interface CategoryOption {
@@ -18,11 +19,17 @@ export interface ProductValues extends StockLevels {
   _id: string;
   name: string;
   categoryId: string;
-  uom: Uom;
+  uom: Uom | null;
+  /** Sarvottam only */
+  size?: string | null;
+  weight?: number | null;
   salePrice: number;
   stockQty: number;
   description: string;
 }
+
+/** Sarvottam: products have Size and Weight, and the unit may be left blank. */
+const SIZE_WEIGHT = !!COMPANY.productSizeWeight;
 
 /**
  * Add or edit a product. The category decides whether it keeps stock.
@@ -50,6 +57,7 @@ export function ProductForm({ categories, product, onDone }: { categories: Categ
       name: String(fd.get("name") ?? ""),
       categoryId,
       uom: String(fd.get("uom") ?? ""),
+      ...(SIZE_WEIGHT ? { size: String(fd.get("size") ?? ""), weight: String(fd.get("weight") ?? "").trim() } : {}),
       salePrice: Number(fd.get("salePrice") || 0),
       ...levels,
       description: String(fd.get("description") ?? ""),
@@ -97,9 +105,9 @@ export function ProductForm({ categories, product, onDone }: { categories: Categ
         </label>
         <label className="block">
           <span className={field.label}>Unit</span>
-          <select name="uom" required defaultValue={product?.uom ?? ""} className={field.input}>
-            <option value="" disabled>
-              Choose a unit
+          <select name="uom" required={!SIZE_WEIGHT} defaultValue={product?.uom ?? ""} className={field.input}>
+            <option value="" disabled={!SIZE_WEIGHT}>
+              {SIZE_WEIGHT ? "No unit" : "Choose a unit"}
             </option>
             {UOMS.map((u) => (
               <option key={u} value={u}>
@@ -109,6 +117,19 @@ export function ProductForm({ categories, product, onDone }: { categories: Categ
           </select>
         </label>
       </div>
+
+      {SIZE_WEIGHT && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="block">
+            <span className={field.label}>Size in MM (optional)</span>
+            <input name="size" maxLength={60} defaultValue={product?.size ?? ""} placeholder="e.g. 2615*50*2.5" className={field.input} />
+          </label>
+          <label className="block">
+            <span className={field.label}>Weight (optional)</span>
+            <input name="weight" type="number" min={0} step="any" inputMode="decimal" defaultValue={product?.weight ?? ""} placeholder="e.g. 117.5" className={field.input} />
+          </label>
+        </div>
+      )}
 
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="block">

@@ -14,7 +14,7 @@ import { ProductStatusActions } from "@/components/inventory/InventoryActions";
 import { OrderCheck } from "@/components/inventory/OrderCheck";
 import { EntryBadge, StockChange, StockStatusBadge } from "@/components/inventory/StockUi";
 import { MovementActions, StockEntryButton } from "@/components/inventory/StockEntry";
-import { pageTitle } from "@/lib/company";
+import { COMPANY, pageTitle } from "@/lib/company";
 
 export const metadata: Metadata = { title: pageTitle("Product") };
 
@@ -37,7 +37,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
   const stocked = p.tracksStock;
   const [categories, moves, rejected] = await Promise.all([listCategories(), stocked ? listMovements({ productId: id, perPage: 20 }) : null, stocked ? rejectedTotal(id) : 0]);
   const critical = stocked && p.criticalStock !== null && p.stockQty < p.criticalStock;
-  const level = (v: number | null, unit = p.uom as string) => (v === null ? <span className="font-medium text-ink-faint">Not set</span> : `${fmtQty(v)} ${unit}`);
+  const level = (v: number | null, unit = p.uom ?? "") => (v === null ? <span className="font-medium text-ink-faint">Not set</span> : `${fmtQty(v)} ${unit}`.trim());
 
   return (
     <div className="animate-rise">
@@ -54,6 +54,11 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
         subtitle={
           <span className="flex flex-wrap items-center gap-2">
             <span className="tabular-nums">{p.code}</span>·<span>{p.categoryName}</span>
+            {COMPANY.productSizeWeight && (
+              <>
+                ·<span>Size {p.size ?? "—"}</span>·<span className="tabular-nums">Weight {p.weight ?? "—"}</span>
+              </>
+            )}
             {!stocked && <Badge>Stock not tracked</Badge>}
             {stocked && <StockStatusBadge p={p} />}
             {!p.active && <Badge>Inactive</Badge>}
@@ -75,7 +80,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
           icon={Warehouse}
           label="Available stock"
           tone={critical ? "red" : "brand"}
-          value={stocked ? `${fmtQty(p.stockQty)} ${p.uom}` : "—"}
+          value={stocked ? `${fmtQty(p.stockQty)} ${p.uom ?? ""}`.trim() : "—"}
           hint={stocked ? (rejected ? `Usable pieces only · ${fmtQty(rejected)} rejected so far` : "Usable pieces only") : "Stock is not tracked for this category"}
         />
         <StatCard icon={IndianRupee} label="Sale price" tone="accent" value={p.salePrice ? rupees(p.salePrice) : "₹0"} hint={p.salePrice ? undefined : "Not set yet"} />

@@ -15,6 +15,7 @@ const NUM_FMT: Record<ColKind, string | undefined> = {
   money: '"₹"#,##0.00;-"₹"#,##0.00',
   rupees: '"₹"#,##0;-"₹"#,##0',
   rate: '"₹"#,##0.00',
+  qty: undefined,
 };
 
 /** Render a workbook definition as a real .xlsx file (styled header, frozen rows, number formats, totals). */

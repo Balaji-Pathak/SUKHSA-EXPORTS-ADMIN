@@ -7,14 +7,18 @@ import { logChange } from "@/lib/services/audit";
 import { readGrids, text, type Grid } from "@/lib/sheets/import";
 import type { SheetTab, Workbook } from "@/lib/sheets/layout";
 import { COMPANY } from "@/lib/company";
-import { LEVEL_KEYS, NO_LEVELS, categoryKey, cleanName, levelsProblem, parseUom, productKey, stockForCategoryName, type StockLevels, type Uom } from "./catalog";
+import { LEVEL_KEYS, NO_LEVELS, categoryKey, cleanName, levelsProblem, parseUom, productKey, roundQty, stockForCategoryName, type StockLevels, type Uom } from "./catalog";
 
 /**
  * Product list import (Excel / CSV): the master product sheet, our own "Download list" export, or any sheet with a
  * "Product Name" column. Products are matched by Code (when the sheet has one) or by name (productKey: case, spaces
  * and "*" / "x" don't matter). New names are added; existing products get only the columns that are filled in.
  * A blank sale price never wipes a saved price (new products get 0). Nothing is deleted.
+ *
+ * Sarvottam (COMPANY.productSizeWeight) also reads "Size (MM)" and "Weight", and a new product may have no unit.
+ * Like the price, a blank size or weight never wipes a saved one. Other companies ignore these columns.
  */
+const SIZE_WEIGHT = !!COMPANY.productSizeWeight;
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z]/g, "");
 const COLS = {
@@ -26,6 +30,8 @@ const COLS = {
   minStock: ["minimumstock", "minimumstocklevel", "minstock", "reorderlevel"],
   maxStock: ["maximumstock", "maximumstocklevel", "maxstock"],
   criticalStock: ["criticalstock", "criticalstocklevel"],
+  size: ["sizemm", "sizeinmm", "size"],
+  weight: ["weight", "weightkg", "avgwtperpcinkg"],
   leadTimeDays: ["leadtimedays", "leadtime", "procurementleadtimedays", "averageprocurementleadtime", "averageprocurementleadtimedays"],
 } as const;
 type ColKey = keyof typeof COLS;
@@ -50,6 +56,15 @@ const toPrice = (v: unknown): number | null | "bad" => {
   return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : "bad";
 };
 
+/** A weight as written (up to 3 decimals: 93.55 ÷ 2 = 46.775). */
+const toWeight = (v: unknown): number | null | "bad" => {
+  if (typeof v === "number") return v < 0 ? "bad" : roundQty(v);
+  const s = text(v).replace(/[,\s]|kgs?\.?$/gi, "");
+  if (s === "" || s === "-") return null;
+  const n = Number(s);
+  return Number.isFinite(n) && n >= 0 ? roundQty(n) : "bad";
+};
+
 const LEVEL_NAME: Record<keyof StockLevels, string> = { minStock: "Minimum stock", maxStock: "Maximum stock", criticalStock: "Critical stock", leadTimeDays: "Lead time (days)" };
 
 export interface ImportChange {
@@ -64,7 +79,10 @@ export interface ImportRow {
   action: "new" | "update";
   category: string;
   tracksStock: boolean;
-  uom: Uom;
+  uom: Uom | null;
+  /** Sarvottam only (null elsewhere, or when blank) */
+  size: string | null;
+  weight: number | null;
   price: number;
   /** Stock levels filled in on the sheet */
   levels: Partial<StockLevels>;
@@ -181,6 +199,16 @@ async function plan(buf: Buffer, file: string, updateExisting: boolean) {
       issues.push({ row: rowNo, name, message: `Unknown unit "${uomText}" (use PCS, KGS, PRS, UNITS, NOS, SET, MTR, LTR, BOX or ROLL)` });
       continue;
     }
+    const size = SIZE_WEIGHT ? cleanName(text(cell("size"))) || null : null;
+    const weight = SIZE_WEIGHT ? toWeight(cell("weight")) : null;
+    if (weight === "bad") {
+      issues.push({ row: rowNo, name, message: `Weight "${text(cell("weight"))}" is not a number` });
+      continue;
+    }
+    if (size && size.length > 60) {
+      issues.push({ row: rowNo, name, message: "Size is longer than 60 characters" });
+      continue;
+    }
     const price = toPrice(cell("price"));
     if (price === "bad") {
       issues.push({ row: rowNo, name, message: `Sale price "${text(cell("price"))}" is not a number` });
@@ -212,11 +240,11 @@ async function plan(buf: Buffer, file: string, updateExisting: boolean) {
         issues.push({ row: rowNo, name, message: "New product without a category" });
         continue;
       }
-      if (!uom) {
+      if (!uom && !SIZE_WEIGHT) {
         issues.push({ row: rowNo, name, message: "New product without a unit (UOM)" });
         continue;
       }
-      out.push({ existing: null, categoryKey: catK, row: { row: rowNo, name, code: null, action: "new", category: catName, tracksStock: catStock, uom, price: price ?? 0, levels, changes: [] } });
+      out.push({ existing: null, categoryKey: catK, row: { row: rowNo, name, code: null, action: "new", category: catName, tracksStock: catStock, uom, size, weight, price: price ?? 0, levels, changes: [] } });
       continue;
     }
 
@@ -231,6 +259,8 @@ async function plan(buf: Buffer, file: string, updateExisting: boolean) {
       changes.push({ field: "Category", from: existing.categoryName, to: catName });
     }
     if (uom && uom !== existing.uom) changes.push({ field: "Unit", from: existing.uom, to: uom });
+    if (size !== null && size !== (existing.size ?? null)) changes.push({ field: "Size", from: existing.size ?? null, to: size });
+    if (weight !== null && weight !== (existing.weight ?? null)) changes.push({ field: "Weight", from: existing.weight ?? null, to: weight });
     if (price !== null && price !== existing.salePrice) changes.push({ field: "Sale price", from: existing.salePrice, to: price });
     for (const k of LEVEL_KEYS) if (levels[k] !== undefined && levels[k] !== (existing[k] ?? null)) changes.push({ field: LEVEL_NAME[k], from: existing[k] ?? null, to: levels[k]! });
     if (!changes.length) {
@@ -240,7 +270,7 @@ async function plan(buf: Buffer, file: string, updateExisting: boolean) {
     out.push({
       existing,
       categoryKey: catName ? catK : categoryKey(existing.categoryName),
-      row: { row: rowNo, name, code: existing.code, action: "update", category: catName ?? existing.categoryName, tracksStock, uom: uom ?? existing.uom, price: price ?? existing.salePrice, levels, changes },
+      row: { row: rowNo, name, code: existing.code, action: "update", category: catName ?? existing.categoryName, tracksStock, uom: uom ?? existing.uom, size: size ?? existing.size ?? null, weight: weight ?? existing.weight ?? null, price: price ?? existing.salePrice, levels, changes },
     });
   }
 
@@ -305,6 +335,7 @@ export async function applyProductImport(buf: Buffer, file: string, actor: Actor
         categoryName: cat.name,
         tracksStock: cat.tracksStock,
         uom: p.row.uom,
+        ...(SIZE_WEIGHT ? { size: p.row.size, weight: p.row.weight } : {}),
         salePrice: p.row.price,
         ...NO_LEVELS,
         ...p.row.levels,
@@ -340,6 +371,8 @@ export async function applyProductImport(buf: Buffer, file: string, actor: Actor
       if (ch.field === "Name") Object.assign(set, { name: p.row.name, nameKey: productKey(p.row.name) });
       if (ch.field === "Category" && cat) Object.assign(set, { categoryId: cat._id, categoryName: cat.name, tracksStock: cat.tracksStock, ...(cat.tracksStock ? {} : NO_LEVELS) });
       if (ch.field === "Unit") set.uom = p.row.uom;
+      if (ch.field === "Size") set.size = p.row.size;
+      if (ch.field === "Weight") set.weight = p.row.weight;
       if (ch.field === "Sale price") set.salePrice = p.row.price;
     }
     Object.assign(set, p.row.levels);
@@ -382,11 +415,12 @@ export async function productsWorkbook(): Promise<Workbook> {
       { header: "Product Name", kind: "text", width: 44 },
       { header: "Category", kind: "text", width: 24 },
       { header: "UOM", kind: "text", width: 8 },
+      ...(SIZE_WEIGHT ? ([{ header: "Size (MM)", kind: "text", width: 18 }, { header: "Weight", kind: "qty", width: 10 }] as const) : []),
       { header: "Sale Price (INR)", kind: "money", width: 15 },
-      { header: "Available Stock", kind: "rate", width: 13 },
-      { header: "Minimum Stock", kind: "rate", width: 13 },
-      { header: "Maximum Stock", kind: "rate", width: 13 },
-      { header: "Critical Stock", kind: "rate", width: 13 },
+      { header: "Available Stock", kind: "qty", width: 13 },
+      { header: "Minimum Stock", kind: "qty", width: 13 },
+      { header: "Maximum Stock", kind: "qty", width: 13 },
+      { header: "Critical Stock", kind: "qty", width: 13 },
       { header: "Lead Time (days)", kind: "int", width: 13 },
       { header: "Status", kind: "text", width: 10 },
     ],
@@ -395,6 +429,7 @@ export async function productsWorkbook(): Promise<Workbook> {
       p.name,
       p.categoryName,
       p.uom,
+      ...(SIZE_WEIGHT ? [p.size ?? null, p.weight ?? null] : []),
       p.salePrice,
       p.tracksStock ? p.stockQty : null,
       p.minStock ?? null,

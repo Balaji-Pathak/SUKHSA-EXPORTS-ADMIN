@@ -5,12 +5,16 @@ import { useRouter } from "next/navigation";
 import { CheckCircle2, FileSpreadsheet, Upload } from "lucide-react";
 import { Badge, Card, btn, field, table } from "@/components/ui/ui";
 import { FormError } from "@/components/ui/Modal";
+import { COMPANY } from "@/lib/company";
+
+/** Sarvottam: Size and Weight columns, unit optional */
+const SIZE_WEIGHT = !!COMPANY.productSizeWeight;
 
 interface Preview {
   file: string;
   sheet: string;
   rowsRead: number;
-  rows: { row: number; name: string; code: string | null; action: "new" | "update"; category: string; tracksStock: boolean; uom: string; price: number; changes: { field: string; from: string | number | null; to: string | number }[] }[];
+  rows: { row: number; name: string; code: string | null; action: "new" | "update"; category: string; tracksStock: boolean; uom: string | null; size?: string | null; weight?: number | null; price: number; changes: { field: string; from: string | number | null; to: string | number }[] }[];
   unchanged: number;
   newCategories: { name: string; tracksStock: boolean }[];
   duplicates: { row: number; name: string; sameAs: string }[];
@@ -74,7 +78,7 @@ export function ImportProducts() {
       <Card className="p-5">
         <ol className="mb-4 list-decimal space-y-1 pl-5 text-sm text-ink-soft">
           <li>
-            Use the master product sheet, or <b>Export to Excel</b> on the Products page, edit it and upload it back. Columns: <b>Product Name</b> (required), <b>Category</b> / Mapped Category, <b>UOM</b>, <b>Sale Price</b>; optional <b>Code</b>, <b>Minimum Stock</b>, <b>Maximum Stock</b>, <b>Critical Stock</b>, <b>Lead Time (days)</b>.
+            Use the master product sheet, or <b>Export to Excel</b> on the Products page, edit it and upload it back. Columns: <b>Product Name</b> (required), <b>Category</b> / Mapped Category, <b>UOM</b>, <b>Sale Price</b>; optional <b>Code</b>, <b>Minimum Stock</b>, <b>Maximum Stock</b>, <b>Critical Stock</b>, <b>Lead Time (days)</b>{SIZE_WEIGHT ? <>, <b>Size (MM)</b>, <b>Weight</b>. UOM can be left blank</> : null}.
           </li>
           <li>Products are matched by Code, otherwise by name (case, spaces and * / x are ignored). New names are added; for existing ones only filled-in cells change. A blank cell never clears a saved value.</li>
           <li>Check the preview, then save. Nothing is deleted.</li>
@@ -201,6 +205,8 @@ export function ImportProducts() {
                       <th className={table.th}>Product</th>
                       <th className={table.th}>Category</th>
                       <th className={table.th}>UOM</th>
+                      {SIZE_WEIGHT && <th className={table.th}>Size (MM)</th>}
+                      {SIZE_WEIGHT && <th className={table.thNum}>Weight</th>}
                       <th className={table.thNum}>Sale price</th>
                       {tab === "update" && <th className={table.th}>Changes</th>}
                     </tr>
@@ -214,7 +220,9 @@ export function ImportProducts() {
                           {r.code && <span className="font-normal text-ink-faint"> · {r.code}</span>}
                         </td>
                         <td className={table.td}>{r.category}</td>
-                        <td className={table.td}>{r.uom}</td>
+                        <td className={table.td}>{r.uom ?? "—"}</td>
+                        {SIZE_WEIGHT && <td className={table.td}>{r.size ?? "—"}</td>}
+                        {SIZE_WEIGHT && <td className={table.num}>{r.weight ?? "—"}</td>}
                         <td className={table.num}>{money(r.price)}</td>
                         {tab === "update" && (
                           <td className={`${table.td} whitespace-normal`}>

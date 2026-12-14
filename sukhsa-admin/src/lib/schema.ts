@@ -62,7 +62,11 @@ export interface Product {
   categoryName: string;
   /** Copy of the category's tracksStock (kept in step when the category changes) */
   tracksStock: boolean;
-  uom: import("@/lib/inventory/catalog").Uom;
+  /** null = no unit (only where COMPANY.productSizeWeight: Sarvottam) */
+  uom: import("@/lib/inventory/catalog").Uom | null;
+  /** Sarvottam only (COMPANY.productSizeWeight): size as written, e.g. "2615*50*2.5", and weight as a plain number */
+  size?: string | null;
+  weight?: number | null;
   /** Sale price per unit in ₹ (0 = not set yet) */
   salePrice: number;
   /** Stock-keeping products only, all optional (see StockLevels in inventory/catalog.ts): critical ≤ minimum ≤ maximum */
