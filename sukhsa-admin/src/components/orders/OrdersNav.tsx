@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import type { OrderGroup } from "@/lib/orders/order-stats";
+import { STONE_ORDERS } from "@/lib/orders/stone";
 
 /**
  * The parts of the Orders header that depend on which tab is open. The header itself lives in the tabs' shared
@@ -58,7 +59,7 @@ export function OrdersTabs() {
     <nav aria-label="Orders" className="inline-flex gap-1 rounded-2xl border border-line bg-surface p-1 shadow-sm">
       {item("orders", "/orders", "Orders")}
       {item("summary", "/orders/summary", "Order summary")}
-      {item("models", "/orders/models", "Product models")}
+      {!STONE_ORDERS && item("models", "/orders/models", "Product models")}
     </nav>
   );
 }

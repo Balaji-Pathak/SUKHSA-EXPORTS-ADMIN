@@ -6,6 +6,9 @@ import { getOrder, orderView } from "@/lib/services/orders";
 import { pageTitle } from "@/lib/company";
 import { PageHeader } from "@/components/ui/ui";
 import { OrderForm } from "@/components/orders/OrderForm";
+import { StoneOrderForm } from "@/components/orders/StoneOrderForm";
+import { STONE_ORDERS } from "@/lib/orders/stone";
+import { stoneCatalog } from "@/lib/services/stone-orders";
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +28,9 @@ export default async function EditOrderPage({ params }: { params: Promise<{ orde
         <ArrowLeft className="size-4" /> Back to {o.orderNo}
       </Link>
       <PageHeader title={`Edit order ${o.orderNo}`} subtitle="Change the name &amp; address, email or any product; add or remove products. Delivered products stay delivered." />
+      {STONE_ORDERS ? (
+        <StoneOrderForm mode="panel" catalog={await stoneCatalog()} edit={{ id: v.id, orderNo: v.orderNo, address: v.address, email: v.email ?? "", items: v.items }} />
+      ) : (
       <OrderForm
         mode="panel"
         edit={{
@@ -35,6 +41,7 @@ export default async function EditOrderPage({ params }: { params: Promise<{ orde
           items: v.items.map((it) => ({ ...it, variant: it.variant ?? "", glass: it.glass ?? null, modelCode: it.modelCode ?? null, specialRequirements: it.specialRequirements ?? null, note: it.note ?? "" })),
         }}
       />
+      )}
     </div>
   );
 }

@@ -33,6 +33,14 @@ const SPECS: [keyof OrderItem, string][] = [
   ["shaft", "Shaft"],
   ["stone", "Stone"],
 ];
+/** Stone orders (Sarvottam): Brand is shown above with Quantity and the date. */
+const STONE_SPECS: [keyof OrderItem, string][] = [
+  ["stoneType", "Type"],
+  ["size", "Size"],
+  ["variant", "Variant"],
+  ["color", "Color"],
+  ["packing", "Packing"],
+];
 
 /** One order: the vendor and order information once, then every product in its own card. */
 export default async function OrderDetailsPage({ params }: { params: Promise<{ orderNo: string }> }) {
@@ -112,14 +120,14 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
               <div className="flex items-center gap-2.5">
                 <span className="grid size-8 place-items-center rounded-lg bg-brand text-sm font-bold text-on-brand">{i + 1}</span>
                 <div className="leading-tight">
-                  <div className="text-xs text-ink-faint">Product {i + 1}{it.modelCode ? "" : " · created new"}</div>
-                  <div className="text-lg font-extrabold text-ink">{it.modelCode ?? [it.size, it.plate.replace(/\s+/g, ""), it.variant].filter(Boolean).join(" ")}</div>
+                  <div className="text-xs text-ink-faint">Product {i + 1}{it.modelCode || it.productName ? "" : " · created new"}</div>
+                  <div className="text-lg font-extrabold text-ink">{it.productName ?? it.modelCode ?? [it.size, it.plate.replace(/\s+/g, ""), it.variant].filter(Boolean).join(" ")}</div>
                   {it.modelCode && <div className="mt-0.5"><Badge tone="blue">Saved model</Badge></div>}
                 </div>
               </div>
               <div className="flex flex-wrap items-center justify-end gap-1">
                 {/* A product already made from a saved model is that model: nothing new to save */}
-                {!it.modelCode && <SaveItemAsModel item={it} orderNo={o.orderNo} n={i + 1} />}
+                {!it.modelCode && !it.productName && <SaveItemAsModel item={it} orderNo={o.orderNo} n={i + 1} />}
                 <DeliveredToggle orderId={String(o._id)} itemId={it.id} delivered={it.delivered} label={`${o.orderNo} product ${i + 1}`} />
               </div>
             </div>
@@ -143,10 +151,10 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
 
             {/* specification */}
             <dl className="grid flex-1 grid-cols-2 gap-x-6 gap-y-3 px-5 py-4 sm:grid-cols-3">
-              {SPECS.filter(([k]) => (k !== "glass" || it.glass) && it[k] !== "N/A").map(([k, label]) => (
+              {(it.productName ? STONE_SPECS : SPECS.filter(([k]) => (k !== "glass" || it.glass) && it[k] !== "N/A")).map(([k, label]) => (
                 <div key={k} className="min-w-0">
                   <dt className="text-xs text-ink-faint">{label}</dt>
-                  <dd className="truncate text-sm font-semibold text-ink" title={String(it[k] ?? "")}>{k === "variant" ? variantLabel(it.variant) || "—" : String(it[k] ?? "—")}</dd>
+                  <dd className="truncate text-sm font-semibold text-ink" title={String(it[k] ?? "")}>{k === "variant" && !it.productName ? variantLabel(it.variant) || "—" : String(it[k] || "—")}</dd>
                 </div>
               ))}
             </dl>
@@ -174,7 +182,7 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
             )}
             <div className="flex items-start gap-2 border-t border-line px-5 py-3 text-sm">
               <StickyNote className="mt-0.5 size-4 shrink-0 text-ink-faint" />
-              <span className={it.note ? "text-ink" : "text-ink-faint"}>{it.note || "No note"}</span>
+              <span className={it.note ? "text-ink" : "text-ink-faint"}>{it.productName && it.note ? <><b>Special note:</b> {it.note}</> : it.note || "No note"}</span>
             </div>
             {it.delivered && it.deliveredAt && (
               <div className="border-t border-line px-5 py-2 text-xs text-ink-faint">

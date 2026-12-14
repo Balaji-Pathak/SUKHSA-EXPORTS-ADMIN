@@ -29,6 +29,8 @@ export interface Company {
   legacyAttendanceApp?: string;
   /** Products have Size (text, e.g. "2615*50*2.5") and Weight, and the unit may be left blank (Sarvottam) */
   productSizeWeight?: boolean;
+  /** Orders are stone products from the inventory (Type, Size, Variant, Brand, Color, Packing): no models or spares (Sarvottam) */
+  stoneOrders?: boolean;
 }
 
 export const COMPANIES: Record<CompanyId, Company> = {
@@ -49,6 +51,7 @@ export const COMPANIES: Record<CompanyId, Company> = {
     category: { permanent: "Sarvottam Permanent", temporary: "Sarvottam Temporary" },
     domain: "ses-admin.sukhsa.in",
     productSizeWeight: true,
+    stoneOrders: true,
   },
 };
 

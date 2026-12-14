@@ -1,0 +1,109 @@
+import "server-only";
+import { ObjectId } from "mongodb";
+import { z } from "zod";
+import { getDb } from "@/lib/mongodb";
+import { COLLECTIONS, type OrderItem, type Product, type ProductCategory } from "@/lib/schema";
+import { ApiError } from "@/lib/api/errors";
+import { DATE_RE } from "@/lib/dates";
+import { MAX_PRODUCTS, QTY_MAX } from "@/lib/orders/fields";
+import { NOT_STONE_CATEGORIES, STONE_COLORS, STONE_PACKING, stoneParts, stoneSizeLabel, type StoneOption } from "@/lib/orders/stone";
+
+/**
+ * Stone orders (Sarvottam): the products that can be ordered and the checks on an order line.
+ * See orders/stone.ts for what an order line holds.
+ */
+
+/** Active stone products (every category except Semi-Finished and Raw Material), by type, size and variant. */
+export async function stoneCatalog(): Promise<StoneOption[]> {
+  const db = await getDb();
+  const [cats, products] = await Promise.all([
+    db.collection<ProductCategory>(COLLECTIONS.productCategories).find({ active: true }).sort({ createdAt: 1 }).toArray(),
+    db.collection<Product>(COLLECTIONS.products).find({ active: true }, { projection: { name: 1, categoryId: 1 } }).toArray(),
+  ]);
+  const stoneCats = cats.filter((c) => !NOT_STONE_CATEGORIES.includes(c.name.trim().toLowerCase()));
+  const order = new Map(stoneCats.map((c, i) => [String(c._id), i]));
+  const name = new Map(stoneCats.map((c) => [String(c._id), c.name]));
+  return products
+    .filter((p) => order.has(String(p.categoryId)))
+    .map((p) => ({ id: String(p._id), name: p.name, type: name.get(String(p.categoryId))!, ...stoneParts(p.name) }))
+    .sort(
+      (a, b) =>
+        order.get(idOfType(stoneCats, a.type))! - order.get(idOfType(stoneCats, b.type))! ||
+        (Number(a.size) || 9999) - (Number(b.size) || 9999) ||
+        a.variant.localeCompare(b.variant),
+    );
+}
+const idOfType = (cats: ProductCategory[], type: string) => String(cats.find((c) => c.name === type)!._id);
+
+const choice = (label: string, options: string[]) =>
+  z.string({ message: `Choose ${label.toLowerCase()}` }).trim().min(1, `Choose ${label.toLowerCase()}`).refine((v) => options.includes(v), `Choose one of the listed ${label.toLowerCase()} options`);
+
+/** One order line as sent by the form. The product's name, type, size and variant are read from the inventory, never taken from the form. */
+export const stoneProductInput = z.object({
+  productId: z.string({ message: "Choose the product" }).trim().min(1, "Choose the product").max(40),
+  quantity: z.coerce
+    .number({ message: "Enter the quantity" })
+    .int("Quantity must be a whole number")
+    .min(1, "Quantity must be at least 1")
+    .max(QTY_MAX, `Quantity can be at most ${QTY_MAX}`),
+  /** Listed brand, or any brand typed under "Other" */
+  brand: z.string({ message: "Choose the brand" }).trim().min(1, "Choose the brand").max(80, "Brand is too long"),
+  color: choice("Color", STONE_COLORS),
+  packing: choice("Packing", STONE_PACKING),
+  expectedDelivery: z.string().regex(DATE_RE, "Choose the expected delivery date"),
+  note: z.string().trim().max(500, "Special note is too long").default(""),
+});
+
+export const stoneOrderInput = z.object({
+  address: z.string({ message: "Enter the name and address" }).trim().min(2, "Enter the name and address").max(300, "Name & Address is too long"),
+  email: z.string().trim().toLowerCase().max(120).refine((v) => v === "" || z.email().safeParse(v).success, "Enter a valid email address").default(""),
+  items: z.array(stoneProductInput).min(1, "Add at least one product").max(MAX_PRODUCTS, `At most ${MAX_PRODUCTS} products in one order`),
+});
+export type StoneOrderInput = z.infer<typeof stoneOrderInput>;
+
+/**
+ * Order lines ready to save: each product must be an active stone product, or (editing) the same product the line
+ * already had, even if it has since been switched off. Name, type, size and variant are copied from the product.
+ */
+export async function stoneItems(items: StoneOrderInput["items"], before: (OrderItem | null)[] = []) {
+  const catalog = new Map((await stoneCatalog()).map((s) => [s.id, s]));
+  const missing = items.filter((p, i) => !catalog.has(p.productId) && before[i]?.productId === p.productId).map((p) => p.productId);
+  // Products kept from the saved order but no longer offered: read them as they are now (name and category).
+  if (missing.length) {
+    const db = await getDb();
+    const ids = missing.filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id));
+    const kept = await db.collection<Product>(COLLECTIONS.products).find({ _id: { $in: ids } }, { projection: { name: 1, categoryName: 1 } }).toArray();
+    for (const p of kept) catalog.set(String(p._id), { id: String(p._id), name: p.name, type: p.categoryName, ...stoneParts(p.name) });
+  }
+  return items.map((p, i) => {
+    const s = catalog.get(p.productId);
+    if (!s) throw new ApiError(400, `Product ${i + 1}: choose a stone from the list`, [{ field: `items.${i}.productId`, message: "Choose a stone from the list" }]);
+    return {
+      productId: s.id,
+      productName: s.name,
+      stoneType: s.type,
+      size: stoneSizeLabel(s),
+      variant: s.variant,
+      quantity: p.quantity,
+      brand: p.brand,
+      color: p.color,
+      packing: p.packing,
+      expectedDelivery: p.expectedDelivery,
+      note: p.note ?? "",
+      // (machine fields of the Sukhsa order form: not used for stones)
+      plate: "",
+      angle: "",
+      khuta: "",
+      pulley: "",
+      belt: "",
+      handi: "",
+      hoper: "",
+      shaft: "",
+      stone: "",
+      glass: null,
+      modelCode: null,
+      specialRequirements: null,
+      spares: [],
+    } satisfies Omit<OrderItem, "id" | "delivered" | "deliveredAt" | "deliveredBy">;
+  });
+}

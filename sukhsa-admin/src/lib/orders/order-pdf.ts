@@ -35,6 +35,10 @@ export interface PdfOrderItem {
   expectedDelivery: string;
   note: string;
   spares?: Spare[] | null;
+  /** Stone orders (Sarvottam) */
+  productName?: string | null;
+  stoneType?: string | null;
+  packing?: string | null;
   delivered: boolean;
   deliveredAt: string | null;
 }
@@ -84,7 +88,7 @@ const t = (s: string | null | undefined) =>
     .replace(/…/g, "...")
     .replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]/g, "?");
 
-const modelName = (it: PdfOrderItem) => it.modelCode || [it.size, it.plate.replace(/\s+/g, ""), it.variant].filter(Boolean).join(" ");
+const modelName = (it: PdfOrderItem) => it.productName || it.modelCode || [it.size, it.plate.replace(/\s+/g, ""), it.variant].filter(Boolean).join(" ");
 const statusOf = (it: PdfOrderItem, today: string) => (it.delivered ? "Delivered" : it.expectedDelivery < today ? "Overdue" : it.expectedDelivery === today ? "Due today" : "Pending");
 
 /** Build the PDF and download it as "<address>_<order date>.pdf". */
@@ -182,7 +186,7 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
     footStyles: { fillColor: BRAND_SOFT, textColor: INK, fontStyle: "bold" },
     alternateRowStyles: { fillColor: ROW },
     columnStyles: { 0: { cellWidth: 9, halign: "center" }, 3: { halign: "right" } },
-    head: [["#", "Product / Model", "Size", "Qty", "Brand", "Color", "Delivery", "Status"]],
+    head: [["#", o.items.some((i) => i.productName) ? "Product" : "Product / Model", "Size", "Qty", "Brand", "Color", "Delivery", "Status"]],
     body: o.items.map((it, i) => [String(i + 1), t(modelName(it)), it.size, it.quantity.toLocaleString("en-IN"), t(it.brand), t(it.color), ddmmyyyy(it.expectedDelivery), statusOf(it, today)]),
     foot: [[{ content: "Total", colSpan: 3 }, { content: qty.toLocaleString("en-IN"), styles: { halign: "right" } }, { content: `${o.items.length} product${o.items.length === 1 ? "" : "s"}`, colSpan: 4 }]],
     didParseCell: (d) => {
@@ -197,7 +201,17 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
   let y = heading("Product specifications", lastY() + 10);
   o.items.forEach((it, i) => {
     // (Size is in the block's title and the table above; 12 specs fill 4 rows of three)
-    const specs: [string, string][] = [
+    const specs: [string, string][] = it.productName
+      ? [
+          // Stone order line (Sarvottam)
+          ["Type", it.stoneType ?? ""],
+          ["Size", it.size],
+          ["Variant", it.variant ?? ""],
+          ["Brand", it.brand],
+          ["Color", it.color],
+          ["Packing", it.packing ?? ""],
+        ]
+      : [
       ...(it.variant ? ([["Variant", variantLabel(it.variant)]] as [string, string][]) : []),
       ...(it.glass ? ([["Glass", it.glass]] as [string, string][]) : []),
       ["Plate", it.plate],
@@ -235,7 +249,7 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
         { content: `${it.spares.length} spare${it.spares.length === 1 ? "" : "s"} · ${n.toLocaleString("en-IN")} pcs  -  see the Spares table below`, colSpan: 5, styles: { fontStyle: "bold", fillColor: AMBER_SOFT } },
       ]);
     }
-    rows.push([{ content: "Note", styles: { textColor: FAINT } }, { content: t(it.note) || "No note", colSpan: 5, styles: { textColor: it.note ? INK : FAINT } }]);
+    rows.push([{ content: it.productName ? "Special note" : "Note", styles: { textColor: FAINT } }, { content: t(it.note) || "No note", colSpan: 5, styles: { textColor: it.note ? INK : FAINT } }]);
     const when = it.delivered ? `Delivered${it.deliveredAt ? ` ${new Date(it.deliveredAt).toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric" })}` : ""}` : `Delivery ${ddmmyyyy(it.expectedDelivery)}`;
     autoTable(doc, {
       startY: y,

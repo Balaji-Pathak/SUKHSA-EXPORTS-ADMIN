@@ -6,6 +6,7 @@ import type { BusinessOverview } from "@/lib/services/business";
 import type { ceoOverview } from "@/lib/services/ceo";
 import { fmtRupees } from "@/lib/dates";
 import { ddmmyyyy } from "@/lib/orders/fields";
+import { STONE_ORDERS } from "@/lib/orders/stone";
 import { Card } from "@/components/ui/ui";
 import { RunStatus } from "@/components/admin/RunStatus";
 import { DueBadge } from "@/components/orders/OrderUi";
@@ -163,7 +164,7 @@ export function OverviewBoard({ p, b, approvals, shortShifts = 0 }: { p: People;
           </Foot>
         </Panel>
 
-        <Panel title={`Orders · most ordered, last ${products.days} days`} href="/orders/models" link="Product models">
+        <Panel title={`Orders · most ordered, last ${products.days} days`} href={STONE_ORDERS ? "/orders" : "/orders/models"} link={STONE_ORDERS ? "Orders" : "Product models"}>
           {products.topProducts.length === 0 ? (
             <p className="px-5 py-4 text-sm text-ink-faint">No orders in the last {products.days} days.</p>
           ) : (

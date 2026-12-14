@@ -31,5 +31,5 @@ export function orderStats(orders: StatOrder[], today: string): OrderStats {
 }
 
 /** "16JT 8MM H - 30MM", or for a product typed in by hand: "16JT 8MM H". */
-export const productName = (i: { modelCode?: string | null; size: string; plate: string; variant?: string | null }) =>
-  i.modelCode || [i.size, i.plate.replace(/\s+/g, ""), i.variant].filter(Boolean).join(" ");
+export const productName = (i: { productName?: string | null; modelCode?: string | null; size: string; plate: string; variant?: string | null }) =>
+  i.productName || i.modelCode || [i.size, i.plate.replace(/\s+/g, ""), i.variant].filter(Boolean).join(" ");

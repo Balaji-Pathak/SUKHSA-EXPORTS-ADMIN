@@ -10,6 +10,8 @@ import { CHOICE_FIELDS, GLASS_OPTIONS, MAX_PRODUCTS, MAX_SPARES, NA, NA_FIELDS, 
 import { logChange } from "./audit";
 import { checkAgainstModel } from "./product-models";
 import { notifyRoles } from "./notifications";
+import { STONE_ORDERS } from "@/lib/orders/stone";
+import { stoneItems, stoneOrderInput, type StoneOrderInput } from "./stone-orders";
 
 /**
  * Orders from the vendor order form. One document per order; products are an array of items.
@@ -63,13 +65,36 @@ export const productInput = z.object({
   for (const k of NA_FIELDS) if (!isBT(p.size) && p[k] === NA) ctx.addIssue({ code: "custom", path: [k], message: "N/A is only for BT sizes" });
 });
 
-export const orderInput = z.object({
+/** Sukhsa's machine order (models, specs, spares). */
+export const machineOrderInput = z.object({
   address: z.string({ message: "Enter the name and address" }).trim().min(2, "Enter the name and address").max(300, "Name & Address is too long"),
   /** Optional; checked only when given */
   email: z.string().trim().toLowerCase().max(120).refine((v) => v === "" || z.email().safeParse(v).success, "Enter a valid email address").default(""),
   items: z.array(productInput).min(1, "Add at least one product").max(MAX_PRODUCTS, `At most ${MAX_PRODUCTS} products in one order`),
 });
-export type OrderInput = z.infer<typeof orderInput>;
+type MachineOrderInput = z.infer<typeof machineOrderInput>;
+/** A machine order (Sukhsa) or a stone order (Sarvottam), whichever this deployment takes (COMPANY.stoneOrders). */
+export type OrderInput = MachineOrderInput | StoneOrderInput;
+export const orderInput = (STONE_ORDERS ? stoneOrderInput : machineOrderInput) as unknown as z.ZodType<OrderInput>;
+
+type BuiltItem = Omit<OrderItem, "id" | "delivered" | "deliveredAt" | "deliveredBy">;
+/**
+ * The order's products ready to save (without id and delivery status). Stones: read from the inventory.
+ * Machines: products picked from a saved model must match it (and keep its code).
+ */
+async function buildItems(input: OrderInput, before: (OrderItem | null)[]): Promise<BuiltItem[]> {
+  if (STONE_ORDERS) return stoneItems((input as StoneOrderInput).items, before);
+  const m = input as MachineOrderInput;
+  const codes = await Promise.all(m.items.map((p, i) => (p.modelId ? checkAgainstModel(i, p, p.modelId) : Promise.resolve(null))));
+  return m.items.map(({ modelId: _m, specialRequirements, ...p }, i) => ({
+    ...p,
+    modelCode: codes[i],
+    // Special requirements belong to a chosen model; a product made from scratch is already exactly as wanted.
+    specialRequirements: codes[i] ? specialRequirements || null : null,
+    glass: isBT(p.size) ? p.glass || null : null,
+    note: p.note ?? "",
+  }));
+}
 
 let ready: Promise<unknown> | null = null;
 async function col() {
@@ -112,19 +137,7 @@ export async function createOrder(input: OrderInput, by: Actor | null, ipHash: s
     if (recent >= 5) throw new ApiError(429, "Too many orders from this connection. Please wait a few minutes and try again.");
   }
   const now = new Date();
-  // Products picked from a saved model must match it (and keep its code).
-  const codes = await Promise.all(input.items.map((p, i) => (p.modelId ? checkAgainstModel(i, p, p.modelId) : Promise.resolve(null))));
-  const items: OrderItem[] = input.items.map(({ modelId: _m, specialRequirements, ...p }, i) => ({
-    id: randomBytes(4).toString("hex"),
-    ...p,
-    modelCode: codes[i],
-    // Special requirements belong to a chosen model; a product made from scratch is already exactly as wanted.
-    specialRequirements: codes[i] ? specialRequirements || null : null,
-    glass: isBT(p.size) ? p.glass || null : null,
-    note: p.note ?? "",
-    delivered: false,
-    deliveredAt: null,
-  }));
+  const items: OrderItem[] = (await buildItems(input, [])).map((p) => ({ id: randomBytes(4).toString("hex"), ...p, delivered: false, deliveredAt: null }));
   const doc: Order = {
     orderNo: await nextOrderNo(),
     address: input.address,
@@ -181,7 +194,7 @@ export async function setDelivered(orderId: string, itemId: string, delivered: b
     action: delivered ? "order.delivered" : "order.undelivered",
     entity: "order",
     entityId: o.orderNo,
-    changes: { [`product ${n} (${item.size}, ${item.quantity} pcs)`]: { from: delivered ? "pending" : "delivered", to: delivered ? "delivered" : "pending" } },
+    changes: { [`product ${n} (${item.productName ?? item.size}, ${item.quantity} pcs)`]: { from: delivered ? "pending" : "delivered", to: delivered ? "delivered" : "pending" } },
   });
   return { ...o, items };
 }
@@ -190,7 +203,7 @@ export async function setDelivered(orderId: string, itemId: string, delivered: b
 export const orderItemIds = z.object({ items: z.array(z.object({ id: z.string().max(20).nullable().optional() }).loose()) });
 
 /** What the activity log shows for a product's fields. */
-const ITEM_FIELDS = ["size", "variant", "glass", "plate", "angle", "color", "khuta", "pulley", "belt", "handi", "hoper", "shaft", "stone", "brand", "quantity", "expectedDelivery", "note", "specialRequirements", "modelCode"] as const;
+const ITEM_FIELDS = ["size", "variant", "glass", "plate", "angle", "color", "khuta", "pulley", "belt", "handi", "hoper", "shaft", "stone", "brand", "quantity", "expectedDelivery", "note", "specialRequirements", "modelCode", "productName", "packing"] as const;
 
 /**
  * Edit an order (CEO, Admin, Supervisor): address, email and every product; products can be added or removed.
@@ -215,16 +228,11 @@ export async function updateOrder(orderId: string, input: OrderInput, itemIds: (
     if (p.expectedDelivery < today && p.expectedDelivery !== old?.expectedDelivery)
       throw new ApiError(400, `Product ${i + 1}: the expected delivery date can't be in the past`, [{ field: `items.${i}.expectedDelivery`, message: "Can't be in the past" }]);
   });
-  const codes = await Promise.all(input.items.map((p, i) => (p.modelId ? checkAgainstModel(i, p, p.modelId) : Promise.resolve(null))));
-  const items: OrderItem[] = input.items.map(({ modelId: _m, specialRequirements, ...p }, i) => {
+  const items: OrderItem[] = (await buildItems(input, before)).map((p, i) => {
     const old = before[i];
     return {
       ...p,
       id: old?.id ?? randomBytes(4).toString("hex"),
-      modelCode: codes[i],
-      specialRequirements: codes[i] ? specialRequirements || null : null,
-      glass: isBT(p.size) ? p.glass || null : null,
-      note: p.note ?? "",
       // delivery status stays as it was
       delivered: old?.delivered ?? false,
       deliveredAt: old?.deliveredAt ?? null,
@@ -236,7 +244,7 @@ export async function updateOrder(orderId: string, input: OrderInput, itemIds: (
   const changes: Record<string, { from: unknown; to: unknown }> = {};
   if (o.address !== input.address) changes.address = { from: o.address, to: input.address };
   if ((o.email ?? "") !== input.email) changes.email = { from: o.email || null, to: input.email || null };
-  const label = (it: OrderItem) => `${it.modelCode ?? it.size}, ${it.quantity} pcs`;
+  const label = (it: OrderItem) => `${it.productName ?? it.modelCode ?? it.size}, ${it.quantity} pcs`;
   items.forEach((it, i) => {
     const old = before[i];
     if (!old) return void (changes[`product ${i + 1} added`] = { from: null, to: label(it) });
@@ -286,7 +294,7 @@ export async function listOrders(f: OrderFilter = {}) {
   if (f.status === "done") q.nextDelivery = null;
   if (f.q?.trim()) {
     const rx = new RegExp(f.q.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-    q.$or = [{ orderNo: rx }, { address: rx }, { email: rx }, { "items.brand": rx }, { "items.size": rx }];
+    q.$or = [{ orderNo: rx }, { address: rx }, { email: rx }, { "items.brand": rx }, { "items.size": rx }, { "items.productName": rx }];
   }
   return (await col()).find(q, { projection: { ipHash: 0 } }).sort({ createdAt: -1 }).limit(500).toArray();
 }
@@ -295,7 +303,7 @@ export async function listOrders(f: OrderFilter = {}) {
 /** Every order, with only what the overview cards and lists need (no search, no limit). */
 export async function orderFigures() {
   return (await col())
-    .find({}, { projection: { orderNo: 1, address: 1, nextDelivery: 1, createdAt: 1, "items.quantity": 1, "items.delivered": 1, "items.deliveredAt": 1, "items.expectedDelivery": 1, "items.modelCode": 1, "items.size": 1, "items.plate": 1, "items.variant": 1 } })
+    .find({}, { projection: { orderNo: 1, address: 1, nextDelivery: 1, createdAt: 1, "items.quantity": 1, "items.delivered": 1, "items.deliveredAt": 1, "items.expectedDelivery": 1, "items.modelCode": 1, "items.size": 1, "items.plate": 1, "items.variant": 1, "items.productName": 1 } })
     .toArray();
 }
 

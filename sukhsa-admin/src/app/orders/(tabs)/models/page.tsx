@@ -8,6 +8,8 @@ import type { ProductModel } from "@/lib/schema";
 import { Badge, Card, EmptyState, field } from "@/components/ui/ui";
 import { DeleteModelButton, ModelEditorButton } from "@/components/orders/ModelEditor";
 import { pageTitle } from "@/lib/company";
+import { redirect } from "next/navigation";
+import { STONE_ORDERS } from "@/lib/orders/stone";
 
 export const metadata: Metadata = { title: pageTitle("Product models") };
 export const dynamic = "force-dynamic";
@@ -16,6 +18,8 @@ const SOURCE = { sheet: "Product sheet", order: "Saved from an order", manual: "
 
 /** Saved product models (templates), grouped by size. Admin / CEO add, edit and delete them. */
 export default async function ProductModelsPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
+  // Stone orders (Sarvottam) pick inventory products: no models.
+  if (STONE_ORDERS) redirect("/orders");
   const q = ((await searchParams).q ?? "").trim();
   const [all, session] = await Promise.all([listModels(), auth()]);
   // Search by model name: spaces and case don't matter ("16bt 8mm", "14JT6MM", "glass 60"); every word must match.

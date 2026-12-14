@@ -147,6 +147,10 @@ export type ProductInput = Record<ChoiceKey, string> & {
   note: string;
   /** Loose parts wanted with this product */
   spares?: Spare[];
+  /** Stone orders (Sarvottam): the product's name, its type and the packing */
+  productName?: string | null;
+  stoneType?: string | null;
+  packing?: string | null;
 };
 
 /** "2026-12-06" -> "06/12/2026" (how the team reads dates). */
@@ -159,6 +163,25 @@ export const ddmmyyyy = (d: string) => (/^\d{4}-\d{2}-\d{2}$/.test(d) ? `${d.sli
 export function orderDescription(o: { address: string; email?: string | null; items: ProductInput[] }) {
   const lines = ["★ 【 ORDER DETAILS 】 ★", `Name & Address: ${o.address}`, ...(o.email ? [`Email: ${o.email}`] : [])];
   o.items.forEach((p, i) => {
+    if (p.productName) {
+      // Stone order line (Sarvottam)
+      lines.push(
+        "",
+        "",
+        `★ 【 PRODUCT ${i + 1} 】 ★`,
+        `Product: ${p.productName}`,
+        `Type: ${p.stoneType ?? ""}`,
+        `Size: ${p.size}`,
+        `Variant: ${p.variant ?? ""}`,
+        `Qty: ${p.quantity}`,
+        `Brand: ${p.brand}`,
+        `Color: ${p.color}`,
+        `Packing: ${p.packing ?? ""}`,
+        `Delivery Date: ${ddmmyyyy(p.expectedDelivery)}`,
+        `Special note: ${p.note || "No note"}`,
+      );
+      return;
+    }
     lines.push(
       "",
       "",

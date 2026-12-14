@@ -172,6 +172,11 @@ export interface OrderItem {
   note: string;
   /** Loose parts wanted with this product (see SPARE_PARTS in orders/fields.ts) */
   spares?: import("@/lib/orders/fields").Spare[];
+  /** Stone orders (Sarvottam, see orders/stone.ts): the inventory product, its name and category at the time of ordering, and the packing */
+  productId?: string | null;
+  productName?: string | null;
+  stoneType?: string | null;
+  packing?: string | null;
   delivered: boolean;
   deliveredAt: Date | null;
   deliveredBy?: string | null;
