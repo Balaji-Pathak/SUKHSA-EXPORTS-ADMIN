@@ -2,7 +2,7 @@ import "server-only";
 import { ObjectId } from "mongodb";
 import { z } from "zod";
 import { getDb } from "@/lib/mongodb";
-import { COLLECTIONS, INDEXES, productionItems, type Employee, type Product, type ProductCategory, type ProductionCost, type ProductionItem, type ProductionWorker } from "@/lib/schema";
+import { COLLECTIONS, INDEXES, productionItems, type Employee, type Product, type ProductCategory, type ProductionCost, type ProductionItem, type ProductionTheka, type ProductionWorker, type ThekaEntry } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { DATE_RE, todayIST } from "@/lib/dates";
 import { NOT_STONE_CATEGORIES } from "@/lib/orders/stone";
@@ -90,10 +90,11 @@ export const costInput = z.object({
         hours: z.coerce.number({ error: "Enter the hours worked" }).positive("Hours must be more than 0").max(24, "One employee can work at most 24 hours on one entry").transform((n) => Math.round(n * 100) / 100),
       }),
     )
-    .min(1, "Add at least one employee")
     .max(MAX_WORKERS, `At most ${MAX_WORKERS} employees on one entry`),
+  /** Theka work entries (ids) of the same date counted in this production */
+  theka: z.array(z.string().min(1)).max(100).default([]),
   note: z.string().trim().max(300).nullable().optional(),
-});
+}).refine((x) => x.workers.length > 0 || x.theka.length > 0, { message: "Add at least one employee or Theka work", path: ["workers"] });
 export type CostInput = z.infer<typeof costInput>;
 
 const itemKey = (i: Pick<ProductionItem, "category" | "label" | "part">) => `${groupKey(i.category, i.label)}#${i.part}`;
@@ -143,7 +144,8 @@ async function build(input: CostInput, before: ProductionCost | null) {
     if (!p.active && !saved.has(p._id)) throw new ApiError(400, `${p.name} is no longer active`);
     return { employeeId: p._id, empCode: p.empCode, name: p.name, hourlyRate: saved.get(p._id)?.hourlyRate ?? p.hourlyRate ?? 0, hours: w.hours };
   });
-  const f = costFigures(items, rows);
+  const theka = await pickTheka(input, before);
+  const f = costFigures(items, rows, theka);
   items.forEach((i, n) => (i.totalWeight = f.weights[n]!));
   const workers: ProductionWorker[] = rows.map((r, i) => ({ ...r, cost: f.costs[i]! }));
   return {
@@ -152,11 +154,68 @@ async function build(input: CostInput, before: ProductionCost | null) {
     items,
     totalWeight: f.totalWeight,
     workers,
+    theka,
+    thekaCost: f.thekaCost,
     totalHours: f.totalHours,
     totalCost: f.totalCost,
     costPerKg: f.costPerKg,
     note: input.note || null,
   };
+}
+
+/**
+ * The Theka work entries picked for a production: same date, each used in one production only.
+ * Entries already on the production being edited keep the amount they were saved with.
+ */
+async function pickTheka(input: CostInput, before: ProductionCost | null): Promise<ProductionTheka[]> {
+  if (!input.theka.length) return [];
+  if (new Set(input.theka).size !== input.theka.length) throw new ApiError(400, "The same Theka work is picked twice");
+  const ids = input.theka.map((id) => {
+    if (!ObjectId.isValid(id)) throw new ApiError(400, "A picked Theka work entry no longer exists");
+    return new ObjectId(id);
+  });
+  const { db, costs } = await cols();
+  const found = await db.collection<ThekaEntry>(COLLECTIONS.thekaEntries).find({ _id: { $in: ids } }).toArray();
+  const byId = new Map(found.map((t) => [String(t._id), t]));
+  const kept = new Map((before?.theka ?? []).map((t) => [t.entryId, t]));
+  const used = await costs.find({ "theka.entryId": { $in: input.theka }, ...(before?._id ? { _id: { $ne: before._id } } : {}) }, { projection: { date: 1, theka: 1 } }).toArray();
+  return input.theka.map((id) => {
+    const t = byId.get(id);
+    if (!t) {
+      const k = kept.get(id);
+      if (k) return k; // deleted from Theka work since: keep what was saved
+      throw new ApiError(400, "A picked Theka work entry no longer exists");
+    }
+    if (t.date !== input.date) throw new ApiError(400, `${t.employeeName} · ${t.operationName} is Theka work of ${t.date ?? "the whole month"}, not ${input.date}`);
+    const other = used.find((c) => c.theka?.some((x) => x.entryId === id));
+    if (other) throw new ApiError(400, `${t.employeeName} · ${t.operationName} is already counted in another production entry of ${other.date}`);
+    const k = kept.get(id);
+    return k ?? { entryId: id, employeeId: t.employeeId, empCode: t.empCode, name: t.employeeName, operationName: t.operationName, pieces: t.pieces, rate: t.rate, amount: t.amount };
+  });
+}
+
+/** Theka work saved for a date, for "Add from Theka work": `usedBy` = the date of another production entry already counting it. */
+export async function thekaForDate(date: string, exceptCostId?: string) {
+  assertEnabled();
+  const { db, costs } = await cols();
+  const list = await db.collection<ThekaEntry>(COLLECTIONS.thekaEntries).find({ date }).sort({ employeeName: 1, createdAt: 1 }).toArray();
+  const ids = list.map((t) => String(t._id));
+  const except = exceptCostId && ObjectId.isValid(exceptCostId) ? new ObjectId(exceptCostId) : null;
+  const used = ids.length ? await costs.find({ "theka.entryId": { $in: ids }, ...(except ? { _id: { $ne: except } } : {}) }, { projection: { date: 1, theka: 1 } }).toArray() : [];
+  return list.map((t) => {
+    const id = String(t._id);
+    return {
+      id,
+      employeeId: t.employeeId,
+      empCode: t.empCode,
+      name: t.employeeName,
+      operationName: t.operationName,
+      pieces: t.pieces,
+      rate: t.rate,
+      amount: t.amount,
+      usedBy: used.find((c) => c.theka?.some((x) => x.entryId === id))?.date ?? null,
+    };
+  });
 }
 
 const itemText = (i: ProductionItem) => `${i.label} · ${PART_LABEL[i.part]} × ${i.quantity} (${fmtKg(i.totalWeight)})`;
@@ -165,6 +224,7 @@ const auditView = (c: ProductionCost) => ({
   products: productionItems(c).map(itemText).join(", "),
   "total weight (kg)": c.totalWeight,
   workers: c.workers?.map((w) => `${w.name} ${w.hours}h × ₹${w.hourlyRate}`).join(", "),
+  "theka work": (c.theka ?? []).map((t) => `${t.name} ${t.operationName} ${t.pieces} × ₹${t.rate}`).join(", ") || null,
   "total cost": c.totalCost,
   "cost per kg": c.costPerKg,
   note: c.note,
@@ -179,6 +239,15 @@ export async function listCosts(f: { month?: string } = {}) {
   assertEnabled();
   const { costs } = await cols();
   return costs.find(f.month ? { month: f.month } : {}).sort({ date: -1, createdAt: -1 }).toArray();
+}
+
+/** One saved entry (for the edit page). */
+export async function getCost(id: string) {
+  assertEnabled();
+  const { costs } = await cols();
+  const c = await costs.findOne({ _id: oid(id) });
+  if (!c) throw notFound("Production entry");
+  return c;
 }
 
 export async function createCost(input: CostInput, actor: Actor) {
@@ -224,6 +293,8 @@ export function costView(c: ProductionCost) {
     items: productionItems(c).map((i) => ({ category: i.category, label: i.label, product: groupKey(i.category, i.label), part: i.part, quantity: i.quantity, unitWeight: i.unitWeight, totalWeight: i.totalWeight })),
     totalWeight: c.totalWeight,
     workers: c.workers.map((w) => ({ employeeId: w.employeeId, empCode: w.empCode, name: w.name, hourlyRate: w.hourlyRate, hours: w.hours, cost: w.cost })),
+    theka: (c.theka ?? []).map((t) => ({ entryId: t.entryId, empCode: t.empCode, name: t.name, operationName: t.operationName, pieces: t.pieces, rate: t.rate, amount: t.amount })),
+    thekaCost: c.thekaCost ?? 0,
     totalHours: c.totalHours,
     totalCost: c.totalCost,
     costPerKg: c.costPerKg,

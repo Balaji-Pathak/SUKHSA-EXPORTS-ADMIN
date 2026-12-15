@@ -60,13 +60,14 @@ export function unitWeightFor(g: CostGroup, part: Part): number | null {
 }
 
 /** The figures of one entry, as the form shows them and the server saves them: all products' weight, all workers' cost. */
-export function costFigures(items: { quantity: number; unitWeight: number }[], workers: { hours: number; hourlyRate: number }[]) {
+export function costFigures(items: { quantity: number; unitWeight: number }[], workers: { hours: number; hourlyRate: number }[], theka: { amount: number }[] = []) {
   const weights = items.map((i) => r3(i.quantity * i.unitWeight));
   const totalWeight = r3(weights.reduce((s, w) => s + w, 0));
   const costs = workers.map((w) => r2(w.hours * w.hourlyRate));
-  const totalCost = r2(costs.reduce((s, c) => s + c, 0));
+  const thekaCost = r2(theka.reduce((s, t) => s + t.amount, 0));
+  const totalCost = r2(costs.reduce((s, c) => s + c, 0) + thekaCost);
   const totalHours = r2(workers.reduce((s, w) => s + w.hours, 0));
-  return { weights, totalWeight, costs, totalCost, totalHours, costPerKg: totalWeight > 0 ? r2(totalCost / totalWeight) : null };
+  return { weights, totalWeight, costs, thekaCost, totalCost, totalHours, costPerKg: totalWeight > 0 ? r2(totalCost / totalWeight) : null };
 }
 
 export const fmtKg = (n: number) => `${n.toLocaleString("en-IN", { maximumFractionDigits: 3 })} kg`;

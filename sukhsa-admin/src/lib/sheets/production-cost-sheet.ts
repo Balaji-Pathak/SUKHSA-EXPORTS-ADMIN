@@ -36,6 +36,8 @@ export const COST_COLUMNS: Column[] = [
   { header: "Hours", kind: "hours", width: 8 },
   { header: "Rate / hour (₹)", kind: "rate", width: 12 },
   { header: "Cost (₹)", kind: "money", width: 12 },
+  { header: "Theka work", kind: "text", width: 30 },
+  { header: "Theka cost (₹)", kind: "money", width: 12 },
   { header: "Total weight (kg)", kind: "qty", width: 13 },
   { header: "Total cost (₹)", kind: "money", width: 13 },
   { header: "Cost per kg (₹)", kind: "rate", width: 12 },
@@ -51,7 +53,7 @@ export async function productionCostWorkbook(month: string | null, template = fa
   let hours = 0;
   entries.forEach((e, n) => {
     const items = productionItems(e);
-    const lines = Math.max(items.length, e.workers.length);
+    const lines = Math.max(items.length, e.workers.length, e.theka?.length ?? 0);
     for (let j = 0; j < lines; j++) {
       const i = items[j];
       const w = e.workers[j];
@@ -70,6 +72,8 @@ export async function productionCostWorkbook(month: string | null, template = fa
         w?.hours ?? null,
         w?.hourlyRate ?? null,
         w?.cost ?? null,
+        e.theka?.[j] ? `${e.theka[j].name} · ${e.theka[j].operationName} ${e.theka[j].pieces} × ₹${e.theka[j].rate}` : "",
+        e.theka?.[j]?.amount ?? null,
         first ? e.totalWeight : null,
         first ? e.totalCost : null,
         first ? e.costPerKg : null,
@@ -86,13 +90,13 @@ export async function productionCostWorkbook(month: string | null, template = fa
         "Every row of one entry has the same Entry number. Row 1: Date, the first Product (e.g. 18 BT Red), Part (Fix / Runner / Pair), Quantity, and the first Employee Code + Hours. More products or employees: next rows, same Entry number.",
         "Weights, rates and costs are worked out by the app, so those columns can stay empty.",
       ]
-    : [`${COMPANY.name} · PRODUCTION COST ${monthLabel(month!).toUpperCase()}`, "Weight = Quantity × Weight of one · Total weight = all products of the entry · Cost = Hours × Rate / hour · Cost per kg = Total cost ÷ Total weight", `${entries.length} entries`];
+    : [`${COMPANY.name} · PRODUCTION COST ${monthLabel(month!).toUpperCase()}`, "Weight = Quantity × Weight of one · Total weight = all products of the entry · Cost = Hours × Rate / hour · Total cost = employees' cost + Theka cost · Cost per kg = Total cost ÷ Total weight", `${entries.length} entries`];
   const tab: SheetTab = {
     name: template ? "Production cost" : `Production ${month}`,
     title,
     columns: COST_COLUMNS,
     rows,
-    footer: entries.length ? [{ cells: ["", "TOTAL", "", "", "", null, null, null, "", "", hours, null, null, kg, cost, kg > 0 ? r2(cost / kg) : null, ""], style: "total" }] : [],
+    footer: entries.length ? [{ cells: ["", "TOTAL", "", "", "", null, null, null, "", "", hours, null, null, "", null, kg, cost, kg > 0 ? r2(cost / kg) : null, ""], style: "total" }] : [],
   };
   return { title: tab.name, tabs: [tab] };
 }

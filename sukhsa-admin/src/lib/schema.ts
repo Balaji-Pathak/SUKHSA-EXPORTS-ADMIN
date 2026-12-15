@@ -461,6 +461,20 @@ export interface ProductionItem {
   totalWeight: number;
 }
 
+/** Theka work (saved on the Theka work page) counted in a production entry's cost: its amount as saved then. */
+export interface ProductionTheka {
+  /** theka_entries _id */
+  entryId: string;
+  employeeId: string;
+  empCode: string;
+  name: string;
+  operationName: string;
+  pieces: number;
+  rate: number;
+  /** pieces x rate */
+  amount: number;
+}
+
 /**
  * Production cost (Sarvottam): the stones made on a day (one or more products), their weight (from the products'
  * weights), and the cost of the workers' hours. Cost per kg = total cost / total kg of all the products.
@@ -484,7 +498,12 @@ export interface ProductionCost {
   /** Sum of the products' weights */
   totalWeight: number;
   workers: ProductionWorker[];
+  /** Theka work of that day picked for this production (already paid through payroll; counted here only as cost) */
+  theka?: ProductionTheka[];
+  /** Sum of the Theka amounts */
+  thekaCost?: number;
   totalHours: number;
+  /** Workers' cost + Theka cost */
   totalCost: number;
   /** totalCost / totalWeight (null when the weight is 0) */
   costPerKg: number | null;

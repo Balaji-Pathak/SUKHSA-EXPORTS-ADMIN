@@ -1,14 +1,15 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, Download, Factory, FileSpreadsheet, IndianRupee, ListChecks, PackagePlus, Pencil, Plus, Scale, Trash2, Upload, UserPlus, X } from "lucide-react";
+import { CheckCircle2, Download, Factory, FileSpreadsheet, IndianRupee, ListChecks, Pencil, Plus, Scale, Trash2, Upload } from "lucide-react";
 import { Modal, FormError } from "@/components/ui/Modal";
 import { Badge, Card, EmptyState, MonthPicker, StatCard, btn, field, table } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
-import { currentMonthIST, dayLabel, fmtRupees, monthLabel, todayIST } from "@/lib/dates";
-import { PART_LABEL, costFigures, fmtKg, partsFor, r2, r3, unitWeightFor, type CostGroup, type Part } from "@/lib/production-cost";
+import { dayLabel, fmtRupees, monthLabel } from "@/lib/dates";
+import { PART_LABEL, fmtKg, r2, r3, type CostGroup, type Part } from "@/lib/production-cost";
 
 /** Same shape as costView() on the server. */
 export interface CostEntry {
@@ -18,6 +19,8 @@ export interface CostEntry {
   items: { category: string; label: string; product: string; part: Part; quantity: number; unitWeight: number; totalWeight: number }[];
   totalWeight: number;
   workers: { employeeId: string; empCode: string; name: string; hourlyRate: number; hours: number; cost: number }[];
+  theka: { entryId: string; empCode: string; name: string; operationName: string; pieces: number; rate: number; amount: number }[];
+  thekaCost: number;
   totalHours: number;
   totalCost: number;
   costPerKg: number | null;
@@ -62,7 +65,9 @@ export function ProductionCostPanel({ month, basePath, entries, catalog, employe
         <div className="flex flex-wrap items-center gap-2">
           <MonthPicker month={month} basePath={basePath} />
           <ImportButton month={month} />
-          <EntryButton catalog={catalog} employees={employees} categories={categories} month={month} />
+          <Link href={`${basePath}/new?month=${month}`} className={`${btn.primary} whitespace-nowrap`}>
+            <Plus className="size-4" /> Add production
+          </Link>
         </div>
       </div>
 
@@ -128,9 +133,12 @@ export function ProductionCostPanel({ month, basePath, entries, catalog, employe
                     {e.workers.map((w) => (
                       <li key={w.employeeId} className="flex justify-between gap-2"><span>{w.name} · {num(w.hours)}h × {perHour(w.hourlyRate)}</span><span className="tabular-nums">{fmtRupees(w.cost)}</span></li>
                     ))}
+                    {e.theka.map((t) => (
+                      <li key={t.entryId} className="flex justify-between gap-2"><span>{t.name} · Theka {t.operationName} {num(t.pieces)} × ₹{num(t.rate)}</span><span className="tabular-nums">{fmtRupees(t.amount)}</span></li>
+                    ))}
                   </ul>
                   <div className="flex justify-end gap-1">
-                    <EntryButton catalog={catalog} employees={employees} categories={categories} month={month} entry={e} />
+                    <Link href={`${basePath}/${e.id}`} className={btn.ghost} aria-label="Edit"><Pencil className="size-3.5" /> Edit</Link>
                     <DeleteEntry e={e} />
                   </div>
                 </li>
@@ -145,7 +153,7 @@ export function ProductionCostPanel({ month, basePath, entries, catalog, employe
                     <th className={table.th}>Date</th>
                     <th className={table.th}>Products · quantity × weight of one</th>
                     <th className={table.thNum}>Total weight</th>
-                    <th className={table.th}>Employees · hours × rate</th>
+                    <th className={table.th}>Employees · hours × rate · Theka</th>
                     <th className={table.thNum}>Total cost</th>
                     <th className={table.thNum}>Cost per kg</th>
                     <th className={table.th} />
@@ -178,13 +186,19 @@ export function ProductionCostPanel({ month, basePath, entries, catalog, employe
                               <span className="tabular-nums text-ink-soft">{fmtRupees(w.cost)}</span>
                             </li>
                           ))}
+                          {e.theka.map((t) => (
+                            <li key={t.entryId} className="flex justify-between gap-3">
+                              <span className="text-ink">{t.name} <span className="text-ink-faint">· Theka {t.operationName} {num(t.pieces)} × ₹{num(t.rate)}</span></span>
+                              <span className="tabular-nums text-ink-soft">{fmtRupees(t.amount)}</span>
+                            </li>
+                          ))}
                         </ul>
                       </td>
                       <td className={`${table.num} font-bold text-ink`}>{fmtRupees(e.totalCost)}</td>
                       <td className={`${table.num} font-semibold text-brand`}>{perKg(e.costPerKg)}</td>
                       <td className={`${table.td} text-right`}>
                         <span className="inline-flex items-center gap-1">
-                          <EntryButton catalog={catalog} employees={employees} categories={categories} month={month} entry={e} />
+                          <Link href={`${basePath}/${e.id}`} className={btn.ghost} aria-label="Edit"><Pencil className="size-3.5" /> Edit</Link>
                           <DeleteEntry e={e} />
                         </span>
                       </td>
@@ -207,248 +221,6 @@ export function ProductionCostPanel({ month, basePath, entries, catalog, employe
         )}
       </Card>
     </div>
-  );
-}
-
-// ---------- add / edit ----------
-
-type WorkerRow = { key: number; employeeId: string; hours: string };
-type ItemRow = { key: number; product: string; part: Part | ""; quantity: string };
-type Form = { date: string; cat: string; items: ItemRow[]; workers: WorkerRow[]; note: string };
-let rowKey = 0;
-const blankWorker = (): WorkerRow => ({ key: ++rowKey, employeeId: "", hours: "" });
-const blankItem = (): ItemRow => ({ key: ++rowKey, product: "", part: "", quantity: "" });
-
-function EntryButton({ catalog, employees, categories, month, entry }: { catalog: CostGroup[]; employees: Person[]; categories: string[]; month: string; entry?: CostEntry }) {
-  const router = useRouter();
-  const [open, setOpen] = useState(false);
-  const [f, setF] = useState<Form>({ date: "", cat: "", items: [blankItem()], workers: [blankWorker()], note: "" });
-  const [error, setError] = useState<string | null>(null);
-  const [pending, run] = useTransition();
-  const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
-
-  const show = () => {
-    const today = todayIST();
-    setF(
-      entry
-        ? {
-            date: entry.date,
-            cat: "",
-            items: entry.items.map((i) => ({ key: ++rowKey, product: i.product, part: i.part, quantity: String(i.quantity) })),
-            workers: entry.workers.map((w) => ({ key: ++rowKey, employeeId: w.employeeId, hours: String(w.hours) })),
-            note: entry.note ?? "",
-          }
-        : { date: month === currentMonthIST() ? today : `${month}-01`, cat: "", items: [blankItem()], workers: [blankWorker()], note: "" },
-    );
-    setError(null);
-    setOpen(true);
-  };
-
-  const products = catalog.filter((g) => !f.cat || g.category === f.cat);
-  // Editing keeps the weight a product was saved with (same stone and part); anything new takes today's weight.
-  const savedWeight = new Map((entry?.items ?? []).map((i) => [`${i.product}#${i.part}`, i.unitWeight]));
-  const lines = f.items.map((it) => {
-    const group = catalog.find((g) => g.key === it.product) ?? null;
-    const unitWeight = group && it.part ? (savedWeight.get(`${group.key}#${it.part}`) ?? unitWeightFor(group, it.part)) : null;
-    return { it, group, parts: group ? partsFor(group) : [], unitWeight, qty: Number(it.quantity) || 0 };
-  });
-  // Saved entries keep their saved rates; new lines take the employee's current rate.
-  const people = useMemo(() => {
-    const m = new Map(employees.map((p) => [p.id, p]));
-    for (const w of entry?.workers ?? []) m.set(w.employeeId, { id: w.employeeId, name: w.name, empCode: w.empCode, hourlyRate: w.hourlyRate });
-    return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
-  }, [employees, entry]);
-  const rateOf = (id: string) => people.find((p) => p.id === id)?.hourlyRate ?? 0;
-  const figs = costFigures(
-    lines.map((l) => ({ quantity: l.qty, unitWeight: l.unitWeight ?? 0 })),
-    f.workers.map((w) => ({ hours: Number(w.hours) || 0, hourlyRate: rateOf(w.employeeId) })),
-  );
-  const picked = f.workers.map((w) => w.employeeId).filter(Boolean);
-  const dupeWorker = picked.length !== new Set(picked).size;
-  const itemKeys = lines.filter((l) => l.group && l.it.part).map((l) => `${l.group!.key}#${l.it.part}`);
-  const dupeItem = itemKeys.length !== new Set(itemKeys).size;
-  const valid =
-    f.date &&
-    lines.length > 0 &&
-    lines.every((l) => l.group && l.it.part && l.unitWeight && l.qty > 0) &&
-    f.workers.length > 0 &&
-    f.workers.every((w) => w.employeeId && Number(w.hours) > 0) &&
-    !dupeWorker &&
-    !dupeItem;
-
-  const setItem = (key: number, patch: Partial<ItemRow>) => setF((x) => ({ ...x, items: x.items.map((i) => (i.key === key ? { ...i, ...patch } : i)) }));
-  const pickProduct = (key: number, product: string) => {
-    const g = catalog.find((x) => x.key === product);
-    const ps = g ? partsFor(g) : [];
-    setF((x) => ({
-      ...x,
-      // Keep the part when the new stone has it; a pair is the usual choice when both stones exist.
-      items: x.items.map((i) => (i.key === key ? { ...i, product, part: i.part && ps.includes(i.part) ? i.part : ps.includes("pair") ? "pair" : (ps[0] ?? "") } : i)),
-    }));
-  };
-  const setWorker = (key: number, patch: Partial<WorkerRow>) => setF((x) => ({ ...x, workers: x.workers.map((w) => (w.key === key ? { ...w, ...patch } : w)) }));
-
-  const save = (again: boolean) =>
-    run(async () => {
-      setError(null);
-      try {
-        const body = {
-          date: f.date,
-          items: f.items.map((i) => ({ product: i.product, part: i.part, quantity: Number(i.quantity) })),
-          workers: f.workers.map((w) => ({ employeeId: w.employeeId, hours: Number(w.hours) })),
-          note: f.note.trim() || null,
-        };
-        await api(entry ? `/api/v1/production-cost/${entry.id}` : "/api/v1/production-cost", { method: entry ? "PUT" : "POST", body });
-        toast(entry ? "Production updated" : `Saved: ${lines.length} product${lines.length === 1 ? "" : "s"} · ${fmtKg(figs.totalWeight)} · ${fmtRupees(figs.totalCost)}`);
-        router.refresh();
-        // "Save & add another": keep the date and the employees, clear the products
-        if (again) setF((x) => ({ ...x, items: [blankItem()], workers: x.workers.map((w) => ({ ...w, hours: "" })), note: "" }));
-        else setOpen(false);
-      } catch (e) {
-        setError((e as Error).message);
-      }
-    });
-
-  const weightHint = (g: CostGroup) =>
-    g.piece ? `${g.piece.weight ?? "no"} kg` : [g.fix && `Fix ${g.fix.weight ?? "—"} kg`, g.runner && `Runner ${g.runner.weight ?? "—"} kg`].filter(Boolean).join(" · ");
-
-  return (
-    <>
-      {entry ? (
-        <button type="button" onClick={show} className={btn.ghost} aria-label="Edit"><Pencil className="size-3.5" /> Edit</button>
-      ) : (
-        <button type="button" onClick={show} className={`${btn.primary} whitespace-nowrap`}><Plus className="size-4" /> Add production</button>
-      )}
-      <Modal open={open} onClose={() => setOpen(false)} size="lg" title={entry ? "Edit production" : "Add production"} subtitle="Total weight = all products · Cost = hours × hourly rate · Cost per kg = total cost ÷ total weight">
-        <form onSubmit={(e) => { e.preventDefault(); save(false); }} className="space-y-5">
-          {/* 1. What was made */}
-          <section className="space-y-3">
-            <div className="grid gap-3 sm:grid-cols-[180px_1fr]">
-              <label className="block">
-                <span className={field.label}>Date</span>
-                <input type="date" value={f.date} max={todayIST()} onChange={(e) => set("date", e.target.value)} className={field.input} required />
-              </label>
-              <div>
-                <span className={field.label}>Category <span className="font-normal text-ink-faint">(narrows the product lists)</span></span>
-                <div className="flex flex-wrap gap-1.5">
-                  <button type="button" onClick={() => set("cat", "")} className={chip(!f.cat)}>All</button>
-                  {categories.map((c) => <button key={c} type="button" onClick={() => set("cat", c)} className={chip(f.cat === c)}>{c}</button>)}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-medium text-ink">Products made</span>
-              <span className="text-xs text-ink-faint">Weight = quantity × weight of one</span>
-            </div>
-            <div className="space-y-2">
-              {lines.map(({ it, group, parts, unitWeight, qty }, n) => {
-                const isDupe = !!group && !!it.part && itemKeys.filter((k) => k === `${group.key}#${it.part}`).length > 1;
-                return (
-                  <div key={it.key} className={`space-y-2 rounded-xl border p-3 ${isDupe ? "border-red-400" : "border-line"}`}>
-                    <div className="grid gap-2 sm:grid-cols-[1fr_auto_120px_auto]">
-                      <label className="block">
-                        <span className="sr-only">Product {n + 1}</span>
-                        <select value={it.product} onChange={(e) => pickProduct(it.key, e.target.value)} className={field.input} aria-label={`Product ${n + 1}`} required>
-                          <option value="">Choose the stone…</option>
-                          {/* a chosen stone stays choosable when another category is picked */}
-                          {group && !products.includes(group) && <option value={group.key}>{group.label}</option>}
-                          {products.map((g) => <option key={g.key} value={g.key}>{g.label}{f.cat ? "" : ` · ${g.category}`}</option>)}
-                        </select>
-                      </label>
-                      <div className="flex h-[42px] items-center gap-1 rounded-xl border border-line bg-surface-2 p-1" role="group" aria-label={`Part of product ${n + 1}`}>
-                        {parts.includes("piece") ? (
-                          <span className="px-3 text-xs font-semibold text-ink-soft">Piece</span>
-                        ) : (
-                          (["fix", "runner", "pair"] as const).map((p) => (
-                            <button key={p} type="button" disabled={!parts.includes(p)} onClick={() => setItem(it.key, { part: p })} className={`h-full rounded-lg px-3 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-35 ${it.part === p ? "bg-brand text-on-brand shadow-sm" : "text-ink-soft hover:text-ink"}`}>
-                              {PART_LABEL[p]}
-                            </button>
-                          ))
-                        )}
-                      </div>
-                      <input type="number" inputMode="decimal" min={0} step="any" value={it.quantity} onChange={(e) => setItem(it.key, { quantity: e.target.value })} className={field.input} placeholder={it.part === "pair" ? "Pairs" : "Quantity"} aria-label={`Quantity of product ${n + 1}`} required />
-                      <button type="button" onClick={() => setF((x) => ({ ...x, items: x.items.length > 1 ? x.items.filter((y) => y.key !== it.key) : [blankItem()] }))} className="justify-self-end rounded-lg p-2 text-ink-faint hover:bg-red-500/10 hover:text-red-600" aria-label="Remove product">
-                        <X className="size-4" />
-                      </button>
-                    </div>
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="text-ink-faint">{group ? `Weight: ${weightHint(group)}` : "Pick a stone to see its weight"}</span>
-                      {group && it.part ? (
-                        unitWeight ? (
-                          <span className="tabular-nums text-ink-soft">{num(qty)} × {fmtKg(unitWeight)}{it.part === "pair" ? " (Fix + Runner)" : ""} = <b className="text-ink">{fmtKg(figs.weights[n] ?? 0)}</b></span>
-                        ) : (
-                          <span className="text-red-600">No weight saved for this stone. Add it under Products first.</span>
-                        )
-                      ) : null}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            {dupeItem && <p className="text-xs text-red-600">The same product and part is listed twice. Put the quantity on one line.</p>}
-            <button type="button" onClick={() => setF((x) => ({ ...x, items: [...x.items, blankItem()] }))} className={`${btn.secondary} w-full border-dashed`}>
-              <PackagePlus className="size-4" /> Add another product
-            </button>
-          </section>
-
-          {/* 2. Who worked on it */}
-          <section className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-medium text-ink">Employees and hours</span>
-              <span className="text-xs text-ink-faint">Cost = hours × hourly rate</span>
-            </div>
-            <div className="space-y-2">
-              {f.workers.map((w, i) => {
-                const rate = rateOf(w.employeeId);
-                const cost = figs.costs[i] ?? 0;
-                const isDupe = !!w.employeeId && picked.filter((x) => x === w.employeeId).length > 1;
-                return (
-                  <div key={w.key} className={`grid grid-cols-[1fr_88px_auto] items-center gap-2 rounded-xl border p-2 sm:grid-cols-[1fr_96px_120px_auto] ${isDupe ? "border-red-400" : "border-line"}`}>
-                    <select value={w.employeeId} onChange={(e) => setWorker(w.key, { employeeId: e.target.value })} className={field.input} aria-label={`Employee ${i + 1}`} required>
-                      <option value="">Choose an employee…</option>
-                      {people.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.empCode} · {perHour(p.hourlyRate)}</option>)}
-                    </select>
-                    <input type="number" inputMode="decimal" min={0} max={24} step="0.25" value={w.hours} onChange={(e) => setWorker(w.key, { hours: e.target.value })} className={field.input} placeholder="Hours" aria-label={`Hours of employee ${i + 1}`} required />
-                    <div className="hidden text-right text-sm tabular-nums sm:block">
-                      <div className="font-semibold text-ink">{fmtRupees(cost)}</div>
-                      <div className="text-xs text-ink-faint">{w.employeeId ? `${num(Number(w.hours) || 0)}h × ${perHour(rate)}` : "—"}</div>
-                    </div>
-                    <button type="button" onClick={() => setF((x) => ({ ...x, workers: x.workers.length > 1 ? x.workers.filter((y) => y.key !== w.key) : [blankWorker()] }))} className="rounded-lg p-2 text-ink-faint hover:bg-red-500/10 hover:text-red-600" aria-label="Remove employee">
-                      <X className="size-4" />
-                    </button>
-                    <div className="col-span-3 -mt-1 text-xs tabular-nums text-ink-faint sm:hidden">{w.employeeId ? `${num(Number(w.hours) || 0)}h × ${perHour(rate)} = ${fmtRupees(cost)}` : ""}</div>
-                  </div>
-                );
-              })}
-            </div>
-            {dupeWorker && <p className="text-xs text-red-600">The same employee is listed twice. Put their hours on one line.</p>}
-            <button type="button" onClick={() => setF((x) => ({ ...x, workers: [...x.workers, blankWorker()] }))} className={`${btn.secondary} w-full border-dashed`}>
-              <UserPlus className="size-4" /> Add another employee
-            </button>
-          </section>
-
-          {/* 3. The result */}
-          <div className="grid grid-cols-2 gap-3 rounded-xl border border-brand/30 bg-brand-soft/50 px-4 py-3 text-sm sm:grid-cols-4">
-            <div><div className="text-xs text-ink-faint">Total weight ({lines.length} product{lines.length === 1 ? "" : "s"})</div><div className="font-semibold tabular-nums text-ink">{fmtKg(figs.totalWeight)}</div></div>
-            <div><div className="text-xs text-ink-faint">Total hours</div><div className="font-semibold tabular-nums text-ink">{num(figs.totalHours)}h</div></div>
-            <div><div className="text-xs text-ink-faint">Total cost</div><div className="font-semibold tabular-nums text-ink">{fmtRupees(figs.totalCost)}</div></div>
-            <div><div className="text-xs text-ink-faint">Cost per kg</div><div className="text-base font-extrabold tabular-nums text-brand">{perKg(figs.costPerKg)}</div></div>
-          </div>
-
-          <label className="block">
-            <span className={field.label}>Note <span className="font-normal text-ink-faint">(optional)</span></span>
-            <input value={f.note} onChange={(e) => set("note", e.target.value)} maxLength={300} className={field.input} />
-          </label>
-          <FormError message={error} />
-          <div className="flex flex-wrap justify-end gap-2">
-            <button type="button" onClick={() => setOpen(false)} className={btn.secondary}>Cancel</button>
-            {!entry && <button type="button" disabled={pending || !valid} onClick={() => save(true)} className={btn.secondary}>Save &amp; add another</button>}
-            <button type="submit" disabled={pending || !valid} className={btn.primary}>{pending ? "Saving…" : entry ? "Save changes" : "Save"}</button>
-          </div>
-        </form>
-      </Modal>
-    </>
   );
 }
 
