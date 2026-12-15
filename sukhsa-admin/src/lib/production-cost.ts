@@ -2,7 +2,8 @@
  * Production cost (Sarvottam) rules shared by the page and the server. Safe to import anywhere.
  *
  *   Stones are picked by a short name without Fix / Runner ("18 BT Red"), then the part: Fix, Runner or Pair.
- *   Total weight = quantity x weight of one (a pair = Fix + Runner weights).
+ *   An entry can hold several products. Each product's weight = quantity x weight of one (a pair = Fix + Runner);
+ *   the entry's total weight = all its products together.
  *   Each worker's cost = hours x their hourly rate; total cost = the sum.
  *   Cost per kg = total cost / total weight.
  */
@@ -58,13 +59,14 @@ export function unitWeightFor(g: CostGroup, part: Part): number | null {
   return r3(g.fix.weight + g.runner.weight);
 }
 
-/** The figures of one entry, as the form shows them and the server saves them. */
-export function costFigures(quantity: number, unitWeight: number, workers: { hours: number; hourlyRate: number }[]) {
-  const totalWeight = r3(quantity * unitWeight);
+/** The figures of one entry, as the form shows them and the server saves them: all products' weight, all workers' cost. */
+export function costFigures(items: { quantity: number; unitWeight: number }[], workers: { hours: number; hourlyRate: number }[]) {
+  const weights = items.map((i) => r3(i.quantity * i.unitWeight));
+  const totalWeight = r3(weights.reduce((s, w) => s + w, 0));
   const costs = workers.map((w) => r2(w.hours * w.hourlyRate));
   const totalCost = r2(costs.reduce((s, c) => s + c, 0));
   const totalHours = r2(workers.reduce((s, w) => s + w.hours, 0));
-  return { totalWeight, costs, totalCost, totalHours, costPerKg: totalWeight > 0 ? r2(totalCost / totalWeight) : null };
+  return { weights, totalWeight, costs, totalCost, totalHours, costPerKg: totalWeight > 0 ? r2(totalCost / totalWeight) : null };
 }
 
 export const fmtKg = (n: number) => `${n.toLocaleString("en-IN", { maximumFractionDigits: 3 })} kg`;

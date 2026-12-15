@@ -440,15 +440,8 @@ export interface ProductionWorker {
   cost: number;
 }
 
-/**
- * Production cost (Sarvottam): how many stones of one kind were made on a day, their weight (from the products'
- * weights), and the cost of the workers' hours. Cost per kg = total cost / total kg.
- */
-export interface ProductionCost {
-  _id?: import("mongodb").ObjectId;
-  /** "YYYY-MM-DD" production date, and its "YYYY-MM" */
-  date: string;
-  month: string;
+/** One product made on a production cost entry. */
+export interface ProductionItem {
   /** Product category, e.g. "BT", "JANTA" */
   category: string;
   /** Short name without Fix / Runner, e.g. "18 BT Red", "18 Marshal Red 5x4" */
@@ -462,6 +455,30 @@ export interface ProductionCost {
   unitWeight: number;
   /** quantity x unitWeight */
   totalWeight: number;
+}
+
+/**
+ * Production cost (Sarvottam): the stones made on a day (one or more products), their weight (from the products'
+ * weights), and the cost of the workers' hours. Cost per kg = total cost / total kg of all the products.
+ * Entries saved before several products were allowed hold one product in the old top-level fields instead of
+ * `items`; read them with productionItems().
+ */
+export interface ProductionCost {
+  _id?: import("mongodb").ObjectId;
+  /** "YYYY-MM-DD" production date, and its "YYYY-MM" */
+  date: string;
+  month: string;
+  items?: ProductionItem[];
+  /** Old single-product entries only */
+  category?: string;
+  label?: string;
+  part?: ProductionItem["part"];
+  fixProductId?: string | null;
+  runnerProductId?: string | null;
+  quantity?: number;
+  unitWeight?: number;
+  /** Sum of the products' weights */
+  totalWeight: number;
   workers: ProductionWorker[];
   totalHours: number;
   totalCost: number;
@@ -473,6 +490,12 @@ export interface ProductionCost {
   createdAt: Date;
   updatedAt: Date;
   updatedBy?: string | null;
+}
+
+/** The products of an entry (old single-product entries give one). */
+export function productionItems(c: ProductionCost): ProductionItem[] {
+  if (c.items?.length) return c.items;
+  return [{ category: c.category ?? "", label: c.label ?? "", part: c.part ?? "piece", fixProductId: c.fixProductId ?? null, runnerProductId: c.runnerProductId ?? null, quantity: c.quantity ?? 0, unitWeight: c.unitWeight ?? 0, totalWeight: c.totalWeight }];
 }
 
 /**

@@ -2,17 +2,17 @@ import "server-only";
 import { ObjectId } from "mongodb";
 import { z } from "zod";
 import { getDb } from "@/lib/mongodb";
-import { COLLECTIONS, INDEXES, type Employee, type Product, type ProductCategory, type ProductionCost, type ProductionWorker } from "@/lib/schema";
+import { COLLECTIONS, INDEXES, productionItems, type Employee, type Product, type ProductCategory, type ProductionCost, type ProductionItem, type ProductionWorker } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
-import { DATE_RE, dayLabel, todayIST } from "@/lib/dates";
+import { DATE_RE, todayIST } from "@/lib/dates";
 import { NOT_STONE_CATEGORIES } from "@/lib/orders/stone";
-import { PARTS, PART_LABEL, PRODUCTION_COST, costFigures, fmtKg, labelKey, partsFor, stoneLabel, unitWeightFor, type CostGroup, type Part } from "@/lib/production-cost";
+import { PARTS, PART_LABEL, PRODUCTION_COST, costFigures, fmtKg, labelKey, partsFor, stoneLabel, unitWeightFor, type CostGroup } from "@/lib/production-cost";
 import { diff, logChange } from "./audit";
 
 /**
- * Production cost (Sarvottam only): stones made on a day, their weight from the products' weights, and the workers'
+ * Production cost (Sarvottam only): stones made on a day (one or more products), their weight from the products' weights, and the workers'
  * hours x hourly rate. The rate and the weight of one piece are saved on the entry, so a later pay or weight change
- * never alters a saved entry (editing keeps them unless the stone, the part or the worker changes).
+ * never alters a saved entry (editing keeps them unless the stone, the product or the worker changes).
  */
 
 const MAX_WORKERS = 30;
@@ -68,12 +68,21 @@ export async function costCatalog(keep: string[] = []): Promise<CostGroup[]> {
 
 // ---------- input ----------
 
+const MAX_ITEMS = 30;
+
 export const costInput = z.object({
   date: z.string().regex(DATE_RE, "Choose the production date"),
-  /** CostGroup.key, e.g. "BT|18 BT RED" */
-  product: z.string().min(1, "Choose the product"),
-  part: z.enum(PARTS, { error: "Choose Fix, Runner or Pair" }),
-  quantity: z.coerce.number({ error: "Enter the quantity" }).positive("Quantity must be more than 0").max(1_000_000, "Quantity is too large").transform((n) => Math.round(n * 100) / 100),
+  items: z
+    .array(
+      z.object({
+        /** CostGroup.key, e.g. "BT|18 BT RED" */
+        product: z.string().min(1, "Choose the product"),
+        part: z.enum(PARTS, { error: "Choose Fix, Runner or Pair" }),
+        quantity: z.coerce.number({ error: "Enter the quantity" }).positive("Quantity must be more than 0").max(1_000_000, "Quantity is too large").transform((n) => Math.round(n * 100) / 100),
+      }),
+    )
+    .min(1, "Add at least one product")
+    .max(MAX_ITEMS, `At most ${MAX_ITEMS} products on one entry`),
   workers: z
     .array(
       z.object({
@@ -87,17 +96,40 @@ export const costInput = z.object({
 });
 export type CostInput = z.infer<typeof costInput>;
 
-/** Turn the form (or an import row) into a saved entry. `before`: the entry being edited. */
-async function build(input: CostInput, before: ProductionCost | null): Promise<Omit<ProductionCost, "_id" | "createdBy" | "createdByName" | "createdAt" | "updatedAt">> {
-  if (input.date > todayIST()) throw new ApiError(400, "Production can't be recorded for a future date");
-  const keep = before ? [before.fixProductId, before.runnerProductId].filter((x): x is string => !!x) : [];
-  const group = (await costCatalog(keep)).find((g) => g.key === input.product);
-  if (!group) throw new ApiError(400, "Choose a product from the list");
-  if (!partsFor(group).includes(input.part)) throw new ApiError(400, `${group.label} can't be made as ${PART_LABEL[input.part]}`);
+const itemKey = (i: Pick<ProductionItem, "category" | "label" | "part">) => `${groupKey(i.category, i.label)}#${i.part}`;
 
-  const sameStone = before && groupKey(before.category, before.label) === group.key && before.part === input.part;
-  const unitWeight = sameStone ? before.unitWeight : unitWeightFor(group, input.part);
-  if (!unitWeight) throw new ApiError(400, `${group.label} (${PART_LABEL[input.part]}) has no weight saved. Add its weight under Products first.`);
+/** Turn the form (or an import entry) into a saved entry. `before`: the entry being edited. */
+async function build(input: CostInput, before: ProductionCost | null) {
+  if (input.date > todayIST()) throw new ApiError(400, "Production can't be recorded for a future date");
+  const beforeItems = before ? productionItems(before) : [];
+  const keep = beforeItems.flatMap((i) => [i.fixProductId, i.runnerProductId]).filter((x): x is string => !!x);
+  const catalog = await costCatalog(keep);
+  const savedWeight = new Map(beforeItems.map((i) => [itemKey(i), i.unitWeight]));
+
+  const seen = new Set<string>();
+  const items: ProductionItem[] = input.items.map((it, n) => {
+    const at = input.items.length > 1 ? `Product ${n + 1}: ` : "";
+    const group = catalog.find((g) => g.key === it.product);
+    if (!group) throw new ApiError(400, `${at}choose a product from the list`);
+    if (!partsFor(group).includes(it.part)) throw new ApiError(400, `${at}${group.label} can't be made as ${PART_LABEL[it.part]}`);
+    const key = `${group.key}#${it.part}`;
+    if (seen.has(key)) throw new ApiError(400, `${group.label} (${PART_LABEL[it.part]}) is listed twice. Add the quantities together on one line.`);
+    seen.add(key);
+    // Editing keeps the weight the entry was saved with; a new product takes today's weight.
+    const unitWeight = savedWeight.get(key) ?? unitWeightFor(group, it.part);
+    if (!unitWeight) throw new ApiError(400, `${group.label} (${PART_LABEL[it.part]}) has no weight saved. Add its weight under Products first.`);
+    const isPiece = it.part === "piece";
+    return {
+      category: group.category,
+      label: group.label,
+      part: it.part,
+      fixProductId: isPiece ? group.piece!.id : it.part === "runner" ? null : group.fix!.id,
+      runnerProductId: isPiece || it.part === "fix" ? null : group.runner!.id,
+      quantity: it.quantity,
+      unitWeight,
+      totalWeight: 0,
+    };
+  });
 
   const ids = input.workers.map((w) => w.employeeId);
   if (new Set(ids).size !== ids.length) throw new ApiError(400, "The same employee is listed twice. Add their hours together on one line.");
@@ -111,19 +143,13 @@ async function build(input: CostInput, before: ProductionCost | null): Promise<O
     if (!p.active && !saved.has(p._id)) throw new ApiError(400, `${p.name} is no longer active`);
     return { employeeId: p._id, empCode: p.empCode, name: p.name, hourlyRate: saved.get(p._id)?.hourlyRate ?? p.hourlyRate ?? 0, hours: w.hours };
   });
-  const f = costFigures(input.quantity, unitWeight, rows);
+  const f = costFigures(items, rows);
+  items.forEach((i, n) => (i.totalWeight = f.weights[n]!));
   const workers: ProductionWorker[] = rows.map((r, i) => ({ ...r, cost: f.costs[i]! }));
-  const isPiece = input.part === "piece";
   return {
     date: input.date,
     month: input.date.slice(0, 7),
-    category: group.category,
-    label: group.label,
-    part: input.part,
-    fixProductId: isPiece ? group.piece!.id : input.part === "runner" ? null : group.fix!.id,
-    runnerProductId: isPiece || input.part === "fix" ? null : group.runner!.id,
-    quantity: input.quantity,
-    unitWeight,
+    items,
     totalWeight: f.totalWeight,
     workers,
     totalHours: f.totalHours,
@@ -133,10 +159,10 @@ async function build(input: CostInput, before: ProductionCost | null): Promise<O
   };
 }
 
-const auditView = (c: Partial<ProductionCost>) => ({
+const itemText = (i: ProductionItem) => `${i.label} · ${PART_LABEL[i.part]} × ${i.quantity} (${fmtKg(i.totalWeight)})`;
+const auditView = (c: ProductionCost) => ({
   date: c.date,
-  product: c.label && c.part ? `${c.label} · ${PART_LABEL[c.part]}` : undefined,
-  quantity: c.quantity,
+  products: productionItems(c).map(itemText).join(", "),
   "total weight (kg)": c.totalWeight,
   workers: c.workers?.map((w) => `${w.name} ${w.hours}h × ₹${w.hourlyRate}`).join(", "),
   "total cost": c.totalCost,
@@ -171,7 +197,12 @@ export async function updateCost(id: string, input: CostInput, actor: Actor) {
   const before = await costs.findOne({ _id: oid(id) });
   if (!before) throw notFound("Production entry");
   const next = await build(input, before);
-  const after = await costs.findOneAndUpdate({ _id: before._id }, { $set: { ...next, updatedAt: new Date(), updatedBy: actor.email } }, { returnDocument: "after" });
+  const after = await costs.findOneAndUpdate(
+    { _id: before._id },
+    // Old single-product fields move into `items`
+    { $set: { ...next, updatedAt: new Date(), updatedBy: actor.email }, $unset: { category: "", label: "", part: "", fixProductId: "", runnerProductId: "", quantity: "", unitWeight: "" } },
+    { returnDocument: "after" },
+  );
   await logChange(actor, { action: "production.update", entity: "production", entityId: id, changes: diff(auditView(before), auditView(after!)) });
   return after!;
 }
@@ -190,12 +221,7 @@ export function costView(c: ProductionCost) {
     id: String(c._id),
     date: c.date,
     month: c.month,
-    category: c.category,
-    label: c.label,
-    product: groupKey(c.category, c.label),
-    part: c.part,
-    quantity: c.quantity,
-    unitWeight: c.unitWeight,
+    items: productionItems(c).map((i) => ({ category: i.category, label: i.label, product: groupKey(i.category, i.label), part: i.part, quantity: i.quantity, unitWeight: i.unitWeight, totalWeight: i.totalWeight })),
     totalWeight: c.totalWeight,
     workers: c.workers.map((w) => ({ employeeId: w.employeeId, empCode: w.empCode, name: w.name, hourlyRate: w.hourlyRate, hours: w.hours, cost: w.cost })),
     totalHours: c.totalHours,
@@ -207,6 +233,7 @@ export function costView(c: ProductionCost) {
 }
 export type CostView = ReturnType<typeof costView>;
 
-/** Short text of an entry, for messages: "12 Dec · 18 BT Red · Pair × 20". */
-export const costLine = (c: Pick<ProductionCost, "date" | "label" | "part" | "quantity" | "totalWeight">) =>
-  `${dayLabel(c.date)} · ${c.label} · ${PART_LABEL[c.part as Part]} × ${c.quantity} (${fmtKg(c.totalWeight)})`;
+/** Key of an entry's products and workers, to spot the same entry imported twice. */
+export function costSignature(date: string, items: { product: string; part: string; quantity: number }[], workers: { employeeId: string; hours: number }[]) {
+  return [date, ...items.map((i) => `${i.product}#${i.part}#${i.quantity}`).sort(), "|", ...workers.map((w) => `${w.employeeId}:${w.hours}`).sort()].join(";");
+}
