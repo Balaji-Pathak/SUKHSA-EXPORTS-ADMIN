@@ -30,19 +30,21 @@ export interface StoneOption {
   pair?: [string, string];
 }
 
-/** The colors that are also offered as a pair (one Fix + one Runner stone for each piece ordered). */
+/** The colors that are also offered as a pair (one Fix + one Runner stone for each piece ordered), with any size or kind after them. */
 export const PAIR_COLORS = ["Red", "Black"];
 export const pairId = (fixId: string, runnerId: string) => `${fixId}+${runnerId}`;
 
 /**
- * Pair options for every type + size that has both the Fix and the Runner stone of a color, e.g. "30 BT Fix + Runner Stone, Red".
+ * Pair options for every type + size that has both the Fix and the Runner stone of the same color, e.g. "30 BT Fix + Runner Stone, Red"
+ * or "18 Marshal Fix + Runner Stone, Red 5x4" (the Runner must have exactly the same text after "Stone, ").
  * Ordering 20 of a pair means 20 Fix + 20 Runner stones (when stock is taken out on delivery, both go down by 20).
  */
 export function pairOptions(singles: StoneOption[]): StoneOption[] {
   const out: StoneOption[] = [];
   for (const fix of singles) {
-    const color = PAIR_COLORS.find((c) => fix.variant === `Fix Stone, ${c}`);
-    if (!color) continue;
+    // Red / Black, also with a size or kind after it: "Red 5x4", "Red Dhaal", "Black Tigri".
+    const color = fix.variant.match(/^Fix Stone, (.+)$/)?.[1];
+    if (!color || !PAIR_COLORS.some((c) => color === c || color.startsWith(`${c} `))) continue;
     const runner = singles.find((s) => s.type === fix.type && s.size === fix.size && s.variant === `Runner Stone, ${color}`);
     if (!runner) continue;
     out.push({ id: pairId(fix.id, runner.id), name: fix.name.replace(/fix\s+stone/i, "Fix + Runner Stone"), type: fix.type, size: fix.size, variant: `Fix + Runner Stone, ${color}`, pair: [fix.id, runner.id] });
