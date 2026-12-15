@@ -1,0 +1,70 @@
+/**
+ * Production cost (Sarvottam) rules shared by the page and the server. Safe to import anywhere.
+ *
+ *   Stones are picked by a short name without Fix / Runner ("18 BT Red"), then the part: Fix, Runner or Pair.
+ *   Total weight = quantity x weight of one (a pair = Fix + Runner weights).
+ *   Each worker's cost = hours x their hourly rate; total cost = the sum.
+ *   Cost per kg = total cost / total weight.
+ */
+import { COMPANY } from "@/lib/company";
+
+export const PRODUCTION_COST = !!COMPANY.productionCost;
+
+export const PARTS = ["fix", "runner", "pair", "piece"] as const;
+export type Part = (typeof PARTS)[number];
+export const PART_LABEL: Record<Part, string> = { fix: "Fix", runner: "Runner", pair: "Pair", piece: "Piece" };
+
+export const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+export const r3 = (n: number) => Math.round((n + Number.EPSILON) * 1000) / 1000;
+
+/** "18 BT Fix Stone, Red" → { label: "18 BT Red", part: "fix" }. Other products keep their name as a "piece". */
+export function stoneLabel(name: string): { label: string; part: "fix" | "runner" | "piece" } {
+  const m = name.match(/^(.*?)\s*\b(fix|runner)\s+stone\s*,\s*(.+)$/i);
+  if (!m) return { label: name.replace(/\s+/g, " ").trim(), part: "piece" };
+  return { label: `${m[1]!.trim()} ${m[3]!.trim()}`.replace(/\s+/g, " "), part: m[2]!.toLowerCase() as "fix" | "runner" };
+}
+
+/** Same key for "18 bt  red" and "18 BT Red". */
+export const labelKey = (s: string) => s.replace(/\s+/g, " ").trim().toUpperCase();
+
+export interface CostProduct {
+  id: string;
+  name: string;
+  /** kg, null = not saved on the product */
+  weight: number | null;
+}
+/** One choice in the form: a stone without Fix / Runner, with the products behind it. */
+export interface CostGroup {
+  key: string;
+  category: string;
+  label: string;
+  fix: CostProduct | null;
+  runner: CostProduct | null;
+  piece: CostProduct | null;
+}
+
+/** The parts this stone can be made as (Pair needs both the Fix and the Runner). */
+export function partsFor(g: CostGroup): Part[] {
+  if (g.piece) return ["piece"];
+  return [...(g.fix ? (["fix"] as const) : []), ...(g.runner ? (["runner"] as const) : []), ...(g.fix && g.runner ? (["pair"] as const) : [])];
+}
+
+/** kg of one piece (or one pair), or null when a needed weight is missing. */
+export function unitWeightFor(g: CostGroup, part: Part): number | null {
+  if (part === "piece") return g.piece?.weight ?? null;
+  if (part === "fix") return g.fix?.weight ?? null;
+  if (part === "runner") return g.runner?.weight ?? null;
+  if (g.fix?.weight == null || g.runner?.weight == null) return null;
+  return r3(g.fix.weight + g.runner.weight);
+}
+
+/** The figures of one entry, as the form shows them and the server saves them. */
+export function costFigures(quantity: number, unitWeight: number, workers: { hours: number; hourlyRate: number }[]) {
+  const totalWeight = r3(quantity * unitWeight);
+  const costs = workers.map((w) => r2(w.hours * w.hourlyRate));
+  const totalCost = r2(costs.reduce((s, c) => s + c, 0));
+  const totalHours = r2(workers.reduce((s, w) => s + w.hours, 0));
+  return { totalWeight, costs, totalCost, totalHours, costPerKg: totalWeight > 0 ? r2(totalCost / totalWeight) : null };
+}
+
+export const fmtKg = (n: number) => `${n.toLocaleString("en-IN", { maximumFractionDigits: 3 })} kg`;

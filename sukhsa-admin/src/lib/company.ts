@@ -31,6 +31,8 @@ export interface Company {
   productSizeWeight?: boolean;
   /** Orders are stone products from the inventory (Type, Size, Variant, Brand, Color, Packing): no models or spares (Sarvottam) */
   stoneOrders?: boolean;
+  /** Production cost: stones made (kg, from product weights) and the workers' hours x hourly rate (Sarvottam) */
+  productionCost?: boolean;
 }
 
 export const COMPANIES: Record<CompanyId, Company> = {
@@ -52,6 +54,7 @@ export const COMPANIES: Record<CompanyId, Company> = {
     domain: "ses-admin.sukhsa.in",
     productSizeWeight: true,
     stoneOrders: true,
+    productionCost: true,
   },
 };
 

@@ -27,6 +27,7 @@ export const COLLECTIONS = {
   productCategories: "product_categories",
   products: "products",
   stockMovements: "stock_movements",
+  productionCosts: "production_costs",
 } as const;
 
 // ---------- Products & Inventory (rules and fixed lists: src/lib/inventory/catalog.ts) ----------
@@ -270,7 +271,7 @@ export interface AuditEntry {
   at: Date;
   actor: { id: string; email: string; role: string };
   action: string; // e.g. "employee.update"
-  entity: "employee" | "attendance" | "theka" | "tea" | "advance" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock";
+  entity: "employee" | "attendance" | "theka" | "tea" | "advance" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock" | "production";
   entityId: string;
   reason?: string;
   changes?: Record<string, { from: unknown; to: unknown }>;
@@ -425,6 +426,53 @@ export interface ThekaOperation {
   createdAt: Date;
   updatedAt: Date;
   updatedBy?: string;
+}
+
+/** One worker on a production cost entry: hours on this production x their hourly rate when it was saved. */
+export interface ProductionWorker {
+  employeeId: string;
+  empCode: string;
+  name: string;
+  /** ₹ per hour, from the employee when the entry was saved (a later pay change doesn't alter it) */
+  hourlyRate: number;
+  hours: number;
+  /** hours x hourlyRate, rounded to paise */
+  cost: number;
+}
+
+/**
+ * Production cost (Sarvottam): how many stones of one kind were made on a day, their weight (from the products'
+ * weights), and the cost of the workers' hours. Cost per kg = total cost / total kg.
+ */
+export interface ProductionCost {
+  _id?: import("mongodb").ObjectId;
+  /** "YYYY-MM-DD" production date, and its "YYYY-MM" */
+  date: string;
+  month: string;
+  /** Product category, e.g. "BT", "JANTA" */
+  category: string;
+  /** Short name without Fix / Runner, e.g. "18 BT Red", "18 Marshal Red 5x4" */
+  label: string;
+  part: "fix" | "runner" | "pair" | "piece";
+  /** The inventory products made: Fix and / or Runner (a pair has both); "piece" products use fixProductId */
+  fixProductId: string | null;
+  runnerProductId: string | null;
+  quantity: number;
+  /** kg per piece (per pair = Fix + Runner), saved with the entry */
+  unitWeight: number;
+  /** quantity x unitWeight */
+  totalWeight: number;
+  workers: ProductionWorker[];
+  totalHours: number;
+  totalCost: number;
+  /** totalCost / totalWeight (null when the weight is 0) */
+  costPerKg: number | null;
+  note: string | null;
+  createdBy: string;
+  createdByName: string;
+  createdAt: Date;
+  updatedAt: Date;
+  updatedBy?: string | null;
 }
 
 /**
@@ -684,6 +732,10 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
     [{ month: 1 }, { name: "month" }],
   ],
   [COLLECTIONS.advancePaymentLog]: [[{ month: 1, at: 1 }, { name: "month_at" }]],
+  [COLLECTIONS.productionCosts]: [
+    [{ month: 1, date: -1 }, { name: "month_date" }],
+    [{ "workers.employeeId": 1 }, { name: "worker" }],
+  ],
   [COLLECTIONS.thekaEntries]: [
     [{ month: 1, employeeId: 1 }, { name: "month_employee" }],
     [{ employeeId: 1, date: 1 }, { name: "employee_date" }],
