@@ -19,6 +19,8 @@ import { FillAttendance } from "@/components/admin/FillAttendance";
 import { AuditList } from "@/components/admin/AuditList";
 import { openSheetHref } from "@/lib/sheet-link";
 import { BuildEmployeeSheet } from "@/components/admin/BuildEmployeeSheet";
+import { AdvanceBox } from "@/components/admin/AdvanceBox";
+import { COMPANY } from "@/lib/company";
 
 /** Everything the page needs, in one database round trip (the queries run side by side). */
 async function load(id: string, month: string | undefined) {
@@ -119,9 +121,10 @@ export async function EmployeePage({ id, month: wanted, viewer }: { id: string; 
                   <th className={table.thNum}>Theka</th>
                   <th className={table.thNum} title="Overtime + hours on short days and Sundays, after Theka">Total working hrs (H)</th>
                   <th className={table.thNum}>Contract pay</th>
+                  {COMPANY.plHalfDay && <th className={table.thNum} title="PL / holiday days × half a day of minimum wages">PL</th>}
                   <th className={table.thNum}>Net payable</th>
                   <th className={table.thNum} title="Tea cups × ₹2.50 (deducted in Payroll)">Tea</th>
-                  <th className={table.thNum} title="Advance payment (deducted in Payroll)">Advance</th>
+                  <th className={table.thNum} title="This month's advance cut (deducted in Payroll)">Advance cut</th>
                   {admin && <th className={table.th}>Google Sheet</th>}
                   <th className={table.th} />
                 </tr>
@@ -138,6 +141,7 @@ export async function EmployeePage({ id, month: wanted, viewer }: { id: string; 
                     <td className={table.num}>{s.thekaHours ? `−${s.thekaHours.toFixed(2)}h` : "—"}</td>
                     <td className={table.num}>{h2(s.normalHours)}</td>
                     <td className={table.num}>{s.contractPay ? fmtRupees(s.contractPay) : "—"}</td>
+                    {COMPANY.plHalfDay && <td className={table.num}>{s.plDays ? <span title={s.plDates.join(", ")}>{s.plDays} · {fmtRupees(s.plPay)}</span> : "—"}</td>}
                     <td className={table.num}><b>{fmtRupees(s.payableAmount)}</b></td>
                     <td className={table.num}>{s.teaAmount ? <span title={`${s.teaCups} cups × ₹${s.teaRate.toFixed(2)}`}>{s.teaCups} cups · {fmtRupees(s.teaAmount)}</span> : "—"}</td>
                     <td className={table.num}>{s.advance ? fmtRupees(s.advance) : "₹0"}</td>
@@ -308,6 +312,15 @@ export async function EmployeePage({ id, month: wanted, viewer }: { id: string; 
                         <td className={table.td} colSpan={2} />
                       </tr>
                     )}
+                    {m.plDays > 0 && (
+                      <tr className="bg-accent-soft/40">
+                        <td className={table.td} colSpan={10}>
+                          Add: PL / holiday pay · {m.plDays} day{m.plDays === 1 ? "" : "s"} ({m.plDates.map((d) => d.slice(8)).join(", ")}) × {fmtRupees(m.plDayRate)} (half a day of minimum wages)
+                        </td>
+                        <td className={table.num}>+{fmtRupees(m.plPay)}</td>
+                        <td className={table.td} colSpan={2} />
+                      </tr>
+                    )}
                     <tr className="bg-brand-soft/60">
                       <td className={table.tdStrong} colSpan={5}>NET PAYABLE (After Theka)</td>
                       <td className={table.num}><b>{h2(m.payableHours)}</b></td>
@@ -321,8 +334,8 @@ export async function EmployeePage({ id, month: wanted, viewer }: { id: string; 
                     <tr>
                       <td className={`${table.td} text-xs`} colSpan={10}>
                         Tea: <b className="text-ink">{m.teaCups} cups</b> × ₹{(m.teaRate || TEA_RATE_PER_CUP).toFixed(2)} ={" "}
-                        <b className="text-ink">{fmtRupees(m.teaAmount)}</b> · Advance payment: <b className="text-ink">{m.advance ? fmtRupees(m.advance) : "₹0"}</b>
-                        <span className="ml-1 text-ink-faint">· enter both in Fill attendance · deducted in {admin ? <Link href={`/admin/payroll?month=${month}`} className="font-semibold text-brand">Payroll</Link> : "payroll"} with PF and ESI</span>
+                        <b className="text-ink">{fmtRupees(m.teaAmount)}</b> · Advance cut: <b className="text-ink">{m.advance ? fmtRupees(m.advance) : "₹0"}</b>
+                        <span className="ml-1 text-ink-faint">· deducted in {admin ? <Link href={`/admin/payroll?month=${month}`} className="font-semibold text-brand">Payroll</Link> : "payroll"} with PF and ESI</span>
                       </td>
                       <td className={table.td} colSpan={3} />
                     </tr>
@@ -334,6 +347,12 @@ export async function EmployeePage({ id, month: wanted, viewer }: { id: string; 
         </Card>
 
         <div className="space-y-6">
+          <Card>
+            <CardHeader title={`Advance · ${monthLabel(month)}`} />
+            <div className="p-5">
+              <AdvanceBox employeeId={e._id} month={month} locked={!!lock} />
+            </div>
+          </Card>
           <Card>
             <CardHeader title="Change history" />
             <AuditList entries={changes} />

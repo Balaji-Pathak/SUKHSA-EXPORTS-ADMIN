@@ -237,3 +237,43 @@ test("adjusted timings drive hours, Present and PF/ESI days on every date", () =
   assert.equal(old.netMinutes, 480);
   assert.equal(old.presentDays, 1);
 });
+
+// ---------- Advance in monthly cuts, PL pay ----------
+import { advanceSchedule } from "./advance-plan";
+import { plDayRate } from "./payroll";
+
+test("Advance: ₹5,000 at ₹1,000 a month is repaid in 5 months, last cut never more than due", () => {
+  const s = advanceSchedule([{ month: "2026-12", amount: 5000, monthlyCut: 1000 }], new Map(), new Map(), "2027-06");
+  assert.deepEqual(s.map((m) => [m.month, m.cut, m.dueAfter]), [["2026-12", 1000, 4000], ["2027-01", 1000, 3000], ["2027-02", 1000, 2000], ["2027-03", 1000, 1000], ["2027-04", 1000, 0]]);
+  const odd = advanceSchedule([{ month: "2026-12", amount: 2500, monthlyCut: 1000 }], new Map(), new Map(), "2027-06");
+  assert.deepEqual(odd.map((m) => m.cut), [1000, 1000, 500]);
+});
+
+test("Advance: old records (no monthly cut) are cut in full in their own month, as before", () => {
+  const s = advanceSchedule([{ month: "2026-11", amount: 5000 }], new Map(), new Map(), "2027-02");
+  assert.deepEqual(s.map((m) => [m.month, m.cut, m.dueAfter]), [["2026-11", 5000, 0]]);
+});
+
+test("Advance: an admin's cut for one month (skip, or more), a second advance, and a frozen month", () => {
+  const given = [
+    { month: "2026-12", amount: 5000, monthlyCut: 1000 },
+    { month: "2027-02", amount: 2000, monthlyCut: 500 },
+  ];
+  const s = advanceSchedule(given, new Map([["2027-01", 0]]), new Map(), "2027-03");
+  // Dec 1000 -> 4000; Jan skipped -> 4000; Feb +2000 = 6000, cut 500 -> 5500; Mar 500 -> 5000
+  assert.deepEqual(s.map((m) => [m.month, m.cut, m.dueAfter]), [["2026-12", 1000, 4000], ["2027-01", 0, 4000], ["2027-02", 500, 5500], ["2027-03", 500, 5000]]);
+  // A cut chosen above what is due is limited to what is due
+  const big = advanceSchedule([{ month: "2026-12", amount: 3000, monthlyCut: 1000 }], new Map([["2026-12", 9000]]), new Map(), "2027-01");
+  assert.deepEqual(big.map((m) => [m.cut, m.dueAfter]), [[3000, 0]]);
+  // A frozen month keeps its cut even if the plan changed later
+  const fr = advanceSchedule([{ month: "2026-12", amount: 5000, monthlyCut: 2000 }], new Map(), new Map([["2026-12", 1000]]), "2027-01");
+  assert.deepEqual(fr.map((m) => [m.cut, m.dueAfter]), [[1000, 4000], [2000, 2000]]);
+});
+
+test("PL pay: half a day of minimum wages, rounded off; 0 without basic pay", () => {
+  // Dec 2026: 31 days, 4 Sundays -> 27 days; 12000 / 27 / 2 = 222.2 -> 222
+  assert.equal(plDayRate("2026-12", 12000), 222);
+  // Nov 2026: 30 - 5 Sundays = 25; 10000 / 25 / 2 = 200
+  assert.equal(plDayRate("2026-11", 10000), 200);
+  assert.equal(plDayRate("2026-12", 0), 0);
+});

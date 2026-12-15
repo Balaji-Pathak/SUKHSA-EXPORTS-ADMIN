@@ -33,6 +33,8 @@ export interface Company {
   stoneOrders?: boolean;
   /** Production cost: stones made (kg, from product weights) and the workers' hours x hourly rate (Sarvottam) */
   productionCost?: boolean;
+  /** PL / holiday days of permanent staff are paid half a day of minimum wages: round(basic pay ÷ days without Sundays ÷ 2) (Sarvottam) */
+  plHalfDay?: boolean;
 }
 
 export const COMPANIES: Record<CompanyId, Company> = {
@@ -55,6 +57,7 @@ export const COMPANIES: Record<CompanyId, Company> = {
     productSizeWeight: true,
     stoneOrders: true,
     productionCost: true,
+    plHalfDay: true,
   },
 };
 

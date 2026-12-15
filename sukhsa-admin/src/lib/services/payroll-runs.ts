@@ -64,8 +64,10 @@ export async function transitionRun(month: string, action: RunAction, note: stri
   const basics = Object.fromEntries(p.rows.filter((r) => r.basicPay > 0).map((r) => [r.employeeId, r.basicPay]));
   // So is the PF / ESI day rule (minimum net work), so a later change to it never alters this month either.
   const pfEsiMinMinutes = pfEsiMinFor(month);
+  // And each employee's advance cut, so a later advance change never alters this month.
+  const advances = Object.fromEntries(p.rows.filter((r) => r.advance > 0).map((r) => [r.employeeId, r.advance]));
   const set: Partial<PayrollRun> = { status: rule.to, updatedAt: new Date(), note: note ?? null };
-  if (action === "submit") Object.assign(set, { submitted: stamp, approved: null, paid: null, rates, basics, pfEsiMinMinutes });
+  if (action === "submit") Object.assign(set, { submitted: stamp, approved: null, paid: null, rates, basics, pfEsiMinMinutes, advances });
   if (action === "approve") {
     if (current === "submitted") {
       const submittedTotal = (await col.findOne({ _id: month }))?.submitted?.total;
@@ -73,12 +75,12 @@ export async function transitionRun(month: string, action: RunAction, note: stri
         throw new ApiError(409, "The totals changed after submission. Request changes so Accounts can re-check and submit again.");
       }
     } else {
-      Object.assign(set, { rates, basics, pfEsiMinMinutes });
+      Object.assign(set, { rates, basics, pfEsiMinMinutes, advances });
     }
     set.approved = stamp;
   }
   if (action === "mark_paid") set.paid = stamp;
-  if (action === "reopen") Object.assign(set, { approved: null, paid: null, rates: null, basics: null, pfEsiMinMinutes: null });
+  if (action === "reopen") Object.assign(set, { approved: null, paid: null, rates: null, basics: null, pfEsiMinMinutes: null, advances: null });
 
   // "Request changes" with a written note also files it as an open month-level note for Accounts.
   const push: Record<string, unknown> = { events: { action, by: actor.email, role: actor.role, at: new Date(), note: note ?? null, total: p.totals.payableAmount } };

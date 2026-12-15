@@ -24,6 +24,8 @@ export const COLLECTIONS = {
   teaExpenseLog: "tea_expense_log",
   advancePayments: "advance_payments",
   advancePaymentLog: "advance_payment_log",
+  advanceCuts: "advance_cuts",
+  plDays: "pl_days",
   productCategories: "product_categories",
   products: "products",
   stockMovements: "stock_movements",
@@ -322,6 +324,8 @@ export interface PayrollRun {
   rates?: Record<string, number> | null;
   /** employeeId -> monthly basic pay (PF / ESI), frozen together with the rates. */
   basics?: Record<string, number> | null;
+  /** employeeId -> advance cut of the month, frozen with the rates (missing on months frozen before monthly cuts). */
+  advances?: Record<string, number> | null;
   /**
    * Minimum net minutes a day needed to count for PF / ESI, frozen with the rates (240 = 4 h, 330 = the older 5.5 h).
    * Missing on a month frozen before that rule existed: those months keep counting every completed shift (0).
@@ -573,20 +577,50 @@ export interface TeaExpenseLog {
   at: Date;
 }
 
-/** Advance paid to an employee in a month, whole rupees (one record per employee per month). Payroll deducts it from the in-hand salary. */
+/**
+ * Advance given to an employee in a month, whole rupees (one record per employee per month; a second advance in the
+ * same month is added to it). Payroll cuts `monthlyCut` a month from the in-hand salary until nothing is due.
+ * Records saved before monthly cuts existed have no monthlyCut: the whole amount is cut in its own month, as before.
+ */
 export interface AdvancePayment {
   _id: string; // "<employeeId>_<YYYY-MM>"
   employeeId: string;
   empCode: string;
   employeeName: string;
   month: string;
+  /** Advance given in this month */
   amount: number;
+  /** Cut from each month's salary from this month on, until the advance is repaid (missing = the whole amount) */
+  monthlyCut?: number;
   createdBy: string;
   createdByName: string;
   createdAt: Date;
   updatedBy: string;
   updatedByName: string;
   updatedAt: Date;
+}
+
+/** A month's advance cut chosen by Admin / Super Admin instead of the usual monthly cut (0 = skip this month). */
+export interface AdvanceCut {
+  _id: string; // "<employeeId>_<YYYY-MM>"
+  employeeId: string;
+  month: string;
+  amount: number;
+  updatedBy: string;
+  updatedByName: string;
+  updatedAt: Date;
+}
+
+/** A paid leave (PL) or holiday day of a permanent employee (Sarvottam): paid half a day of minimum wages, no hours. */
+export interface PlDay {
+  _id: string; // "<date>_<employeeId>"
+  employeeId: string;
+  empCode: string;
+  date: string;
+  month: string;
+  createdBy: string;
+  createdByName: string;
+  createdAt: Date;
 }
 
 /** Permanent record of every advance change (added, edited, deleted) for proof. */
@@ -599,6 +633,11 @@ export interface AdvancePaymentLog {
   action: "add" | "edit" | "delete";
   fromAmount: number | null;
   toAmount: number | null;
+  /** What changed: the advance given (default) or one month's cut chosen by an admin */
+  kind?: "given" | "cut";
+  /** Monthly cut before and after (advance given only) */
+  fromCut?: number | null;
+  toCut?: number | null;
   by: string;
   byName: string;
   at: Date;
@@ -755,6 +794,11 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
     [{ month: 1 }, { name: "month" }],
   ],
   [COLLECTIONS.advancePaymentLog]: [[{ month: 1, at: 1 }, { name: "month_at" }]],
+  [COLLECTIONS.advanceCuts]: [[{ month: 1 }, { name: "month" }]],
+  [COLLECTIONS.plDays]: [
+    [{ month: 1 }, { name: "month" }],
+    [{ employeeId: 1, date: 1 }, { unique: true, name: "employee_date_unique" }],
+  ],
   [COLLECTIONS.productionCosts]: [
     [{ month: 1, date: -1 }, { name: "month_date" }],
     [{ "workers.employeeId": 1 }, { name: "worker" }],

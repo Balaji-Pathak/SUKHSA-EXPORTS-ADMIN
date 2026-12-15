@@ -27,7 +27,8 @@ export async function salarySlips(p: Awaited<ReturnType<typeof monthlyPayroll>>)
         designation: r.department,
         workingDays: r.payDays,
         details: details.get(r.employeeId) ?? null,
-        ...slipEarnings(r.hourlyPayable, r.pfEsiAmount),
+        // PL pay (Sarvottam) is minimum wages for days off, so it is split into Basic / HRA / TA / SA like hourly pay
+        ...slipEarnings(r.hourlyPayable + r.plPay, r.pfEsiAmount),
         contractPay: r.contractPay,
         gross: r.payableAmount,
         pf: r.pf,

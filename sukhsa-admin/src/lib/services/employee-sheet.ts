@@ -1,13 +1,14 @@
 import "server-only";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type AttendanceRecord, type Employee, type MonthlyTheka, type PayrollRun } from "@/lib/schema";
-import { calculateMonth, dayPaidMinutes, dayPayable, minutesToHours } from "@/lib/payroll";
+import { calculateMonth, dayPaidMinutes, dayPayable, minutesToHours, plDayRate } from "@/lib/payroll";
 import { dayLabel, monthLabel } from "@/lib/dates";
 import { notFound } from "@/lib/api/errors";
 import { COMPANY } from "@/lib/company";
 import { effectiveTheka, thekaByDay, thekaTotals } from "./theka";
 import { teaTotals } from "./tea";
 import { advanceTotals } from "./advance";
+import { plDates } from "./pl";
 
 /**
  * One employee's "Individual Sheet" (spec §5): a summary row for every month they worked,
@@ -16,15 +17,16 @@ import { advanceTotals } from "./advance";
 export async function employeeSheet(employeeId: string, month?: string) {
   const db = await getDb();
   // One round trip: the employee, their attendance and theka, and the frozen months' rates (one run per month, a small list).
-  const [emp, records, theka, runs, entryTotals, dayTheka, tea, advances] = await Promise.all([
+  const [emp, records, theka, runs, entryTotals, dayTheka, tea, advances, pl] = await Promise.all([
     db.collection<Employee>(COLLECTIONS.employees).findOne({ _id: employeeId }),
     db.collection<AttendanceRecord>(COLLECTIONS.attendance).find({ employeeId }, { projection: { source: 0, legacy: 0 } }).sort({ date: 1 }).toArray(),
     db.collection<MonthlyTheka>(COLLECTIONS.monthlyTheka).find({ employeeId }).toArray(),
-    db.collection<PayrollRun>(COLLECTIONS.payrollRuns).find({ status: { $in: ["submitted", "approved", "paid"] } }, { projection: { rates: 1 } }).toArray(),
+    db.collection<PayrollRun>(COLLECTIONS.payrollRuns).find({ status: { $in: ["submitted", "approved", "paid"] } }, { projection: { rates: 1, basics: 1 } }).toArray(),
     thekaTotals({ employeeId }),
     thekaByDay({ employeeId }),
     teaTotals({ employeeId }),
     advanceTotals({ employeeId }),
+    plDates({ employeeId }),
   ]);
   if (!emp) throw notFound("Employee");
   const thekaBy = new Map(theka.map((t) => [t.month, t.thekaMinutes]));
@@ -32,7 +34,7 @@ export async function employeeSheet(employeeId: string, month?: string) {
   const byMonth = new Map<string, AttendanceRecord[]>();
   for (const r of records) byMonth.set(r.month, [...(byMonth.get(r.month) ?? []), r]);
   for (const m of thekaBy.keys()) if (!byMonth.has(m)) byMonth.set(m, []);
-  for (const k of [...entryTotals.keys(), ...tea.keys(), ...advances.keys()]) {
+  for (const k of [...entryTotals.keys(), ...tea.keys(), ...advances.keys(), ...pl.keys()]) {
     const m = k.split("|")[1];
     if (!byMonth.has(m)) byMonth.set(m, []);
   }
@@ -40,6 +42,14 @@ export async function employeeSheet(employeeId: string, month?: string) {
   // Months already submitted / approved / paid keep the rate they were submitted with.
   const frozen = new Map(runs.map((r) => [r._id, r.rates?.[employeeId]]));
   const rateFor = (m: string) => frozen.get(m) ?? emp.hourlyRate;
+  const frozenBasic = new Map(runs.map((r) => [r._id, r.basics ? (r.basics[employeeId] ?? 0) : undefined]));
+  const basicFor = (m: string) => (emp.category === "permanent" ? (frozenBasic.get(m) ?? emp.basicPay ?? 0) : 0);
+  /** PL / holiday dates of a month (Sarvottam, permanent staff); a day that also has attendance counts as attendance. */
+  const plFor = (m: string) => {
+    if (emp.category !== "permanent") return [];
+    const worked = new Set((byMonth.get(m) ?? []).map((r) => r.date));
+    return (pl.get(`${employeeId}|${m}`) ?? []).filter((d) => !worked.has(d));
+  };
 
   const summarize = (m: string) => {
     const recs = byMonth.get(m) ?? [];
@@ -48,6 +58,8 @@ export async function employeeSheet(employeeId: string, month?: string) {
     const th = effectiveTheka(entryTotals.get(`${employeeId}|${m}`), thekaBy.get(m));
     const s = calculateMonth(m, done, th.minutes, rateFor(m), th.contractPay);
     const t = tea.get(`${employeeId}|${m}`);
+    const plList = plFor(m);
+    const plRate = plList.length ? plDayRate(m, basicFor(m)) : 0;
     return {
       month: m,
       label: monthLabel(m),
@@ -66,12 +78,17 @@ export async function employeeSheet(employeeId: string, month?: string) {
       contractPay: s.contractPay,
       /** true: Theka hours come from Theka entries (the single Theka number is not used) */
       thekaFromEntries: th.fromEntries,
-      payableAmount: s.payableAmount,
+      /** PL / holiday days and their pay (half a day of minimum wages each) */
+      plDays: plList.length,
+      plDates: plList,
+      plDayRate: plRate,
+      plPay: plList.length * plRate,
+      payableAmount: Math.round((s.payableAmount + plList.length * plRate) * 100) / 100,
       /** Tea taken this month: cups x rate, deducted from the in-hand salary (0 when none entered) */
       teaCups: t?.cups ?? 0,
       teaRate: t?.rate ?? 0,
       teaAmount: t?.amount ?? 0,
-      /** Advance payment of the month, deducted from the in-hand salary (0 when none) */
+      /** Advance cut of the month, deducted from the in-hand salary (0 when none) */
       advance: advances.get(`${employeeId}|${m}`) ?? 0,
     };
   };
@@ -142,7 +159,8 @@ export function employeeSheetCsv(s: Awaited<ReturnType<typeof employeeSheet>>): 
     if (m.contractPay) lines.push(["Add: Contract Pay (Theka pieces × rate)", "", "", "", "", "", "", "", "", "", m.contractPay].map(esc).join(","));
     lines.push(["NET PAYABLE (After Theka)", "", "", "", "", m.payableHours, m.presentDays, m.normalHours, "", m.payableHours, m.payableAmount].map(esc).join(","));
     if (m.teaCups) lines.push([`Tea: ${m.teaCups} cups × ₹${m.teaRate.toFixed(2)} (deducted in payroll)`, "", "", "", "", "", "", "", "", "", m.teaAmount].map(esc).join(","));
-    if (m.advance) lines.push(["Advance payment (deducted in payroll)", "", "", "", "", "", "", "", "", "", m.advance].map(esc).join(","));
+    if (m.plDays) lines.push([`PL days (${m.plDates.join(", ")}) × ${m.plDayRate}`, "", "", "", "", "", "", "", "", "", m.plPay].map(esc).join(","));
+    if (m.advance) lines.push(["Advance cut (deducted in payroll)", "", "", "", "", "", "", "", "", "", m.advance].map(esc).join(","));
   }
   return "﻿" + lines.join("\r\n");
 }

@@ -7,9 +7,10 @@ import { CalendarPlus, Wand2 } from "lucide-react";
 import { Modal, FormError } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
 import { api } from "@/lib/client/api";
-import { calculateDay, calculateMonth, MAX_ADVANCE, minutesToHours, TEA_RATE_PER_CUP, teaExpense } from "@/lib/payroll";
+import { calculateDay, calculateMonth, minutesToHours, TEA_RATE_PER_CUP, teaExpense } from "@/lib/payroll";
 import { daysInMonth, fmtRupees, monthLabel, todayIST } from "@/lib/dates";
 import { confirmDialog } from "@/components/ui/dialogs";
+import { AdvanceBox } from "./AdvanceBox";
 
 interface Row {
   date: string;
@@ -43,7 +44,7 @@ interface Props {
   compact?: boolean;
 }
 
-type EmployeeMonths = { theka?: { month: string; thekaMinutes: number }[]; thekaEntries?: { month: string; minutes: number; amount: number; entries: number }[]; tea?: { month: string; cups: number }[]; advances?: { month: string; amount: number }[] };
+type EmployeeMonths = { theka?: { month: string; thekaMinutes: number }[]; thekaEntries?: { month: string; minutes: number; amount: number; entries: number }[]; tea?: { month: string; cups: number }[] };
 
 const DAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -80,9 +81,11 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
   /** Saved tea cups per month, and the cups typed in this popup (x ₹2.50, deducted in payroll). */
   const [teaByMonth, setTeaByMonth] = useState<Record<string, number>>({});
   const [teaCups, setTeaCups] = useState("");
-  /** Saved advance payment per month, and the one typed in this popup (whole rupees, deducted in payroll). */
-  const [advanceByMonth, setAdvanceByMonth] = useState<Record<string, number>>({});
-  const [advance, setAdvance] = useState("");
+  /** This month's advance cut (from the Advance box, which saves on its own) */
+  const [advanceCut, setAdvanceCut] = useState(0);
+  /** PL / holiday days (Sarvottam, permanent staff): ticked days, the saved ones, and the pay for one day */
+  const [pl, setPl] = useState<{ enabled: boolean; dayRate: number; saved: string[] }>({ enabled: false, dayRate: 0, saved: [] });
+  const [plSet, setPlSet] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -94,6 +97,9 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
     async (id: string, m: string) => {
       setLoading(true);
       setError(null);
+      // PL days come with the Advance box's data for the new employee / month
+      setPl({ enabled: false, dayRate: 0, saved: [] });
+      setPlSet(new Set());
       try {
         const [{ attendance }, emp] = await Promise.all([
           api<{ attendance: { date: string; inTime: string; outTime: string | null; pausedSeconds: number }[] }>(
@@ -113,9 +119,6 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
         const tea = Object.fromEntries((emp.tea ?? []).map((t) => [t.month, t.cups]));
         setTeaByMonth(tea);
         setTeaCups(tea[m] ? String(tea[m]) : "");
-        const advances = Object.fromEntries((emp.advances ?? []).map((a) => [a.month, a.amount]));
-        setAdvanceByMonth(advances);
-        setAdvance(advances[m] ? String(advances[m]) : "");
         const byDate = new Map(attendance.map((a) => [a.date, a]));
         setRows(
           blankRows(m, defIn, defOut).map((r) => {
@@ -142,11 +145,25 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
     if (open && !empId) setRows([]);
   }, [open, empId, month, load]);
 
-  const update = (date: string, patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.date === date ? { ...r, ...patch } : r)));
+  const update = (date: string, patch: Partial<Row>) => {
+    setRows((rs) => rs.map((r) => (r.date === date ? { ...r, ...patch } : r)));
+    // Present and PL are never both ticked
+    if (patch.present) togglePl(date, false);
+  };
+  const togglePl = (date: string, on: boolean) => {
+    setPlSet((s) => {
+      if (s.has(date) === on) return s;
+      const n = new Set(s);
+      if (on) n.add(date);
+      else n.delete(date);
+      return n;
+    });
+    if (on) setRows((rs) => rs.map((r) => (r.date === date ? { ...r, present: false } : r)));
+  };
 
   /** Fill every day up to today (Sundays only if ticked) with the default times. */
   const applyDefaults = () =>
-    setRows((rs) => rs.map((r) => (r.date > today ? r : { ...r, present: r.isSunday ? sundays : true, inTime: defIn, outTime: defOut, away: defAway })));
+    setRows((rs) => rs.map((r) => (r.date > today || plSet.has(r.date) ? r : { ...r, present: r.isSunday ? sundays : true, inTime: defIn, outTime: defOut, away: defAway })));
 
   // Live numbers, same rules as payroll.
   const calc = useMemo(() => {
@@ -171,9 +188,10 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
   const teaBad = !Number.isInteger(teaNum) || teaNum < 0 || teaNum > 2000;
   const teaChanged = !teaBad && teaNum !== (teaByMonth[month] ?? 0);
   const teaAmount = teaBad ? 0 : teaExpense(teaNum);
-  const advanceNum = advance.trim() === "" ? 0 : Number(advance);
-  const advanceBad = !Number.isInteger(advanceNum) || advanceNum < 0 || advanceNum > MAX_ADVANCE;
-  const advanceChanged = !advanceBad && advanceNum !== (advanceByMonth[month] ?? 0);
+  const plList = [...plSet].sort();
+  const plChanged = pl.enabled && plList.join() !== [...pl.saved].sort().join();
+  const plPay = pl.enabled ? plList.length * pl.dayRate : 0;
+  const payable = Math.round((calc.month.payableAmount + plPay) * 100) / 100;
   const thekaBad = theka !== "" && (!Number.isFinite(Number(theka)) || Number(theka) < 0 || Number(theka) > 744);
 
   const ticked = rows.filter((r) => r.present);
@@ -194,7 +212,7 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
     setError(null);
     start(async () => {
       try {
-        const res = await api<{ created: number; updated: number; removed: number }>(`/api/v1/employees/${encodeURIComponent(employee.id)}/month`, {
+        const res = await api<{ created: number; updated: number; removed: number; plAdded: number; plRemoved: number }>(`/api/v1/employees/${encodeURIComponent(employee.id)}/month`, {
           method: "PUT",
           body: {
             month,
@@ -204,11 +222,11 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
             thekaHours: thekaChanged ? Number(theka) || 0 : undefined,
             // Only when changed; 0 / empty removes the month's tea
             teaCups: teaChanged ? teaNum || null : undefined,
-            // Only when changed; 0 / empty removes the month's advance
-            advance: advanceChanged ? advanceNum || null : undefined,
+            // PL / holiday days (Sarvottam): the whole list, only when changed
+            plDates: plChanged ? plList : undefined,
           },
         });
-        setDone(`${employee.name} · ${monthLabel(month)} saved: ${res.created} added, ${res.updated} changed, ${res.removed} removed${thekaChanged ? `, Theka ${Number(theka) || 0} h` : ""}${teaChanged ? `, Tea ${teaNum} cups` : ""}${advanceChanged ? `, Advance ${fmtRupees(advanceNum)}` : ""}.`);
+        setDone(`${employee.name} · ${monthLabel(month)} saved: ${res.created} added, ${res.updated} changed, ${res.removed} removed${thekaChanged ? `, Theka ${Number(theka) || 0} h` : ""}${teaChanged ? `, Tea ${teaNum} cups` : ""}${plChanged ? `, ${plList.length} PL day(s)` : ""}.`);
         setOpen(false);
         router.refresh();
       } catch (e) {
@@ -296,6 +314,11 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
                   <th className="px-4 py-2.5">Date</th>
                   <th className="px-2 py-2.5">Day</th>
                   <th className="px-2 py-2.5 text-center">Present</th>
+                  {pl.enabled && (
+                    <th className="px-2 py-2.5 text-center" title={`Paid leave / holiday: paid half a day of minimum wages (${fmtRupees(pl.dayRate)}), no hours. Mon–Sat only.`}>
+                      PL
+                    </th>
+                  )}
                   <th className="px-2 py-2.5">In time</th>
                   <th className="px-2 py-2.5">Out time</th>
                   <th className="px-2 py-2.5">Away (m)</th>
@@ -326,6 +349,18 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
                           aria-label={`Present on ${r.date}`}
                         />
                       </td>
+                      {pl.enabled && (
+                        <td className="px-2 py-2 text-center">
+                          <input
+                            type="checkbox"
+                            checked={plSet.has(r.date)}
+                            disabled={future || r.isSunday}
+                            onChange={(e) => togglePl(r.date, e.target.checked)}
+                            className="size-4 accent-[var(--accent)]"
+                            aria-label={`PL on ${r.date}`}
+                          />
+                        </td>
+                      )}
                       <td className="px-2 py-1.5">
                         <input type="time" value={r.inTime} disabled={!r.present} onChange={(e) => update(r.date, { inTime: e.target.value })} className={timeCls} aria-label={`In time ${r.date}`} />
                       </td>
@@ -344,7 +379,7 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
                         />
                       </td>
                       <td className="whitespace-nowrap px-2 py-2 text-right font-semibold tabular-nums text-ink">
-                        {!r.present ? <span className="font-normal text-ink-faint">Off</span> : c ? `${minutesToHours(c.netMinutes).toFixed(2)}h` : <span className="text-red-600">check times</span>}
+                        {plSet.has(r.date) ? <span className="rounded bg-accent-soft px-1.5 py-0.5 text-xs font-semibold text-accent">PL · {fmtRupees(pl.dayRate)}</span> : !r.present ? <span className="font-normal text-ink-faint">Off</span> : c ? `${minutesToHours(c.netMinutes).toFixed(2)}h` : <span className="text-red-600">check times</span>}
                         {r.present && c?.inUsed && (c.inUsed !== r.inTime || c.outUsed !== r.outTime) && (
                           <span className="block text-[11px] font-normal text-ink-faint" title="Counted times: In within 10 min of a slot goes back to it, later goes to the next slot; Out goes back to its slot">{c.inUsed}–{c.outUsed}</span>
                         )}
@@ -361,6 +396,23 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
             </table>
           )}
         </div>
+
+        {/* Advance: saved on its own (Give advance / Change this month's cut), not with the days */}
+        {employee && (
+          <div className="border-t border-line px-6 pt-3">
+            <AdvanceBox
+              key={`${empId}|${month}`}
+              employeeId={empId}
+              month={month}
+              compact
+              onCut={setAdvanceCut}
+              onLoad={(r) => {
+                setPl({ enabled: r.pl.enabled, dayRate: r.pl.dayRate, saved: r.pl.dates });
+                setPlSet(new Set(r.pl.dates));
+              }}
+            />
+          </div>
+        )}
 
         {/* Totals + save */}
         <div className="flex flex-col gap-3 border-t border-line px-6 py-4 lg:flex-row lg:items-center lg:justify-between">
@@ -390,7 +442,12 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
               )}
             </label>
             <span>Total working hrs (H): <b className="tabular-nums text-accent">{minutesToHours(m.normalHMinutes).toFixed(2)}h</b></span>
-            <span>Payable: <b className="tabular-nums text-ink">{fmtRupees(m.payableAmount)}</b></span>
+            {pl.enabled && plList.length > 0 && (
+              <span title="Half a day of minimum wages for each PL / holiday day">
+                PL: <b className="tabular-nums text-accent">{plList.length} × {fmtRupees(pl.dayRate)} = {fmtRupees(plPay)}</b>
+              </span>
+            )}
+            <span>Payable: <b className="tabular-nums text-ink">{fmtRupees(payable)}</b></span>
             <label className="flex items-center gap-1.5" title={`Tea expense = cups × ₹${TEA_RATE_PER_CUP.toFixed(2)}, deducted from the salary in payroll`}>
               Tea cups:
               <input
@@ -408,24 +465,7 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
               />
               <span className="tabular-nums">× ₹{TEA_RATE_PER_CUP.toFixed(2)} = <b className={teaAmount ? "text-red-600" : "text-ink"}>{teaAmount ? `−${fmtRupees(teaAmount)}` : fmtRupees(0)}</b></span>
             </label>
-            <label className="flex items-center gap-1.5" title="Paid in advance this month (whole rupees); deducted from the salary in payroll">
-              Advance payment: ₹
-              <input
-                type="number"
-                inputMode="numeric"
-                min={0}
-                max={MAX_ADVANCE}
-                step={1}
-                value={advance}
-                placeholder="0"
-                disabled={!employee || loading}
-                onChange={(e) => setAdvance(e.target.value)}
-                className={`w-24 rounded-lg border bg-surface px-2 py-1 text-sm tabular-nums text-ink outline-none focus:border-brand ${advanceBad ? "border-red-500" : "border-line"}`}
-                aria-label="Advance payment for the month in rupees"
-              />
-              {advanceBad && <span className="text-xs font-medium text-red-600">whole rupees only</span>}
-            </label>
-            <span title="Payable − tea − advance. PF and ESI are deducted on the Payroll page.">After tea &amp; advance: <b className="tabular-nums text-brand">{fmtRupees(m.payableAmount - teaAmount - (advanceBad ? 0 : advanceNum))}</b></span>
+            <span title="Payable − tea − this month's advance cut. PF and ESI are deducted on the Payroll page.">After tea &amp; advance: <b className="tabular-nums text-brand">{fmtRupees(payable - teaAmount - advanceCut)}</b></span>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
             {removing.length > 0 && <span className="text-xs font-medium text-red-600">{removing.length} saved day(s) will be removed</span>}
@@ -433,10 +473,10 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
             <button
               type="button"
               onClick={save}
-              disabled={!employee || pending || loading || thekaBad || teaBad || advanceBad || calc.invalid > 0 || (ticked.length === 0 && removing.length === 0 && !thekaChanged && !teaChanged && !advanceChanged)}
+              disabled={!employee || pending || loading || thekaBad || teaBad || calc.invalid > 0 || (ticked.length === 0 && removing.length === 0 && !thekaChanged && !teaChanged && !plChanged)}
               className={btn.primary}
             >
-              {pending ? "Saving…" : `Save ${ticked.length} day(s)`}
+              {pending ? "Saving…" : `Save ${ticked.length} day(s)${pl.enabled && plList.length ? ` + ${plList.length} PL` : ""}`}
             </button>
           </div>
         </div>

@@ -55,13 +55,14 @@ const generated = () =>
 export async function monthsWithData(employeeId?: string): Promise<string[]> {
   const db = await getDb();
   const filter = employeeId ? { employeeId } : {};
-  const [months, theka, tea, adv] = (await Promise.all([
+  const [months, theka, tea, adv, pl] = (await Promise.all([
     db.collection<AttendanceRecord>(COLLECTIONS.attendance).distinct("month", filter),
     db.collection(COLLECTIONS.monthlyTheka).distinct("month", filter),
     db.collection(COLLECTIONS.teaExpenses).distinct("month", filter),
-    db.collection(COLLECTIONS.advancePayments).distinct("month", filter),
-  ])) as [string[], string[], string[], string[]];
-  const set = new Set([...months, ...theka, ...tea, ...adv]);
+    (await import("@/lib/services/advance")).advanceTotals(employeeId ? { employeeId } : {}).then((m) => [...m.keys()].map((k) => k.split("|")[1])),
+    db.collection(COLLECTIONS.plDays).distinct("month", filter),
+  ])) as [string[], string[], string[], string[], string[]];
+  const set = new Set([...months, ...theka, ...tea, ...adv, ...pl]);
   if (!employeeId) set.add(currentMonthIST());
   return [...set].sort().reverse();
 }
@@ -91,8 +92,16 @@ export const TEA_COLUMNS: Column[] = [
   { header: "Tea Rate per Cup (₹)", kind: "rate", width: 13 },
   { header: "Tea Expense (₹)", kind: "money", width: 14 },
 ];
-/** Advance payment entered in Fill attendance, whole rupees: ₹0 when none (deducted in payroll). */
-export const ADVANCE_COLUMN: Column = { header: "Advance Payment (₹)", kind: "rupees", width: 15 };
+/** The month's advance cut, whole rupees: ₹0 when none (deducted in payroll). */
+export const ADVANCE_COLUMN: Column = { header: "Advance Cut (₹)", kind: "rupees", width: 15 };
+/** PL / holiday days and their pay (Sarvottam only). */
+const PL = !!COMPANY.plHalfDay;
+const PL_COLUMNS: Column[] = PL
+  ? [
+      { header: "PL Days", kind: "int", width: 8 },
+      { header: "PL Pay (₹)", kind: "money", width: 12 },
+    ]
+  : [];
 export const IN_HAND_COLUMN: Column = { header: "In-hand Salary (₹)", kind: "money", width: 17 };
 
 /** Tea cells of a row: blank when the employee has no tea that month. */
@@ -208,6 +217,7 @@ export const PF_ESI_COLUMNS: Column[] = [
   { header: "Days in Month", kind: "int", width: 12 },
   { header: "Hourly Pay (₹)", kind: "money", width: 14 },
   { header: "Contract Pay (₹)", kind: "money", width: 15 },
+  ...PL_COLUMNS,
   { header: "Net Payable (₹)", kind: "money", width: 15 },
   ...TEA_COLUMNS,
   ADVANCE_COLUMN,
@@ -223,18 +233,18 @@ export async function pfEsiTab(month: string, category?: "permanent" | "temporar
     name: `Payroll ${month}`,
     title: [
       `${COMPANY.name} · Payroll of ${p.label} · ${category ? CATEGORY[category] : "All employees"}`,
-      `Total Days = Mon–Sat days with ${p.pfEsiMinMinutes / 60} h+ worked (after break) · Amount = Minimum Wages × Total Days ÷ ${dim} (month without Sundays) · ESI 0.75% · PF 12% · Net Payable = Hourly Pay + Contract Pay · Tea Expense = Tea Cups × Rate per Cup · In-hand = Net Payable − PF − ESI − Tea Expense − Advance Payment · Payroll ${STATUS_LABEL[p.run.status]}`,
+      `Total Days = Mon–Sat days with ${p.pfEsiMinMinutes / 60} h+ worked (after break) · Amount = Minimum Wages × Total Days ÷ ${dim} (month without Sundays) · ESI 0.75% · PF 12% · Net Payable = Hourly Pay + Contract Pay${PL ? " + PL Pay (½ day of minimum wages per PL day; PL days count in Total Days)" : ""} · Tea Expense = Tea Cups × Rate per Cup · In-hand = Net Payable − PF − ESI − Tea Expense − Advance Cut · Payroll ${STATUS_LABEL[p.run.status]}`,
       generated(),
     ],
     columns: PF_ESI_COLUMNS,
     rows: p.rows.map((r, i) => {
       const pf = r.basicPay > 0;
-      return [i + 1, r.empCode, r.name, r.fatherName, pf ? r.basicPay : null, r.payDays, pf ? r.pfEsiAmount : null, pf ? r.esi : null, pf ? r.pf : null, pf ? r.pfEsiAmount - r.esi - r.pf : null, r.daysInMonth, r.hourlyPayable, r.contractPay || null, r.payableAmount, ...teaCells(r), r.advance, r.inHand];
+      return [i + 1, r.empCode, r.name, r.fatherName, pf ? r.basicPay : null, r.payDays, pf ? r.pfEsiAmount : null, pf ? r.esi : null, pf ? r.pf : null, pf ? r.pfEsiAmount - r.esi - r.pf : null, r.daysInMonth, r.hourlyPayable, r.contractPay || null, ...(PL ? [r.plDays || null, r.plPay || null] : []), r.payableAmount, ...teaCells(r), r.advance, r.inHand];
     }),
     footer: [
       {
         style: "total",
-        cells: ["TOTAL", `${t.employees} staff`, "", "", null, t.payDays, t.pfEsiAmount, t.esi, t.pf, t.pfEsiAmount - t.esi - t.pf, null, t.hourlyPayable, t.contractPay, t.payableAmount, t.teaCups, null, t.teaAmount, t.advance, t.inHand],
+        cells: ["TOTAL", `${t.employees} staff`, "", "", null, t.payDays, t.pfEsiAmount, t.esi, t.pf, t.pfEsiAmount - t.esi - t.pf, null, t.hourlyPayable, t.contractPay, ...(PL ? [t.plDays, t.plPay] : []), t.payableAmount, t.teaCups, null, t.teaAmount, t.advance, t.inHand],
       },
     ],
   };

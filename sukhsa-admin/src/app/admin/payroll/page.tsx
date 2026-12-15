@@ -15,7 +15,7 @@ import { NetPayrollButtons, PayrollSheetButtons } from "@/components/admin/Month
 import { googleStatus } from "@/lib/services/google";
 import { netPayroll } from "@/lib/payroll-summary";
 import { monthSheets } from "@/lib/sheets/google-sync";
-import { pageTitle } from "@/lib/company";
+import { COMPANY, pageTitle } from "@/lib/company";
 
 export const metadata: Metadata = { title: pageTitle("Payroll", " Admin") };
 
@@ -55,13 +55,15 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
   const people = full.rows.map((r) => ({ id: r.employeeId, name: r.name, empCode: r.empCode }));
   const t = p.totals;
   const dim = p.rows[0]?.daysInMonth ?? 0;
-  const view = rows.reduce((s, r) => ({ payDays: s.payDays + r.payDays, amount: s.amount + r.pfEsiAmount, esi: s.esi + r.esi, pf: s.pf + r.pf, hourly: s.hourly + r.hourlyPayable, contract: s.contract + r.contractPay, payable: s.payable + r.payableAmount, teaCups: s.teaCups + r.teaCups, tea: s.tea + r.teaAmount, advance: s.advance + r.advance, inHand: s.inHand + r.inHand }), {
+  const view = rows.reduce((s, r) => ({ payDays: s.payDays + r.payDays, amount: s.amount + r.pfEsiAmount, esi: s.esi + r.esi, pf: s.pf + r.pf, hourly: s.hourly + r.hourlyPayable, contract: s.contract + r.contractPay, plDays: s.plDays + r.plDays, plPay: s.plPay + r.plPay, payable: s.payable + r.payableAmount, teaCups: s.teaCups + r.teaCups, tea: s.tea + r.teaAmount, advance: s.advance + r.advance, inHand: s.inHand + r.inHand }), {
     payDays: 0,
     amount: 0,
     esi: 0,
     pf: 0,
     hourly: 0,
     contract: 0,
+    plDays: 0,
+    plPay: 0,
     payable: 0,
     teaCups: 0,
     tea: 0,
@@ -69,6 +71,8 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
     inHand: 0,
   });
 
+  // PL / holiday pay (Sarvottam): half a day of minimum wages per PL day
+  const showPl = !!COMPANY.plHalfDay;
   const href = (o: Partial<SP>) => `/admin/payroll?${new URLSearchParams(Object.entries({ month, category, worked: sp.worked, ...o }).filter(([, v]) => v) as [string, string][])}`;
   const tab = (label: string, c?: string) => {
     const on = (c ?? "") === (category ?? "");
@@ -162,7 +166,7 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
                   <th className={table.th}>Worker name</th>
                   <th className={table.th}>Father&apos;s name</th>
                   <th className={table.thNum}>Minimum wages</th>
-                  <th className={table.thNum} title={`Mon–Sat days with at least ${p.pfEsiMinMinutes / 60} hours worked, after the break (Sundays not counted)`}>Total days</th>
+                  <th className={table.thNum} title={`Mon–Sat days with at least ${p.pfEsiMinMinutes / 60} hours worked, after the break (Sundays not counted)${showPl ? ", plus PL days" : ""}`}>Total days</th>
                   <th className={table.thNum} title="Minimum wages × Total days ÷ Days in month">Amount</th>
                   <th className={table.thNum} title="0.75% of Amount">ESI</th>
                   <th className={table.thNum} title="12% of Amount">PF</th>
@@ -170,10 +174,11 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
                   <th className={table.thNum} title="Days in the month without Sundays">Days in month</th>
                   <th className={table.thNum} title="(Hours worked − Theka hours) × Attendance hourly rate">Hourly pay</th>
                   <th className={table.thNum} title="Theka work: pieces × per-piece rate">Contract pay</th>
-                  <th className={table.thNum} title="Hourly pay + Contract pay">Net payable</th>
+                  {showPl && <th className={table.thNum} title="PL / holiday days × ½ day of minimum wages (Minimum wages ÷ Days in month ÷ 2, rounded off)">PL pay</th>}
+                  <th className={table.thNum} title={showPl ? "Hourly pay + Contract pay + PL pay" : "Hourly pay + Contract pay"}>Net payable</th>
                   <th className={table.thNum} title="Tea cups × ₹2.50, rounded off; entered in Fill attendance">Tea</th>
-                  <th className={table.thNum} title="Entered in Fill attendance">Advance payment</th>
-                  <th className={table.thNum} title="Net payable − PF − ESI − Tea − Advance payment, rounded off">In-hand</th>
+                  <th className={table.thNum} title="This month's cut of the employee's advance (set in Build attendance or on the employee page)">Advance cut</th>
+                  <th className={table.thNum} title="Net payable − PF − ESI − Tea − Advance cut, rounded off">In-hand</th>
                   {slips && <th className={`${table.th} text-center`}>Salary slip</th>}
                 </tr>
               </thead>
@@ -204,6 +209,18 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
                       <td className={table.num}>{r.daysInMonth}</td>
                       <td className={table.num}>{fmtRupees(r.hourlyPayable)}</td>
                       <td className={table.num}>{r.contractPay ? fmtRupees(r.contractPay) : "—"}</td>
+                      {showPl && (
+                        <td className={table.num}>
+                          {r.plPay ? (
+                            <>
+                              {fmtRupees(r.plPay)}
+                              <span className="block text-[11px] font-normal text-ink-faint">{r.plDays} PL × {fmtRupees(r.plDayRate)}</span>
+                            </>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                      )}
                       <td className={table.num}>{fmtRupees(r.payableAmount)}</td>
                       <td className={table.num}>
                         {r.teaAmount ? (
@@ -235,6 +252,12 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
                   <td className={table.num}>{dim}</td>
                   <td className={table.num}><b>{fmtRupees(Math.round(view.hourly * 100) / 100)}</b></td>
                   <td className={table.num}><b>{fmtRupees(Math.round(view.contract * 100) / 100)}</b></td>
+                  {showPl && (
+                    <td className={table.num}>
+                      <b>{view.plPay ? fmtRupees(view.plPay) : "—"}</b>
+                      {view.plDays > 0 && <span className="block text-[11px] text-ink-faint">{view.plDays} PL days</span>}
+                    </td>
+                  )}
                   <td className={table.num}><b>{fmtRupees(Math.round(view.payable * 100) / 100)}</b></td>
                   <td className={table.num}>
                     <b className="text-red-600">{view.tea ? `−${fmtRupees(Math.round(view.tea * 100) / 100)}` : "—"}</b>

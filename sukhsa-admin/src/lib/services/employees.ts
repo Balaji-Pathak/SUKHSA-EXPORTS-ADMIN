@@ -242,12 +242,14 @@ export async function deleteEmployee(id: string, input: z.infer<typeof deleteEmp
   if (input.confirmCode.toUpperCase() !== emp.empCode.toUpperCase()) {
     throw new ApiError(400, `Type ${emp.empCode} exactly to confirm deleting ${emp.name}`);
   }
-  const [attMonths, teaMonths, advMonths] = (await Promise.all([
+  const [attMonths, teaMonths, advMonths, cutMonths, plMonths] = (await Promise.all([
     db.collection(COLLECTIONS.attendance).distinct("month", { employeeId: id }),
     db.collection(COLLECTIONS.teaExpenses).distinct("month", { employeeId: id }),
     db.collection(COLLECTIONS.advancePayments).distinct("month", { employeeId: id }),
-  ])) as [string[], string[], string[]];
-  for (const m of new Set([...attMonths, ...teaMonths, ...advMonths])) await assertMonthOpen(m);
+    db.collection(COLLECTIONS.advanceCuts).distinct("month", { employeeId: id }),
+    db.collection(COLLECTIONS.plDays).distinct("month", { employeeId: id }),
+  ])) as [string[], string[], string[], string[], string[]];
+  for (const m of new Set([...attMonths, ...teaMonths, ...advMonths, ...cutMonths, ...plMonths])) await assertMonthOpen(m);
 
   // Tea expenses and advances go with the employee; their permanent change logs stay as proof.
   const [att, theka, tea, advances] = await Promise.all([
@@ -255,6 +257,8 @@ export async function deleteEmployee(id: string, input: z.infer<typeof deleteEmp
     db.collection(COLLECTIONS.monthlyTheka).deleteMany({ employeeId: id }),
     db.collection(COLLECTIONS.teaExpenses).deleteMany({ employeeId: id }),
     db.collection(COLLECTIONS.advancePayments).deleteMany({ employeeId: id }),
+    db.collection(COLLECTIONS.advanceCuts).deleteMany({ employeeId: id }),
+    db.collection(COLLECTIONS.plDays).deleteMany({ employeeId: id }),
   ]);
   await db.collection<Employee>(COLLECTIONS.employees).deleteOne({ _id: id });
   await logChange(actor, {
