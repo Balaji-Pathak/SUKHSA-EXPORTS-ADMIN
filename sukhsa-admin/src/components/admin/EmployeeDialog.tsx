@@ -31,6 +31,7 @@ const SLIP_FIELDS: { key: keyof PayslipDetails; label: string; type?: string; ma
   { key: "pan", label: "PAN", max: 20, placeholder: "ABCDE1234F" },
   { key: "bankName", label: "Bank name", max: 60, placeholder: "SBI" },
   { key: "bankAccount", label: "Bank A/C No.", max: 30 },
+  { key: "ifsc", label: "IFSC code", max: 11, placeholder: "HDFC0008011" },
 ];
 
 /** Add a new employee, or edit an existing one (pass `employee`). */

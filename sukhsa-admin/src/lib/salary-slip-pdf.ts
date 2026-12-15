@@ -125,7 +125,7 @@ export function buildSalarySlipPdf(s: SalarySlip, company: Company, logo?: PdfLo
   };
   pair("Employee ID", s.empCode, "Emp Name", s.name.toUpperCase());
   pair("DOJ", doj(d?.doj), "Designation", dash(s.designation));
-  pair("Official Email ID", "-");
+  pair("Official Email ID", "-", "IFSC", dash(d?.ifsc));
   pair("PF A/C No.", dash(d?.pfNo), "UAN", dash(d?.uan));
   pair("ESI A/C No.", dash(d?.esiNo), "PAN", dash(d?.pan));
   pair("Bank Name", dash(d?.bankName), "Bank A/C No.", dash(d?.bankAccount));

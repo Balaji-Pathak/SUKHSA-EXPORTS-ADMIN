@@ -106,6 +106,7 @@ export function PrivateDetails({ e }: { e: Employee }) {
   const bank: Row[] = [
     { label: "Bank", value: p?.bankName ?? "" },
     { label: "Account No.", value: p?.bankAccount ?? "", copy: true },
+    { label: "IFSC", value: p?.ifsc ?? "", copy: true },
     { label: "PAN", value: p?.pan ?? "", copy: true },
   ];
   // Personal, PF / ESI and bank details are for permanent staff only, as in the Add / Edit form.

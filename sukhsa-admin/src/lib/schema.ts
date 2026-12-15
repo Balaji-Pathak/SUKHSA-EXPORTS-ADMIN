@@ -380,6 +380,8 @@ export interface PayslipDetails {
   pan: string;
   bankName: string;
   bankAccount: string;
+  /** Bank branch IFSC code, e.g. "HDFC0008011" (older records may not have it) */
+  ifsc?: string;
 }
 
 export interface AttendanceRecord {

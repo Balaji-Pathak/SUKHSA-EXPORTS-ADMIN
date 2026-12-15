@@ -41,6 +41,7 @@ const employeeFields = {
     pan: slipText(20).transform((s) => s.toUpperCase()),
     bankName: slipText(60),
     bankAccount: slipText(30),
+    ifsc: slipText(11).transform((s) => s.toUpperCase()),
   }),
   active: z.boolean(),
 };
