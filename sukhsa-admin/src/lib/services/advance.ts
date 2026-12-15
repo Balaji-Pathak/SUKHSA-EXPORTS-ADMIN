@@ -72,6 +72,12 @@ export async function advanceTotals(f: { months?: string[]; employeeId?: string 
   return map;
 }
 
+/** One employee's advance still due after each month ("YYYY-MM" -> rupees), from the first advance up to this month. */
+export async function advanceDueByMonth(employeeId: string) {
+  const months = (await schedules({ employeeId })).get(employeeId) ?? [];
+  return new Map(months.map((m) => [m.month, m.dueAfter]));
+}
+
 /** Months in which advances were given (for lists of months that have data). */
 export async function advanceMonths(filter: Record<string, unknown> = {}) {
   const { adv } = await cols();

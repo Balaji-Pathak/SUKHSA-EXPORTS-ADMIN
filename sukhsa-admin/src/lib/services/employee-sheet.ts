@@ -7,7 +7,7 @@ import { notFound } from "@/lib/api/errors";
 import { COMPANY } from "@/lib/company";
 import { effectiveTheka, thekaByDay, thekaTotals } from "./theka";
 import { teaTotals } from "./tea";
-import { advanceTotals } from "./advance";
+import { advanceDueByMonth, advanceTotals } from "./advance";
 import { plDates } from "./pl";
 
 /**
@@ -17,7 +17,7 @@ import { plDates } from "./pl";
 export async function employeeSheet(employeeId: string, month?: string) {
   const db = await getDb();
   // One round trip: the employee, their attendance and theka, and the frozen months' rates (one run per month, a small list).
-  const [emp, records, theka, runs, entryTotals, dayTheka, tea, advances, pl] = await Promise.all([
+  const [emp, records, theka, runs, entryTotals, dayTheka, tea, advances, pl, advanceDue] = await Promise.all([
     db.collection<Employee>(COLLECTIONS.employees).findOne({ _id: employeeId }),
     db.collection<AttendanceRecord>(COLLECTIONS.attendance).find({ employeeId }, { projection: { source: 0, legacy: 0 } }).sort({ date: 1 }).toArray(),
     db.collection<MonthlyTheka>(COLLECTIONS.monthlyTheka).find({ employeeId }).toArray(),
@@ -27,6 +27,7 @@ export async function employeeSheet(employeeId: string, month?: string) {
     teaTotals({ employeeId }),
     advanceTotals({ employeeId }),
     plDates({ employeeId }),
+    advanceDueByMonth(employeeId),
   ]);
   if (!emp) throw notFound("Employee");
   const thekaBy = new Map(theka.map((t) => [t.month, t.thekaMinutes]));
@@ -90,6 +91,8 @@ export async function employeeSheet(employeeId: string, month?: string) {
       teaAmount: t?.amount ?? 0,
       /** Advance cut of the month, deducted from the in-hand salary (0 when none) */
       advance: advances.get(`${employeeId}|${m}`) ?? 0,
+      /** Advance still due after this month's cut (0 when nothing is due) */
+      advanceDue: advanceDue.get(m) ?? [...advanceDue.entries()].filter(([k]) => k < m).at(-1)?.[1] ?? 0,
     };
   };
 

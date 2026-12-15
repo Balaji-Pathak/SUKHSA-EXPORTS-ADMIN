@@ -124,7 +124,7 @@ export async function EmployeePage({ id, month: wanted, viewer }: { id: string; 
                   {COMPANY.plHalfDay && <th className={table.thNum} title="PL / holiday days × half a day of minimum wages">PL</th>}
                   <th className={table.thNum}>Net payable</th>
                   <th className={table.thNum} title="Tea cups × ₹2.50 (deducted in Payroll)">Tea</th>
-                  <th className={table.thNum} title="This month's advance cut (deducted in Payroll)">Advance cut</th>
+                  <th className={table.thNum} title="Advance still due after this month's cut">Advance due</th>
                   {admin && <th className={table.th}>Google Sheet</th>}
                   <th className={table.th} />
                 </tr>
@@ -144,7 +144,7 @@ export async function EmployeePage({ id, month: wanted, viewer }: { id: string; 
                     {COMPANY.plHalfDay && <td className={table.num}>{s.plDays ? <span title={s.plDates.join(", ")}>{s.plDays} · {fmtRupees(s.plPay)}</span> : "—"}</td>}
                     <td className={table.num}><b>{fmtRupees(s.payableAmount)}</b></td>
                     <td className={table.num}>{s.teaAmount ? <span title={`${s.teaCups} cups × ₹${s.teaRate.toFixed(2)}`}>{s.teaCups} cups · {fmtRupees(s.teaAmount)}</span> : "—"}</td>
-                    <td className={table.num}>{s.advance ? fmtRupees(s.advance) : "₹0"}</td>
+                    <td className={table.num}>{s.advanceDue ? <b className="text-accent">{fmtRupees(s.advanceDue)}</b> : "₹0"}</td>
                     {admin && <td className={table.td}>
                       {gSheet.url && gSheet.tabs[s.month] !== undefined ? (
                         <a href={openSheetHref(`${gSheet.url}#gid=${gSheet.tabs[s.month]}`)} target="_blank" rel="noreferrer" className={`${btn.ghost} text-brand`}>
@@ -334,7 +334,7 @@ export async function EmployeePage({ id, month: wanted, viewer }: { id: string; 
                     <tr>
                       <td className={`${table.td} text-xs`} colSpan={10}>
                         Tea: <b className="text-ink">{m.teaCups} cups</b> × ₹{(m.teaRate || TEA_RATE_PER_CUP).toFixed(2)} ={" "}
-                        <b className="text-ink">{fmtRupees(m.teaAmount)}</b> · Advance cut: <b className="text-ink">{m.advance ? fmtRupees(m.advance) : "₹0"}</b>
+                        <b className="text-ink">{fmtRupees(m.teaAmount)}</b> · Advance due: <b className="text-accent">{m.advanceDue ? fmtRupees(m.advanceDue) : "₹0"}</b>
                         <span className="ml-1 text-ink-faint">· deducted in {admin ? <Link href={`/admin/payroll?month=${month}`} className="font-semibold text-brand">Payroll</Link> : "payroll"} with PF and ESI</span>
                       </td>
                       <td className={table.td} colSpan={3} />
