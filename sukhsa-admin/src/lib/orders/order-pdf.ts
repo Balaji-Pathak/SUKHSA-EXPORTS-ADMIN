@@ -234,7 +234,7 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
       const row: RowInput = [];
       for (let c = 0; c < 3; c++) {
         const s = specs[r + c];
-        row.push(s ? { content: s[0], styles: { textColor: FAINT } } : "", s ? { content: t(s[1]), styles: { fontStyle: "bold" } } : "");
+        row.push(s ? { content: s[0], styles: { textColor: SOFT, fontStyle: "bold", fillColor: ROW } } : "", s ? { content: t(s[1]), styles: { fontStyle: "bold" } } : "");
       }
       rows.push(row);
     }
@@ -251,7 +251,16 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
         { content: `${it.spares.length} spare${it.spares.length === 1 ? "" : "s"} · ${n.toLocaleString("en-IN")} pcs  -  see the Spares table below`, colSpan: 5, styles: { fontStyle: "bold", fillColor: AMBER_SOFT } },
       ]);
     }
-    rows.push([{ content: it.productName ? "Special note" : "Note", styles: { textColor: FAINT } }, { content: t(it.note) || "No note", colSpan: 5, styles: { textColor: it.note ? INK : FAINT } }]);
+    // A filled note is highlighted like special requirements; an empty one stays light.
+    const noteLabel = it.productName ? "Special note" : "Note";
+    rows.push(
+      it.note
+        ? [
+            { content: noteLabel, styles: { textColor: AMBER, fontStyle: "bold", fillColor: AMBER_SOFT } },
+            { content: t(it.note), colSpan: 5, styles: { fontStyle: "bold", fillColor: AMBER_SOFT } },
+          ]
+        : [{ content: noteLabel, styles: { textColor: FAINT } }, { content: "No note", colSpan: 5, styles: { textColor: FAINT } }],
+    );
     const when = it.delivered ? `Delivered${it.deliveredAt ? ` ${new Date(it.deliveredAt).toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric" })}` : ""}` : `Delivery ${ddmmyyyy(it.expectedDelivery)}`;
     autoTable(doc, {
       startY: y,
