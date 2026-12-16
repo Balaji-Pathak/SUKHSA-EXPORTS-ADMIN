@@ -4,6 +4,7 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Download, ExternalLink, Pencil, Save, X } from "lucide-react";
 import { btn, field } from "@/components/ui/ui";
+import { toast } from "@/components/ui/dialogs";
 import { openSheetHref } from "@/lib/sheet-link";
 
 interface Row {
@@ -134,7 +135,6 @@ interface Change {
 export function PullBasicsFromGoogle({ url }: { url: string }) {
   const router = useRouter();
   const [preview, setPreview] = useState<{ changes: Change[]; issues: string[] } | null>(null);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
   const call = async (mode: "preview" | "apply") => {
     const res = await fetch("/api/v1/sheets", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "pull_basics", mode }) });
@@ -144,19 +144,18 @@ export function PullBasicsFromGoogle({ url }: { url: string }) {
   };
   const run = (mode: "preview" | "apply") =>
     start(async () => {
-      setMsg(null);
       try {
         const d = await call(mode);
         if (mode === "preview") {
           setPreview(d);
-          if (!d.changes.length && !d.issues.length) setMsg({ ok: true, text: "The Google sheet matches the panel. Nothing to pull." });
+          if (!d.changes.length && !d.issues.length) toast("The Google sheet matches the panel. Nothing to pull.");
         } else {
           setPreview(null);
-          setMsg({ ok: true, text: `Saved ${d.changed} employee(s) from Google. The master sheet was refreshed.` });
+          toast(`Saved ${d.changed} employee(s) from Google. The master sheet was refreshed.`);
           router.refresh();
         }
       } catch (e) {
-        setMsg({ ok: false, text: (e as Error).message });
+        toast((e as Error).message, "error");
       }
     });
 
@@ -170,7 +169,6 @@ export function PullBasicsFromGoogle({ url }: { url: string }) {
           <Download className="size-4" /> {pending && !preview ? "Reading…" : "Pull basic pay from Google"}
         </button>
       </div>
-      {msg && <div className={`rounded-xl px-3 py-2 text-sm ${msg.ok ? "bg-brand-soft text-brand" : "bg-red-500/10 text-red-600"}`}>{msg.text}</div>}
       {preview && (preview.changes.length > 0 || preview.issues.length > 0) && (
         <div className="rounded-xl border border-line">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2 text-sm">

@@ -97,8 +97,17 @@ export function DialogHost() {
     showReq = (r) => setQueue((q) => [...q, r]);
     showToast = (t) => {
       setToasts((list) => [...list.slice(-3), t]);
-      setTimeout(() => setToasts((list) => list.map((x) => (x.id === t.id ? { ...x, leaving: true } : x))), 4200);
-      setTimeout(() => setToasts((list) => list.filter((x) => x.id !== t.id)), 4550);
+      const leave = () => {
+        // Another tab is in front (building a Google Sheet opens it): wait, so the message is still here on return.
+        if (document.hidden) {
+          document.addEventListener("visibilitychange", () => setTimeout(leave, 3000), { once: true });
+          return;
+        }
+        setToasts((list) => list.map((x) => (x.id === t.id ? { ...x, leaving: true } : x)));
+        setTimeout(() => setToasts((list) => list.filter((x) => x.id !== t.id)), 350);
+      };
+      // Long messages stay longer, up to 12 seconds.
+      setTimeout(leave, Math.min(12_000, Math.max(4200, t.text.length * 60)));
     };
     if (waiting.length) setQueue(waiting.splice(0));
     return () => {

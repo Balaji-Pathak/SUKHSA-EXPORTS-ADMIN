@@ -2,11 +2,11 @@
 
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, CheckCircle2, Download, ExternalLink, FileSpreadsheet, RefreshCw, Sheet, Upload } from "lucide-react";
+import { Download, ExternalLink, FileSpreadsheet, RefreshCw, Sheet, Upload } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { btn, table } from "@/components/ui/ui";
 import { PreviewDetails, pendingCount, type Preview } from "@/components/admin/SheetsCenter";
-import { confirmDialog } from "@/components/ui/dialogs";
+import { confirmDialog, toast } from "@/components/ui/dialogs";
 import type { netPayroll } from "@/lib/payroll-summary";
 import { openSheetHref } from "@/lib/sheet-link";
 import { COMPANY } from "@/lib/company";
@@ -26,7 +26,7 @@ async function sheetsApi<T>(body: unknown): Promise<T> {
 }
 
 /** Create / update a month sheet in Google, and open it. */
-function GoogleButtons({ kind, month, link, connected, onMsg, busy, setBusy, name = "Google Sheet", verb = "Create" }: { kind: SyncKind; month: string; link: Link; connected: boolean; onMsg: (m: { ok: boolean; text: string }) => void; busy: string | null; setBusy: (k: string | null) => void; /** what the buttons call the sheet */ name?: string; verb?: string }) {
+function GoogleButtons({ kind, month, link, connected, busy, setBusy, name = "Google Sheet", verb = "Create" }: { kind: SyncKind; month: string; link: Link; connected: boolean; busy: string | null; setBusy: (k: string | null) => void; /** what the buttons call the sheet */ name?: string; verb?: string }) {
   const router = useRouter();
   if (!connected) {
     return (
@@ -40,14 +40,14 @@ function GoogleButtons({ kind, month, link, connected, onMsg, busy, setBusy, nam
     try {
       const r = await sheetsApi<{ skipped: boolean; pending?: number; url: string }>({ action: "sync_month", kind, month, force });
       if (r.skipped) {
-        onMsg({ ok: false, text: `The Google Sheet has ${r.pending} edited day(s) that aren't saved in the panel yet. Use “Pull edits” first (or Overwrite to discard them).` });
+        toast(`The Google Sheet has ${r.pending} edited day(s) that aren't saved in the panel yet. Use “Pull edits” first (or Overwrite to discard them).`, "error");
       } else {
-        onMsg({ ok: true, text: link ? "Google Sheet updated." : "Google Sheet created and shared with Admins and the CEO." });
+        toast(link ? "Google Sheet updated." : "Google Sheet created and shared with Admins and the CEO.");
         window.open(openSheetHref(r.url), "_blank", "noopener");
       }
       router.refresh();
     } catch (e) {
-      onMsg({ ok: false, text: (e as Error).message });
+      toast((e as Error).message, "error");
     } finally {
       setBusy(null);
     }
@@ -74,7 +74,6 @@ function GoogleButtons({ kind, month, link, connected, onMsg, busy, setBusy, nam
 /** Payroll page: Excel / CSV / live Google Sheet of the month's payroll. */
 export function PayrollSheetButtons({ month, category, link, connected }: { month: string; category?: string; link: Link; connected: boolean }) {
   const [busy, setBusy] = useState<string | null>(null);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const q = `/api/v1/exports?kind=payroll&month=${month}${category ? `&category=${category}` : ""}`;
   return (
     <>
@@ -84,8 +83,7 @@ export function PayrollSheetButtons({ month, category, link, connected }: { mont
       <a href={`${q}&format=csv`} className={btn.secondary}>
         <Download className="size-4" /> CSV
       </a>
-      <GoogleButtons kind="payroll" month={month} link={link} connected={connected} onMsg={setMsg} busy={busy} setBusy={setBusy} />
-      {msg && <span className={`basis-full text-right text-xs ${msg.ok ? "text-brand" : "text-red-600"}`}>{msg.text}</span>}
+      <GoogleButtons kind="payroll" month={month} link={link} connected={connected} busy={busy} setBusy={setBusy} />
     </>
   );
 }
@@ -97,7 +95,6 @@ export function PayrollSheetButtons({ month, category, link, connected }: { mont
 export function NetPayrollButtons({ month, monthName, category, summary, link, connected }: { month: string; monthName: string; category?: string; summary: ReturnType<typeof netPayroll>; link: Link; connected: boolean }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const q = `/api/v1/exports?kind=net-payroll&month=${month}${category ? `&category=${category}` : ""}`;
   const t = summary.totals;
   const n = (v: number) => v.toLocaleString("en-IN");
@@ -106,8 +103,7 @@ export function NetPayrollButtons({ month, monthName, category, summary, link, c
       <button type="button" onClick={() => setOpen(true)} className={btn.primary}>
         <FileSpreadsheet className="size-4" /> Net payroll
       </button>
-      {connected && <GoogleButtons kind="payroll-summary" month={month} link={link} connected onMsg={setMsg} busy={busy} setBusy={setBusy} name="summarized sheet" verb="Build" />}
-      {msg && <span className={`basis-full text-right text-xs ${msg.ok ? "text-brand" : "text-red-600"}`}>{msg.text}</span>}
+      {connected && <GoogleButtons kind="payroll-summary" month={month} link={link} connected busy={busy} setBusy={setBusy} name="summarized sheet" verb="Build" />}
       <Modal open={open} onClose={() => setOpen(false)} size="xl" title={`Net payroll of ${monthName}`} subtitle={`${category === "permanent" ? "Permanent staff" : category === "temporary" ? "Temporary staff" : "All staff"} · Final payment = Payment − Tea total − (ESI + PF) − Advance payment`}>
         <div className="max-h-[65dvh] overflow-auto">
           <table className={table.table}>
@@ -171,11 +167,9 @@ export const ProductionSheetButtons = (p: OneSheet) => <OneSheetButtons kind="pr
 /** Build / Update sheet + Open sheet. */
 function OneSheetButtons({ kind, month, link, connected }: OneSheet & { kind: "theka" | "production-cost" }) {
   const [busy, setBusy] = useState<string | null>(null);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   return (
     <>
-      <GoogleButtons kind={kind} month={month} link={link} connected={connected} onMsg={setMsg} busy={busy} setBusy={setBusy} name="sheet" verb="Build" />
-      {msg && <span className={`basis-full text-right text-xs ${msg.ok ? "text-brand" : "text-red-600"}`}>{msg.text}</span>}
+      <GoogleButtons kind={kind} month={month} link={link} connected={connected} busy={busy} setBusy={setBusy} name="sheet" verb="Build" />
     </>
   );
 }
@@ -185,7 +179,6 @@ export function AttendanceSheets({ month, monthName, links, connected, frozen }:
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pull, setPull] = useState<{ category: "permanent" | "temporary"; preview: Preview } | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [filePreview, setFilePreview] = useState<Preview | null>(null);
@@ -194,7 +187,6 @@ export function AttendanceSheets({ month, monthName, links, connected, frozen }:
 
   const pullRun = (category: "permanent" | "temporary", mode: "preview" | "apply") =>
     start(async () => {
-      setMsg(null);
       try {
         const r = await sheetsApi<Preview & { created?: number; updated?: number; skipped?: string[] }>({ action: "pull_month", category, month, mode });
         if (mode === "preview") {
@@ -202,24 +194,23 @@ export function AttendanceSheets({ month, monthName, links, connected, frozen }:
           setFilePreview(null);
         } else {
           setPull(null);
-          setMsg({ ok: true, text: `Saved from Google: ${r.created} new and ${r.updated} changed day(s)${r.skipped?.length ? `; skipped (payroll frozen): ${r.skipped.join(", ")}` : ""}. The sheet's totals were recalculated.` });
+          toast(`Saved from Google: ${r.created} new and ${r.updated} changed day(s)${r.skipped?.length ? `; skipped (payroll frozen): ${r.skipped.join(", ")}` : ""}. The sheet's totals were recalculated.`);
           router.refresh();
         }
       } catch (e) {
-        setMsg({ ok: false, text: (e as Error).message });
+        toast((e as Error).message, "error");
       }
     });
 
   const fileRun = (mode: "preview" | "apply") =>
     file &&
     start(async () => {
-      setMsg(null);
       const fd = new FormData();
       fd.append("file", file);
       fd.append("mode", mode);
       const res = await fetch("/api/v1/imports/attendance", { method: "POST", body: fd });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) return setMsg({ ok: false, text: data.error ?? `Failed (${res.status})` });
+      if (!res.ok) return toast(data.error ?? `Failed (${res.status})`, "error");
       if (mode === "preview") {
         setFilePreview(data);
         setPull(null);
@@ -228,7 +219,7 @@ export function AttendanceSheets({ month, monthName, links, connected, frozen }:
       setFilePreview(null);
       setFile(null);
       if (ref.current) ref.current.value = "";
-      setMsg({ ok: true, text: `Saved: ${data.created} day(s) added, ${data.updated} changed, ${data.unchanged} already correct${data.skipped.length ? `. Skipped (payroll frozen): ${data.skipped.join(", ")}` : ""}.` });
+      toast(`Saved: ${data.created} day(s) added, ${data.updated} changed, ${data.unchanged} already correct${data.skipped.length ? `. Skipped (payroll frozen): ${data.skipped.join(", ")}` : ""}.`);
       router.refresh();
     });
 
@@ -240,7 +231,6 @@ export function AttendanceSheets({ month, monthName, links, connected, frozen }:
         type="button"
         onClick={() => {
           setOpen(true);
-          setMsg(null);
         }}
         className={btn.secondary}
       >
@@ -264,7 +254,7 @@ export function AttendanceSheets({ month, monthName, links, connected, frozen }:
                   <a href={`/api/v1/exports?kind=attendance&month=${month}&category=${c}&format=csv`} className={btn.secondary}>
                     <Download className="size-4" /> CSV
                   </a>
-                  <GoogleButtons kind={kind} month={month} link={link} connected={connected} onMsg={setMsg} busy={busy} setBusy={setBusy} />
+                  <GoogleButtons kind={kind} month={month} link={link} connected={connected} busy={busy} setBusy={setBusy} />
                   {link && (
                     <button type="button" disabled={pending || frozen} onClick={() => pullRun(c, "preview")} className={btn.secondary} title={frozen ? "This month's payroll is frozen" : "Read times edited in the Google Sheet"}>
                       <Download className="size-4" /> Pull edits
@@ -300,11 +290,6 @@ export function AttendanceSheets({ month, monthName, links, connected, frozen }:
             </div>
           </div>
 
-          {msg && (
-            <div className={`flex items-start gap-2 rounded-xl px-3 py-2.5 text-sm ${msg.ok ? "bg-brand-soft text-brand" : "bg-red-500/10 text-red-600"}`}>
-              {msg.ok ? <CheckCircle2 className="mt-0.5 size-4 shrink-0" /> : <AlertTriangle className="mt-0.5 size-4 shrink-0" />} {msg.text}
-            </div>
-          )}
           {frozen && <div className="text-xs text-ink-faint">{monthName} payroll is frozen, so its attendance can be downloaded and viewed but not changed.</div>}
 
           {shown && (

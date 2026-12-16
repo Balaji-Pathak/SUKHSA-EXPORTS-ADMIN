@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { btn, field } from "@/components/ui/ui";
 import { monthLabel } from "@/lib/dates";
-import { confirmDialog } from "@/components/ui/dialogs";
+import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { openSheetHref } from "@/lib/sheet-link";
 import { COMPANY } from "@/lib/company";
 
@@ -145,13 +145,10 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
   const fileRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [imported, setImported] = useState<string | null>(null);
-  const [importError, setImportError] = useState<string | null>(null);
   const [importing, startImport] = useTransition();
 
   const sendFile = (mode: "preview" | "apply") => {
     if (!file) return;
-    setImportError(null);
     startImport(async () => {
       const fd = new FormData();
       fd.append("file", file);
@@ -159,14 +156,13 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
       const res = await fetch("/api/v1/imports/attendance", { method: "POST", body: fd });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setImportError(data.error ?? `Failed (${res.status})`);
+        toast(data.error ?? `Failed (${res.status})`, "error");
         return;
       }
       if (mode === "preview") {
         setPreview(data);
-        setImported(null);
       } else {
-        setImported(`Saved: ${data.created} day(s) added, ${data.updated} changed, ${data.unchanged} already correct${data.skipped.length ? `. Skipped (payroll frozen): ${data.skipped.join(", ")}` : ""}.`);
+        toast(`Saved: ${data.created} day(s) added, ${data.updated} changed, ${data.unchanged} already correct${data.skipped.length ? `. Skipped (payroll frozen): ${data.skipped.join(", ")}` : ""}.`);
         setPreview(null);
         setFile(null);
         if (fileRef.current) fileRef.current.value = "";
@@ -179,8 +175,6 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
   // ---------- google ----------
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ done: number; total: number; label: string } | null>(null);
-  const [gError, setGError] = useState<string | null>(null);
-  const [gDone, setGDone] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
   /** Edits found in one employee's Google Sheet, waiting for "Save" */
   const [pull, setPull] = useState<{ emp: Emp; preview: Preview } | null>(null);
@@ -189,14 +183,12 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
 
   const run = async (key: string, fn: () => Promise<unknown>, ok?: string) => {
     setBusy(key);
-    setGError(null);
-    setGDone(null);
     try {
       await fn();
-      if (ok) setGDone(ok);
+      if (ok) toast(ok);
       router.refresh();
     } catch (e) {
-      setGError((e as Error).message);
+      toast((e as Error).message, "error");
     } finally {
       setBusy(null);
     }
@@ -225,13 +217,14 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
         setHeld(kept);
       }
       const notDone = kept.length + (masterHeld ? 1 : 0);
-      setGDone(
+      toast(
         notDone
           ? `Updated ${targets.length - 1 - notDone} sheet(s). Not updated because they have edits made in Google: ${[
               ...(masterHeld ? [`Permanent master (${masterHeld} basic pay change(s): pull them in Employees → Basic pay)`] : []),
               ...(kept.length ? [`${kept.length} employee sheet(s) (below)`] : []),
             ].join(", ")}.`
           : `All ${targets.length - 1} sheets are up to date, and only Admins / CEO can open them.`,
+        notDone ? "info" : "success",
       );
     });
 
@@ -241,10 +234,9 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
       setHeld((h) => h.filter((x) => x.id !== e.id));
       if (r.skipped) {
         setHeld((h) => [...h, { id: e.id, empCode: e.empCode, pending: r.pending ?? 0 }]);
-        setGDone(null);
         throw new Error(`${e.empCode}'s Google Sheet has ${r.pending} edited day(s) that aren't saved yet. Use “Pull edits” to save them, or “Overwrite” to discard them.`);
       }
-      setGDone(`${e.empCode} sheet ${force ? "rebuilt (Google edits discarded)" : "updated"}.`);
+      toast(`${e.empCode} sheet ${force ? "rebuilt (Google edits discarded)" : "updated"}.`);
     });
 
   const pullPreview = (e: Emp) =>
@@ -260,7 +252,7 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
       const r = await post<{ created: number; updated: number; unchanged: number; skipped: string[] }>({ action: "pull_employee", employeeId: e.id, mode: "apply" });
       setPull(null);
       setHeld((h) => h.filter((x) => x.id !== e.id));
-      setGDone(`${e.empCode}: saved ${r.created} new and ${r.updated} changed day(s) from Google${r.skipped.length ? ` (skipped, payroll frozen: ${r.skipped.join(", ")})` : ""}. The sheet's totals were recalculated.`);
+      toast(`${e.empCode}: saved ${r.created} new and ${r.updated} changed day(s) from Google${r.skipped.length ? ` (skipped, payroll frozen: ${r.skipped.join(", ")})` : ""}. The sheet's totals were recalculated.`);
     });
   };
 
@@ -358,8 +350,6 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
                 onChange={(e) => {
                   setFile(e.target.files?.[0] ?? null);
                   setPreview(null);
-                  setImported(null);
-                  setImportError(null);
                 }}
               />
             </label>
@@ -367,8 +357,6 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
               {importing && !preview ? "Reading…" : "Preview changes"}
             </button>
           </div>
-          {importError && <div className="rounded-xl bg-red-500/10 px-3 py-2.5 text-sm text-red-600">{importError}</div>}
-          {imported && <div className="flex items-center gap-2 rounded-xl bg-brand-soft px-3 py-2.5 text-sm text-brand"><CheckCircle2 className="size-4" /> {imported}</div>}
 
           {preview && (
             <div className="space-y-3 rounded-xl border border-line">
@@ -412,7 +400,7 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
                   onClick={() =>
                     run("share", async () => {
                       const r = await post<{ sheets: number; added: number; removed: number }>({ action: "share_all" });
-                      setGDone(`Access checked on ${r.sheets} sheet(s): ${r.added} added, ${r.removed} removed. Only Admins and the CEO can open them.`);
+                      toast(`Access checked on ${r.sheets} sheet(s): ${r.added} added, ${r.removed} removed. Only Admins and the CEO can open them.`);
                     })
                   }
                   className={btn.secondary}
@@ -436,8 +424,6 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
                 <div className="h-2 overflow-hidden rounded-full bg-surface-2"><div className="h-full rounded-full bg-brand transition-all" style={{ width: `${((progress.done + 1) / progress.total) * 100}%` }} /></div>
               </div>
             )}
-            {gError && <div className="rounded-xl bg-red-500/10 px-3 py-2.5 text-sm text-red-600">{gError}</div>}
-            {gDone && <div className="flex items-center gap-2 rounded-xl bg-brand-soft px-3 py-2.5 text-sm text-brand"><CheckCircle2 className="size-4" /> {gDone}</div>}
 
             <div className="rounded-xl border border-line px-4 py-3 text-sm text-ink-soft">
               <div className="mb-1 font-semibold text-ink">How editing works</div>
@@ -490,7 +476,7 @@ export function SheetsCenter({ months, employees, google, masters, notice }: Pro
                             run(c, async () => {
                               const r = await post<SyncResult>({ action: "sync_master", category: c });
                               if (r.skipped) throw new Error(`The Permanent master sheet has ${r.pending} basic pay change(s) typed in Google. Pull them in Employees → Basic pay first, so they aren't overwritten.`);
-                              setGDone(`${c === "permanent" ? "Permanent" : "Temporary"} master sheet updated.`);
+                              toast(`${c === "permanent" ? "Permanent" : "Temporary"} master sheet updated.`);
                             })
                           } className={btn.secondary}>
                           <RefreshCw className={`size-4 ${busy === c ? "animate-spin" : ""}`} /> {m ? "Update" : "Create"}
