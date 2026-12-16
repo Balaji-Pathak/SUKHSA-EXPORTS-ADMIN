@@ -1,7 +1,9 @@
 import { notFound } from "next/navigation";
 import { currentMonthIST, isValidMonth } from "@/lib/dates";
 import { listEmployees } from "@/lib/services/employees";
-import { averageTillDate, costCatalog, costView, getCost, listCosts } from "@/lib/services/production-cost";
+import { costCatalog, costView, getCost, listCosts } from "@/lib/services/production-cost";
+import { googleStatus } from "@/lib/services/google";
+import { monthSheets } from "@/lib/sheets/google-sync";
 import { PRODUCTION_COST } from "@/lib/production-cost";
 import { productionItems, type ProductionCost } from "@/lib/schema";
 import { ApiError } from "@/lib/api/errors";
@@ -23,7 +25,11 @@ export async function ProductionCostPage({ basePath, searchParams }: { basePath:
   const month = isValidMonth(sp.month) ? sp.month : currentMonthIST();
   const entries = await listCosts({ month });
   const catalog = await costCatalog(usedIds(entries));
-  return <ProductionCostPanel month={month} basePath={basePath} entries={entries.map(costView)} catalog={catalog} employees={await people()} tillDate={await averageTillDate()} />;
+  // The Google Sheet button is for Admin / CEO only, as on Theka work (the sheets are shared with them only).
+  const [status, sheets] = basePath.startsWith("/admin") ? await Promise.all([googleStatus(), monthSheets(month)]) : [null, null];
+  const link = sheets?.["production-cost"];
+  const google = status ? { connected: status.connected, link: link ? { url: link.url, syncedAt: new Date(link.syncedAt).toISOString() } : null } : null;
+  return <ProductionCostPanel month={month} basePath={basePath} entries={entries.map(costView)} catalog={catalog} employees={await people()} google={google} />;
 }
 
 /** Add production (no id) or edit one entry, on its own page. */

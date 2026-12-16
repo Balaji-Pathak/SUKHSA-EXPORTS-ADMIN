@@ -3,12 +3,13 @@
 import Link from "next/link";
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, Download, Factory, FileSpreadsheet, IndianRupee, ListChecks, Pencil, Plus, Scale, Trash2, TrendingUp, Upload } from "lucide-react";
+import { CheckCircle2, Download, Factory, FileSpreadsheet, IndianRupee, ListChecks, Pencil, Plus, Scale, Trash2, Upload } from "lucide-react";
 import { Modal, FormError } from "@/components/ui/Modal";
+import { ProductionSheetButtons } from "@/components/admin/MonthSheets";
 import { Badge, Card, EmptyState, MonthPicker, btn, field, table } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
-import { dayLabel, fmtRupees, monthLabel } from "@/lib/dates";
+import { currentMonthIST, dayLabel, fmtRupees, monthLabel } from "@/lib/dates";
 import { PART_LABEL, fmtKg, r2, r3, type CostGroup, type Part } from "@/lib/production-cost";
 
 /** Same shape as costView() on the server. */
@@ -44,7 +45,6 @@ const CARD_TONE = {
   brand: { chip: "bg-brand-soft text-brand", bar: "from-brand/70 to-brand/0" },
   accent: { chip: "bg-accent-soft text-accent", bar: "from-accent/80 to-accent/0" },
   sky: { chip: "bg-sky-500/10 text-sky-500", bar: "from-sky-500/70 to-sky-500/0" },
-  violet: { chip: "bg-violet-500/10 text-violet-500", bar: "from-violet-500/70 to-violet-500/0" },
   ink: { chip: "bg-surface-2 text-ink-soft", bar: "from-ink-faint/50 to-ink-faint/0" },
 } as const;
 
@@ -73,7 +73,7 @@ function CostCard({ icon: Icon, tone, label, value, unit, hint, featured }: { ic
  * Production cost (Sarvottam): the stones made (one or more products per entry), their weight from the products'
  * weights, and the workers' hours × hourly rate. Cost per kg = total cost ÷ total weight of all the products. Filter by category and part; Excel export and import.
  */
-export function ProductionCostPanel({ month, basePath, entries, catalog, employees, tillDate }: { month: string; basePath: string; entries: CostEntry[]; catalog: CostGroup[]; employees: Person[]; tillDate: { average: number | null; entries: number; since: string | null } }) {
+export function ProductionCostPanel({ month, basePath, entries, catalog, employees, google }: { month: string; basePath: string; entries: CostEntry[]; catalog: CostGroup[]; employees: Person[]; /** null = no Google Sheet button (supervisor) */ google: { connected: boolean; link: { url: string; syncedAt: string } | null } | null }) {
   const categories = useMemo(() => [...new Set(catalog.map((g) => g.category))], [catalog]);
   const [cat, setCat] = useState("");
   const [part, setPart] = useState<"" | Part>("");
@@ -81,6 +81,8 @@ export function ProductionCostPanel({ month, basePath, entries, catalog, employe
   const totalKg = r3(shown.reduce((s, e) => s + e.totalWeight, 0));
   const totalCost = r2(shown.reduce((s, e) => s + e.totalCost, 0));
   const totalHours = r2(shown.reduce((s, e) => s + e.totalHours, 0));
+  const qtyOf = (e: CostEntry) => r2(e.items.reduce((s, i) => s + i.quantity, 0));
+  const totalQty = r2(shown.reduce((s, e) => s + qtyOf(e), 0));
   const avg = totalKg > 0 ? r2(totalCost / totalKg) : null;
   const usedCats = categories.filter((c) => entries.some((e) => e.items.some((i) => i.category === c)));
 
@@ -100,19 +102,11 @@ export function ProductionCostPanel({ month, basePath, entries, catalog, employe
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <CostCard icon={IndianRupee} tone="brand" label="Production cost" value={fmtRupees(totalCost)} hint={`${num(totalHours)} hours of work`} />
         <CostCard icon={Scale} tone="sky" label="Produced" value={num(totalKg, 3)} unit="kg" hint={monthLabel(month)} />
-        <CostCard icon={Factory} tone="accent" label="Cost per kg" value={avg === null ? "—" : `₹${num(avg)}`} unit={avg === null ? undefined : "/kg"} hint="Total cost ÷ total weight" featured />
+        <CostCard icon={Factory} tone="accent" label="Average cost per kg" value={avg === null ? "—" : `₹${num(avg)}`} unit={avg === null ? undefined : "/kg"} hint={`${monthLabel(month)}${month === currentMonthIST() ? " till date" : ""}`} featured />
         <CostCard icon={ListChecks} tone="ink" label="Entries" value={String(shown.length)} hint={shown.length === 1 ? "production entry" : "production entries"} />
-        <CostCard
-          icon={TrendingUp}
-          tone="violet"
-          label="Average till date"
-          value={tillDate.average === null ? "—" : `₹${num(tillDate.average)}`}
-          unit={tillDate.average === null ? undefined : "/kg"}
-          hint={tillDate.entries ? `${tillDate.entries} entries${tillDate.since ? ` since ${monthLabel(tillDate.since.slice(0, 7))}` : ""}` : "No entries yet"}
-        />
       </div>
 
       <Card>
@@ -136,6 +130,7 @@ export function ProductionCostPanel({ month, basePath, entries, catalog, employe
             <a href={`/api/v1/production-cost/export?month=${month}&format=csv`} className={btn.secondary}>
               <Download className="size-4" /> CSV
             </a>
+            {google && <ProductionSheetButtons key={month} month={month} link={google.link} connected={google.connected} />}
           </div>
         </div>
 
@@ -151,7 +146,7 @@ export function ProductionCostPanel({ month, basePath, entries, catalog, employe
                 <li key={e.id} className="space-y-2 px-4 py-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-xs text-ink-faint">{dayLabel(e.date)} · {e.items.length} product{e.items.length === 1 ? "" : "s"} · <b className="text-ink-soft">{fmtKg(e.totalWeight)}</b></div>
+                      <div className="text-xs text-ink-faint">{dayLabel(e.date)} · {num(qtyOf(e))} product{qtyOf(e) === 1 ? "" : "s"} · <b className="text-ink-soft">{fmtKg(e.totalWeight)}</b></div>
                       <ul className="mt-1 space-y-0.5">
                         {e.items.map((i) => (
                           <li key={`${i.product}#${i.part}`} className="text-sm">
@@ -184,11 +179,12 @@ export function ProductionCostPanel({ month, basePath, entries, catalog, employe
 
             {/* Tablet / desktop */}
             <div className={`${table.wrap} hidden md:block`}>
-              <table className={`${table.table} min-w-[960px]`}>
+              <table className={`${table.table} min-w-[1040px]`}>
                 <thead>
                   <tr>
                     <th className={table.th}>Date</th>
                     <th className={table.th}>Products · quantity × weight of one</th>
+                    <th className={table.thNum} title="Total quantity made in the entry (a pair counts as 1)">No. of products</th>
                     <th className={table.thNum}>Total weight</th>
                     <th className={table.th}>Employees · hours × rate · Theka</th>
                     <th className={table.thNum}>Total cost</th>
@@ -214,6 +210,7 @@ export function ProductionCostPanel({ month, basePath, entries, catalog, employe
                         </ul>
                         {e.note && <div className="mt-1 text-xs text-ink-faint">{e.note}</div>}
                       </td>
+                      <td className={`${table.num} font-semibold text-ink`}>{num(qtyOf(e))}</td>
                       <td className={`${table.num} font-semibold text-ink`}>{fmtKg(e.totalWeight)}</td>
                       <td className={table.td}>
                         <ul className="space-y-0.5 text-xs">
@@ -245,6 +242,7 @@ export function ProductionCostPanel({ month, basePath, entries, catalog, employe
                 <tfoot>
                   <tr className="bg-brand-soft/60">
                     <td className={table.tdStrong} colSpan={2}>TOTAL · {shown.length} entr{shown.length === 1 ? "y" : "ies"}</td>
+                    <td className={table.num}><b>{num(totalQty)}</b></td>
                     <td className={table.num}><b>{fmtKg(totalKg)}</b></td>
                     <td className={table.td}><b>{num(totalHours)}h</b></td>
                     <td className={table.num}><b>{fmtRupees(totalCost)}</b></td>

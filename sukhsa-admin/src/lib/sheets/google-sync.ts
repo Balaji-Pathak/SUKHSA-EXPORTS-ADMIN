@@ -5,6 +5,7 @@ import { COLLECTIONS, type Employee, type User } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { gfetch, googleStatus } from "@/lib/services/google";
 import { logChange } from "@/lib/services/audit";
+import { productionCostWorkbook } from "./production-cost-sheet";
 import { thekaWorkbook } from "./theka-sheet";
 import { individualWorkbook, megaWorkbook, monthAttendanceWorkbook, netPayrollWorkbook, payrollMonthWorkbook, type ColKind, type SheetTab, type Workbook } from "./layout";
 import { monthLabel } from "@/lib/dates";
@@ -25,7 +26,7 @@ type Cat = "permanent" | "temporary";
 interface SheetsDoc {
   _id: string;
   masters?: Partial<Record<Cat, { id: string; url: string; syncedAt: Date }>>;
-  /** Month sheets: "attendance-permanent-2026-11", "attendance-temporary-2026-11", "payroll-2026-11", "payroll-summary-2026-11", "theka-2026-11" */
+  /** Month sheets: "attendance-permanent-2026-11", "attendance-temporary-2026-11", "payroll-2026-11", "payroll-summary-2026-11", "theka-2026-11", "production-cost-2026-12" */
   monthly?: Record<string, { id: string; url: string; syncedAt: Date }>;
 }
 interface SpreadsheetMeta {
@@ -469,19 +470,22 @@ export function refreshEmployeeSheetLater(employeeIds: (string | null | undefine
 }
 
 /**
- * After Theka work is added, edited or deleted: rebuild the Google contract sheet of those months in the background,
- * so it always shows the panel's entries. Only months whose sheet was built already, and only when Google is connected.
+ * After Theka work or a production cost entry is added, edited or deleted: rebuild that month's Google sheet in the
+ * background, so it always shows the panel's entries. Only months whose sheet was built already, and only when Google is connected.
  */
-export function refreshThekaSheetLater(months: (string | null | undefined)[], actor: Actor) {
+export const refreshThekaSheetLater = (months: (string | null | undefined)[], actor: Actor) => refreshMonthSheetLater("theka", months, actor);
+export const refreshProductionSheetLater = (months: (string | null | undefined)[], actor: Actor) => refreshMonthSheetLater("production-cost", months, actor);
+
+function refreshMonthSheetLater(kind: "theka" | "production-cost", months: (string | null | undefined)[], actor: Actor) {
   const list = [...new Set(months.filter((x): x is string => !!x))];
   if (!list.length) return;
   after(async () => {
     for (const month of list) {
       try {
-        if (!(await monthSheetId("theka", month)) || !(await connectedEmail())) continue;
-        await syncMonthSheet("theka", month, actor);
+        if (!(await monthSheetId(kind, month)) || !(await connectedEmail())) continue;
+        await syncMonthSheet(kind, month, actor);
       } catch (e) {
-        console.error(`[sheets] auto-refresh of the ${month} Theka sheet failed:`, e);
+        console.error(`[sheets] auto-refresh of the ${month} ${kind} sheet failed:`, e);
       }
     }
   });
@@ -544,7 +548,7 @@ export async function shareAll(actor: Actor) {
 
 // ---------- Month sheets: attendance per company list, the payroll and the Theka work of a month ----------
 
-export type MonthSheetKind = "attendance-permanent" | "attendance-temporary" | "payroll" | "payroll-summary" | "theka";
+export type MonthSheetKind = "attendance-permanent" | "attendance-temporary" | "payroll" | "payroll-summary" | "theka" | "production-cost";
 const monthKey = (kind: MonthSheetKind, month: string) => `${kind}-${month}`;
 
 /** Links of a month's sheets (for the Attendance and Payroll pages). */
@@ -555,7 +559,7 @@ export async function monthSheets(month: string) {
     const m = monthly[monthKey(kind, month)];
     return m ? { url: m.url, syncedAt: m.syncedAt } : null;
   };
-  return { "attendance-permanent": pick("attendance-permanent"), "attendance-temporary": pick("attendance-temporary"), payroll: pick("payroll"), "payroll-summary": pick("payroll-summary"), theka: pick("theka") };
+  return { "attendance-permanent": pick("attendance-permanent"), "attendance-temporary": pick("attendance-temporary"), payroll: pick("payroll"), "payroll-summary": pick("payroll-summary"), theka: pick("theka"), "production-cost": pick("production-cost") };
 }
 
 /** Parse a month attendance sheet: only that month and that company list count; anything else is reported. */
@@ -612,13 +616,13 @@ export async function syncMonthSheet(kind: MonthSheetKind, month: string, actor:
       if (!(e instanceof ApiError && (e.status === 400 || e.status === 404))) throw e;
     }
   }
-  const wb = category ? await monthAttendanceWorkbook(month, category) : kind === "payroll-summary" ? await netPayrollWorkbook(month) : kind === "theka" ? await thekaWorkbook(month) : await payrollMonthWorkbook(month);
+  const wb = category ? await monthAttendanceWorkbook(month, category) : kind === "payroll-summary" ? await netPayrollWorkbook(month) : kind === "theka" ? await thekaWorkbook(month) : kind === "production-cost" ? await productionCostWorkbook(month) : await payrollMonthWorkbook(month);
   const res = await writeWorkbook(wb, prev?.id, await adminEmails(await connectedEmail()));
   await db.collection<SheetsDoc>(COLLECTIONS.settings).updateOne(
     { _id: "sheets" },
     { $set: { [`monthly.${monthKey(kind, month)}`]: { id: res.id, url: res.url, syncedAt: new Date() } } },
     { upsert: true },
   );
-  if (res.created) await logChange(actor, { action: "sheets.sync", entity: category ? "attendance" : kind === "theka" ? "theka" : "payroll", entityId: monthKey(kind, month), changes: { sheet: { from: null, to: wb.title } } });
+  if (res.created) await logChange(actor, { action: "sheets.sync", entity: category ? "attendance" : kind === "theka" ? "theka" : kind === "production-cost" ? "production" : "payroll", entityId: monthKey(kind, month), changes: { sheet: { from: null, to: wb.title } } });
   return { skipped: false as const, ...res, title: wb.title };
 }

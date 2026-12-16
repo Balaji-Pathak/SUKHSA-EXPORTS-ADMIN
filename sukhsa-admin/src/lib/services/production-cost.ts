@@ -243,18 +243,6 @@ export async function listCosts(f: { month?: string } = {}) {
   return costs.find(f.month ? { month: f.month } : {}).sort({ date: -1, createdAt: -1 }).toArray();
 }
 
-/**
- * Average cost per kg till date: every entry up to today, each entry's cost per kg added up and divided by the
- * number of entries (entries with no weight are left out).
- */
-export async function averageTillDate() {
-  assertEnabled();
-  const { costs } = await cols();
-  const list = await costs.find({ date: { $lte: todayIST() }, costPerKg: { $ne: null } }, { projection: { costPerKg: 1, date: 1 } }).sort({ date: 1 }).toArray();
-  const sum = list.reduce((s, c) => s + (c.costPerKg ?? 0), 0);
-  return { average: list.length ? r2(sum / list.length) : null, entries: list.length, since: list[0]?.date ?? null };
-}
-
 /** One saved entry (for the edit page). */
 export async function getCost(id: string) {
   assertEnabled();

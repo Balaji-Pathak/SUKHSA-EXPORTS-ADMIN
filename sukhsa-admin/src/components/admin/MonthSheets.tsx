@@ -12,7 +12,7 @@ import { openSheetHref } from "@/lib/sheet-link";
 import { COMPANY } from "@/lib/company";
 
 type Kind = "attendance-permanent" | "attendance-temporary" | "payroll";
-type SyncKind = Kind | "payroll-summary" | "theka";
+type SyncKind = Kind | "payroll-summary" | "theka" | "production-cost";
 type Link = { url: string; syncedAt: string } | null;
 export type MonthSheetLinks = Record<Kind, Link>;
 
@@ -162,13 +162,19 @@ export function NetPayrollButtons({ month, monthName, category, summary, link, c
   );
 }
 
+type OneSheet = { month: string; link: Link; connected: boolean };
 /** Theka work page (Admin / CEO): the month's contract sheet in Google. */
-export function ThekaSheetButtons({ month, link, connected }: { month: string; link: Link; connected: boolean }) {
+export const ThekaSheetButtons = (p: OneSheet) => <OneSheetButtons kind="theka" {...p} />;
+/** Production cost page (Admin / CEO, Sarvottam): the month's production cost sheet in Google. */
+export const ProductionSheetButtons = (p: OneSheet) => <OneSheetButtons kind="production-cost" {...p} />;
+
+/** Build / Update sheet + Open sheet. */
+function OneSheetButtons({ kind, month, link, connected }: OneSheet & { kind: "theka" | "production-cost" }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   return (
     <>
-      <GoogleButtons kind="theka" month={month} link={link} connected={connected} onMsg={setMsg} busy={busy} setBusy={setBusy} name="sheet" verb="Build" />
+      <GoogleButtons kind={kind} month={month} link={link} connected={connected} onMsg={setMsg} busy={busy} setBusy={setBusy} name="sheet" verb="Build" />
       {msg && <span className={`basis-full text-right text-xs ${msg.ok ? "text-brand" : "text-red-600"}`}>{msg.text}</span>}
     </>
   );

@@ -38,6 +38,7 @@ export const COST_COLUMNS: Column[] = [
   { header: "Cost (₹)", kind: "money", width: 12 },
   { header: "Theka work", kind: "text", width: 30 },
   { header: "Theka cost (₹)", kind: "money", width: 12 },
+  { header: "No. of products", kind: "qty", width: 12 },
   { header: "Total weight (kg)", kind: "qty", width: 13 },
   { header: "Total cost (₹)", kind: "money", width: 13 },
   { header: "Cost per kg (₹)", kind: "rate", width: 12 },
@@ -49,6 +50,7 @@ export async function productionCostWorkbook(month: string | null, template = fa
   const entries = template || !month ? [] : (await listCosts({ month })).reverse(); // oldest first
   const rows: Cell[][] = [];
   let kg = 0;
+  let qty = 0;
   let cost = 0;
   let hours = 0;
   entries.forEach((e, n) => {
@@ -74,6 +76,7 @@ export async function productionCostWorkbook(month: string | null, template = fa
         w?.cost ?? null,
         e.theka?.[j] ? `${e.theka[j].name} · ${e.theka[j].operationName} ${e.theka[j].pieces} × ₹${e.theka[j].rate}` : "",
         e.theka?.[j]?.amount ?? null,
+        first ? r2(items.reduce((s, i) => s + i.quantity, 0)) : null,
         first ? e.totalWeight : null,
         first ? e.totalCost : null,
         first ? e.costPerKg : null,
@@ -81,6 +84,7 @@ export async function productionCostWorkbook(month: string | null, template = fa
       ]);
     }
     kg = r3(kg + e.totalWeight);
+    qty = r2(qty + items.reduce((s, i) => s + i.quantity, 0));
     cost = r2(cost + e.totalCost);
     hours = r2(hours + e.totalHours);
   });
@@ -96,7 +100,7 @@ export async function productionCostWorkbook(month: string | null, template = fa
     title,
     columns: COST_COLUMNS,
     rows,
-    footer: entries.length ? [{ cells: ["", "TOTAL", "", "", "", null, null, null, "", "", hours, null, null, "", null, kg, cost, kg > 0 ? r2(cost / kg) : null, ""], style: "total" }] : [],
+    footer: entries.length ? [{ cells: ["", "TOTAL", "", "", "", null, null, null, "", "", hours, null, null, "", null, qty, kg, cost, kg > 0 ? r2(cost / kg) : null, ""], style: "total" }] : [],
   };
   return { title: tab.name, tabs: [tab] };
 }
@@ -277,5 +281,5 @@ export async function applyCostImport(buf: Buffer, file: string, actor: Actor) {
       failed.push({ row, message: (e as Error).message });
     }
   }
-  return { created, alreadySaved: rows.filter((r) => r.status === "saved").length, skipped: rows.filter((r) => r.status === "problem").length, failed };
+  return { created, months: [...new Set(inputs.map((i) => i.input.date.slice(0, 7)))], alreadySaved: rows.filter((r) => r.status === "saved").length, skipped: rows.filter((r) => r.status === "problem").length, failed };
 }
