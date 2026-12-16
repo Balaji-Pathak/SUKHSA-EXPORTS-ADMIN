@@ -10,14 +10,15 @@ import { parseDate, readGrids, text, type Grid } from "./import";
 import type { Cell, Column, SheetTab, Workbook } from "./layout";
 
 /**
- * Production cost sheet (Sarvottam). An entry takes as many rows as it has products or people (whichever is more):
- * row 1 holds the first product and the first person, row 2 the second of each, and so on. Every row of an entry
+ * Production cost sheet (Sarvottam). An entry takes as many rows as it has products or employees (whichever is more):
+ * row 1 holds the first product and the first employee, row 2 the second of each, and so on. Every row of an entry
  * has the same Entry number. The entry's totals are on its first row. The import reads the same layout back.
  *
  *   Entry | Entry date | Product name ("20 BT Red Pair") | Quantity | Weight (kg) | No. of products | Total weight (kg) |
  *   Employee name | Hours | Cost (₹) | Total cost (₹) | Cost per kg (₹) | Note
  *
- * Theka work is listed under the employees: "Ramesh (from Theka)", no hours, and the cost "₹500.00 (from Theka)".
+ * Theka work comes under the products and employees, one row each: "Grinding (Theka operation)" as the product name,
+ * "Ramesh (from Theka)", and the cost "₹500.00 (from Theka)". No quantity, weight or hours: its pieces are not products.
  *
  * Import needs only: Entry, Entry date, Product name with its part, Quantity, Employee name, Hours. Weights and costs
  * are always worked out by the app. Older files (separate Part and Employee Code columns) still work.
@@ -40,6 +41,7 @@ export const COST_COLUMNS: Column[] = [
 ];
 const COST_COL = COST_COLUMNS.findIndex((c) => c.header === "Cost (₹)");
 const FROM_THEKA = "(from Theka)";
+const THEKA_OPERATION = "(Theka operation)";
 
 /** The part as written after the product name: "20 BT Red Fixed" / "… Runner" / "… Pair". Other products have none. */
 const PART_WORD: Record<Part, string> = { fix: " Fixed", runner: " Runner", pair: " Pair", piece: "" };
@@ -70,27 +72,26 @@ export async function productionCostWorkbook(month: string | null, template = fa
   let hours = 0;
   entries.forEach((e, n) => {
     const items = productionItems(e);
-    // One line per Theka person, with all their work on this entry added up
-    const theka = new Map<string, { name: string; cost: number }>();
-    for (const t of e.theka ?? []) theka.set(t.employeeId, { name: `${who(t)} ${FROM_THEKA}`, cost: r2((theka.get(t.employeeId)?.cost ?? 0) + t.amount) });
-    const people = [...e.workers.map((w) => ({ name: who(w), hours: w.hours as number | null, cost: w.cost, theka: false })), ...[...theka.values()].map((t) => ({ ...t, hours: null, theka: true }))];
     const count = r2(items.reduce((s, i) => s + i.quantity, 0));
-    for (let j = 0; j < Math.max(items.length, people.length); j++) {
+    const made = Math.max(items.length, e.workers.length);
+    const theka = e.theka ?? [];
+    for (let j = 0; j < made + theka.length; j++) {
       const i = items[j];
-      const p = people[j];
+      const w = e.workers[j];
+      const t = theka[j - made];
       const first = j === 0;
-      if (p?.theka) notes.push({ row: rows.length, col: COST_COL, text: FROM_THEKA });
+      if (t) notes.push({ row: rows.length, col: COST_COL, text: FROM_THEKA });
       rows.push([
         n + 1,
         first ? e.date : "",
-        i ? `${i.label}${PART_WORD[i.part]}` : "",
+        t ? `${t.operationName} ${THEKA_OPERATION}` : i ? `${i.label}${PART_WORD[i.part]}` : "",
         i?.quantity ?? null,
         i?.totalWeight ?? null,
         first ? count : null,
         first ? e.totalWeight : null,
-        p?.name ?? "",
-        p?.hours ?? null,
-        p?.cost ?? null,
+        t ? `${who(t)} ${FROM_THEKA}` : w ? who(w) : "",
+        w?.hours ?? null,
+        t ? t.amount : (w?.cost ?? null),
         first ? e.totalCost : null,
         first ? e.costPerKg : null,
         first ? (e.note ?? "") : "",
@@ -197,10 +198,11 @@ async function plan(buf: Buffer, file: string) {
     const d = drafts[drafts.length - 1]!;
     if (!text(d.date) && text(dateCell)) d.date = dateCell;
     if (!d.note && text(get(r, "note"))) d.note = text(get(r, "note"));
-    if (product) d.items.push({ row: i + 1, product, part: text(get(r, "part")), quantity: get(r, "quantity") });
     // Theka work is added on the page from the Theka list, never typed in a sheet
-    const fromTheka = /\(from theka\)/i.test(name);
+    const operation = /\(theka operation\)/i.test(product);
+    const fromTheka = operation || /\(from theka\)/i.test(name);
     if (fromTheka || text(get(r, "theka"))) d.theka = true;
+    if (product && !operation) d.items.push({ row: i + 1, product, part: text(get(r, "part")), quantity: get(r, "quantity") });
     if ((code || name) && !fromTheka) d.workers.push({ row: i + 1, code, name, hours: get(r, "hours") });
   }
 
