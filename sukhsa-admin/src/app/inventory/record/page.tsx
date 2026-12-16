@@ -25,7 +25,7 @@ export default async function RecordStockPage({ searchParams }: { searchParams: 
         actions={<StockEntryButton products={products} initialKind="rejected" />}
       />
       <Card className="p-4 sm:p-5">
-        <BulkStockEntry products={products} initialQuery={q ?? ""} />
+        <BulkStockEntry products={products} initialQuery={q ?? ""} canOrders />
       </Card>
     </div>
   );

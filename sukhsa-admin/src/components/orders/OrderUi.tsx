@@ -3,6 +3,7 @@ import { AlarmClock, CalendarCheck2, CalendarClock, CheckCircle2, ChevronRight, 
 import type { Order } from "@/lib/schema";
 import { Badge } from "@/components/ui/ui";
 import { daysBetween, ddmmyyyy, dueState } from "@/lib/orders/fields";
+import { isDueOrder, pendingPcs } from "@/lib/orders/order-stats";
 import { orderView } from "@/lib/services/orders";
 import { PreviewOrderPdf } from "./OrderActions";
 
@@ -29,6 +30,7 @@ export function OrderStatus({ o, today }: { o: Order; today: string }) {
     <span className="flex flex-wrap items-center gap-1.5">
       {o.nextDelivery ? <DueBadge expected={o.nextDelivery} today={today} /> : <DueBadge expected={today} today={today} delivered />}
       {done > 0 && o.nextDelivery && <Badge tone="green">{done} of {o.items.length} delivered</Badge>}
+      {isDueOrder(o) && <Badge tone="amber">{pendingPcs([o]).toLocaleString("en-IN")} still to send</Badge>}
     </span>
   );
 }

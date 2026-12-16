@@ -273,6 +273,11 @@ input::-webkit-calendar-picker-indicator:hover { opacity: 1; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 
 @keyframes slide-in { from { transform: translateX(-100%); } to { transform: none; } }
+@keyframes slide-from-right { from { opacity: 0; transform: translateX(64px); } to { opacity: 1; transform: none; } }
+@keyframes slide-from-left { from { opacity: 0; transform: translateX(-64px); } to { opacity: 1; transform: none; } }
+.animate-slide-from-right { animation: slide-from-right 0.26s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.animate-slide-from-left { animation: slide-from-left 0.26s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+@media (prefers-reduced-motion: reduce) { .animate-slide-from-right, .animate-slide-from-left { animation: none; } }
 .animate-slide-in { animation: slide-in 0.22s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 .animate-rise { animation: rise 0.25s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 

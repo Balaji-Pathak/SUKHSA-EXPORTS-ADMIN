@@ -47,6 +47,17 @@ export function GroupLink({ group, children }: { group: OrderGroup; children: Re
   );
 }
 
+/** The "Due orders" card: opens the order list with only partly sent orders. */
+export function DueLink({ children }: { children: ReactNode }) {
+  const tab = useTab();
+  const on = useSearchParams().get("status") === "due" && tab === "orders";
+  return (
+    <Link href="/orders?status=due" className={`block rounded-2xl transition hover:-translate-y-0.5 ${on ? "ring-2 ring-brand/60" : ""}`} aria-current={on ? "true" : undefined}>
+      {children}
+    </Link>
+  );
+}
+
 /** Orders | Order summary | Product models */
 export function OrdersTabs() {
   const active = useTab();

@@ -1,26 +1,28 @@
 import Link from "next/link";
-import { AlarmClock, CalendarCheck2, CalendarClock, CheckCircle2, Plus } from "lucide-react";
+import { AlarmClock, CalendarCheck2, CalendarClock, CheckCircle2, PackageMinus, Plus } from "lucide-react";
 import { auth } from "@/auth";
 import { orderFigures } from "@/lib/services/orders";
 import { todayIST } from "@/lib/dates";
 import { DUE_SOON_DAYS } from "@/lib/orders/fields";
-import { orderStats } from "@/lib/orders/order-stats";
+import { isDueOrder, orderStats, pendingPcs } from "@/lib/orders/order-stats";
 import { PageHeader, StatCard, btn } from "@/components/ui/ui";
 import { CopyFormLink } from "./OrderActions";
 import { ImportSheetModelsButton, ModelEditorButton } from "./ModelEditor";
-import { GroupLink, OrdersTabs, TabActions, TabSubtitle } from "./OrdersNav";
+import { DueLink, GroupLink, OrdersTabs, TabActions, TabSubtitle } from "./OrdersNav";
 
 const pcs = (n: number) => `${n.toLocaleString("en-IN")} pcs`;
 
 /**
- * The top of every Orders tab (Orders, Order summary, Product models): title, the four cards, then the tabs.
+ * The top of every Orders tab (Orders, Order summary, Product models): title, the cards, then the tabs.
  * Rendered once by the tabs' shared layout (app/orders/(tabs)/layout.tsx), so switching tabs only loads the list
  * below. The figures are read again when the Orders section is opened or the page is refreshed (router.refresh()
- * after a save also refreshes them). Each card opens Order summary filtered to it.
+ * after a save also refreshes them). Each card opens Order summary filtered to it;
+ * "Due orders" (partly sent, the rest still to send) opens the order list filtered to them.
  */
 export async function OrdersHeader() {
   const [figures, session] = await Promise.all([orderFigures(), auth()]);
   const s = orderStats(figures, todayIST());
+  const due = figures.filter(isDueOrder);
   const role = session?.user?.role;
   const canManage = role === "admin" || role === "super_admin";
   return (
@@ -40,7 +42,10 @@ export async function OrdersHeader() {
           />
         }
       />
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+        <DueLink>
+          <StatCard icon={PackageMinus} label="Due orders" value={due.length} hint={due.length ? `${pcs(pendingPcs(due))} still to send` : "None partly sent"} tone={due.length ? "accent" : "ink"} />
+        </DueLink>
         <GroupLink group="overdue">
           <StatCard icon={AlarmClock} label="Overdue" value={s.overdue.orders} hint={`${pcs(s.overdue.pcs)} pending`} tone={s.overdue.orders ? "red" : "ink"} />
         </GroupLink>

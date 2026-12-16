@@ -1,16 +1,18 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { ArrowLeft, CalendarDays, Cog, Hash, Mail, MapPin, Package, Pencil, StickyNote, UserRound, Wrench } from "lucide-react";
+import { ArrowLeft, CalendarDays, Cog, Hash, Mail, MapPin, Package, Pencil, StickyNote, Truck, UserRound, Wrench } from "lucide-react";
 import { auth } from "@/auth";
 import { getOrder, orderView } from "@/lib/services/orders";
 import { todayIST } from "@/lib/dates";
 import { orderDescription, spareLabel, variantLabel } from "@/lib/orders/fields";
 import type { OrderItem } from "@/lib/schema";
+import { itemClosed, itemLeft, itemSent } from "@/lib/orders/order-stats";
+import { idProofText } from "@/lib/inventory/dispatch";
 import { pageTitle } from "@/lib/company";
 import { Badge, Card, btn } from "@/components/ui/ui";
 import { DueBadge, OrderStatus, fmtDate, fmtDay } from "@/components/orders/OrderUi";
-import { CopyOrderText, DeleteOrderButton, DeliveredToggle, ExportOrderPdf, PreviewOrderPdf, SaveItemAsModel } from "@/components/orders/OrderActions";
+import { CopyOrderText, DeleteOrderButton, DeliveredToggle, ExportOrderPdf, PreviewOrderPdf, SaveItemAsModel, UndoDispatchButton } from "@/components/orders/OrderActions";
 
 export const dynamic = "force-dynamic";
 
@@ -128,7 +130,10 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
               <div className="flex flex-wrap items-center justify-end gap-1">
                 {/* A product already made from a saved model is that model: nothing new to save */}
                 {!it.modelCode && !it.productName && <SaveItemAsModel item={it} orderNo={o.orderNo} n={i + 1} />}
-                <DeliveredToggle orderId={String(o._id)} itemId={it.id} delivered={it.delivered} label={`${o.orderNo} product ${i + 1}`} />
+                {/* Sent in full: undone from its dispatch below, so the stock comes back too */}
+                {!(it.delivered && itemSent(it) >= it.quantity) && (
+                  <DeliveredToggle orderId={String(o._id)} itemId={it.id} delivered={it.delivered} label={`${o.orderNo} product ${i + 1}`} due={itemSent(it) ? itemLeft(it) : 0} closed={itemClosed(it)} />
+                )}
               </div>
             </div>
 
@@ -149,6 +154,20 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
                 <div className="mt-1"><DueBadge expected={it.expectedDelivery} today={today} delivered={it.delivered} /></div>
               </div>
             </div>
+
+            {itemSent(it) > 0 && (
+              <div className="border-b border-line px-5 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <span className="text-ink-soft">
+                    Sent <b className="text-ink">{itemSent(it)}</b> of <b className="text-ink">{it.quantity}</b> {it.pairProductId ? "pairs" : "pcs"}
+                  </span>
+                  {itemLeft(it) > 0 ? <Badge tone="amber">{itemLeft(it)} due</Badge> : itemClosed(it) > 0 ? <Badge>{itemClosed(it)} closed</Badge> : <Badge tone="green">All sent</Badge>}
+                </div>
+                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-2" aria-hidden>
+                  <div className={`h-full rounded-full ${itemLeft(it) > 0 ? "bg-amber-500" : "bg-brand"}`} style={{ width: `${Math.min(100, Math.round((itemSent(it) / it.quantity) * 100))}%` }} />
+                </div>
+              </div>
+            )}
 
             {/* specification */}
             <dl className="grid flex-1 grid-cols-2 gap-x-6 gap-y-3 px-5 py-4 sm:grid-cols-3">
@@ -193,6 +212,43 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
           </section>
         ))}
       </div>
+
+      {/* Goods sent so far, newest first */}
+      {!!o.dispatches?.length && (
+        <Card>
+          <h2 className="flex items-center gap-2 border-b border-line px-5 py-3 text-sm font-bold text-ink">
+            <Truck className="size-4 text-brand" /> Dispatches ({o.dispatches.length})
+          </h2>
+          <ul className="divide-y divide-line">
+            {[...o.dispatches].reverse().map((d) => {
+              const undone = d.lines.every((l) => l.undone);
+              return (
+                <li key={d.id} className={`flex flex-wrap items-start justify-between gap-3 px-5 py-4 text-sm ${undone ? "opacity-60" : ""}`}>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <b className="text-ink">{d.dispatch.vehicleNo}</b>
+                      <span className="text-ink-soft">{[d.dispatch.driverName, d.dispatch.driverMobile].filter(Boolean).join(" · ")}</span>
+                      {undone && <Badge>Undone</Badge>}
+                    </div>
+                    <ul className="mt-1.5 space-y-0.5 text-ink">
+                      {d.lines.map((l) => (
+                        <li key={l.itemId} className={l.undone ? "text-ink-faint line-through" : ""}>
+                          {l.name} <b>× {l.qty}</b>
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="mt-1.5 text-xs text-ink-faint">
+                      {d.at.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} · by {d.by.name || d.by.email}
+                      {idProofText(d.dispatch) ? ` · ${idProofText(d.dispatch)}` : ""}
+                    </div>
+                  </div>
+                  {!undone && <UndoDispatchButton orderId={String(o._id)} dispatchId={d.id} vehicleNo={d.dispatch.vehicleNo} />}
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+      )}
     </div>
   );
 }

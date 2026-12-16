@@ -110,6 +110,8 @@ export interface StockMovement {
   date?: string;
   /** OUT only: the vehicle and driver that took the goods (entries made before Dec 2026 have none) */
   dispatch?: import("@/lib/inventory/dispatch").Dispatch;
+  /** OUT made from an order: which order, product line and send it belongs to */
+  order?: { id: string; orderNo: string; itemId: string; dispatchId: string };
   at: Date;
   by: { id: string; email: string; name?: string | null; role: string };
   /** What it said before each edit, oldest first */
@@ -184,9 +186,19 @@ export interface OrderItem {
   productName?: string | null;
   stoneType?: string | null;
   packing?: string | null;
+  /** Pieces (or pairs) sent so far. Delivered with less than the quantity sent = the rest was closed. */
+  sent?: number;
   delivered: boolean;
   deliveredAt: Date | null;
   deliveredBy?: string | null;
+}
+/** One send against an order: the vehicle, and how many of each product went. */
+export interface OrderDispatch {
+  id: string;
+  at: Date;
+  by: { id: string; email: string; name?: string | null };
+  dispatch: import("@/lib/inventory/dispatch").Dispatch;
+  lines: { itemId: string; name: string; qty: number; undone?: { at: Date; by: { id: string; email: string; name?: string | null } } }[];
 }
 export interface Order {
   _id?: import("mongodb").ObjectId;
@@ -196,6 +208,8 @@ export interface Order {
   /** Optional ("" when not given) */
   email: string;
   items: OrderItem[];
+  /** Goods sent so far, oldest first */
+  dispatches?: OrderDispatch[];
   /** Earliest expected delivery among products not yet delivered (null when all are delivered). For sorting. */
   nextDelivery: string | null;
   /** "form" = the public order link; "panel" = entered by staff. */

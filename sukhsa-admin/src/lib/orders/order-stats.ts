@@ -6,7 +6,16 @@ import { dueState } from "./fields";
  */
 export type OrderGroup = "overdue" | "soon" | "upcoming" | "delivered";
 
-type StatOrder = { nextDelivery: string | null; items: { quantity: number; delivered: boolean }[] };
+type StatItem = { quantity: number; delivered: boolean; sent?: number };
+type StatOrder = { nextDelivery: string | null; items: StatItem[] };
+
+/** Sent so far, and still to send (0 once delivered or closed). */
+export const itemSent = (i: Pick<StatItem, "sent">) => i.sent ?? 0;
+export const itemLeft = (i: StatItem) => (i.delivered ? 0 : Math.max(0, i.quantity - itemSent(i)));
+/** Pieces that were never sent because the due was closed. */
+export const itemClosed = (i: StatItem) => (i.delivered && itemSent(i) > 0 ? Math.max(0, i.quantity - itemSent(i)) : 0);
+/** Partly sent: something went out and something is still due. */
+export const isDueOrder = (o: Pick<StatOrder, "items">) => o.items.some((i) => itemSent(i) > 0) && o.items.some((i) => itemLeft(i) > 0);
 
 export function orderGroupOf(o: Pick<StatOrder, "nextDelivery">, today: string): OrderGroup {
   if (!o.nextDelivery) return "delivered";
@@ -15,7 +24,7 @@ export function orderGroupOf(o: Pick<StatOrder, "nextDelivery">, today: string):
 }
 
 /** Pieces not yet delivered in these orders. */
-export const pendingPcs = (list: StatOrder[]) => list.reduce((s, o) => s + o.items.reduce((t, i) => t + (i.delivered ? 0 : i.quantity), 0), 0);
+export const pendingPcs = (list: StatOrder[]) => list.reduce((s, o) => s + o.items.reduce((t, i) => t + itemLeft(i), 0), 0);
 
 export type OrderStats = Record<OrderGroup, { orders: number; pcs: number }>;
 
@@ -25,7 +34,7 @@ export function orderStats(orders: StatOrder[], today: string): OrderStats {
   for (const o of orders) {
     const g = orderGroupOf(o, today);
     out[g].orders++;
-    out[g].pcs += g === "delivered" ? o.items.reduce((t, i) => t + i.quantity, 0) : pendingPcs([o]);
+    out[g].pcs += g === "delivered" ? o.items.reduce((t, i) => t + i.quantity - itemClosed(i), 0) : pendingPcs([o]);
   }
   return out;
 }

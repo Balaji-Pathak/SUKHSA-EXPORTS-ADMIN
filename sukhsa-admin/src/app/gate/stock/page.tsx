@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { PackageOpen } from "lucide-react";
 import { requireRole } from "@/lib/session";
-import { STOCK_ENTRY_ROLES } from "@/lib/access";
+import { ORDER_ROLES, STOCK_ENTRY_ROLES } from "@/lib/access";
 import { listMovements, stockProducts } from "@/lib/services/inventory";
 import { fmtQty } from "@/lib/inventory/catalog";
 import { Card, CardHeader, EmptyState, table } from "@/components/ui/ui";
@@ -31,7 +31,7 @@ export default async function GateStockPage() {
           <h1 className="text-2xl font-extrabold tracking-tight text-ink">Record Stock</h1>
           <StockEntryButton products={products} initialKind="rejected" />
         </div>
-        <BulkStockEntry products={products} big />
+        <BulkStockEntry products={products} big canOrders={ORDER_ROLES.includes(user.role)} />
       </Card>
       <Card>
         <CardHeader title="Your entries" />

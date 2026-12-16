@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Eraser, ListChecks, Search, X } from "lucide-react";
+import { ClipboardList, Eraser, ListChecks, Search, X } from "lucide-react";
 import { FormError } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
@@ -10,6 +10,7 @@ import { api } from "@/lib/client/api";
 import { fmtQty, movementLabel, qtyProblem, roundQty } from "@/lib/inventory/catalog";
 import { EMPTY_DISPATCH, readDispatch, type DispatchForm } from "@/lib/inventory/dispatch";
 import { DispatchFields } from "./DispatchFields";
+import { OrderOut } from "./OrderOut";
 import { KindSwitch, type StockPick } from "./StockEntry";
 
 /** "32x14" also finds "32*14"; "14 JT" also finds "14JT". */
@@ -26,7 +27,7 @@ const KIND_HELP = {
  * (e.g. "14 JT"), type the quantity next to each product, save once. Quantities stay while the search changes,
  * so products from different categories can go in one save. OUT also asks for the vehicle and driver. All or nothing on the server.
  */
-export function BulkStockEntry({ products, initialQuery = "", big = false }: { products: StockPick[]; initialQuery?: string; big?: boolean }) {
+export function BulkStockEntry({ products, initialQuery = "", big = false, canOrders = false }: { products: StockPick[]; initialQuery?: string; big?: boolean; /** OUT can also be made from an existing order (not for guards: they don't see orders) */ canOrders?: boolean }) {
   const router = useRouter();
   const [kind, setKind] = useState<"in" | "out">("in");
   const [category, setCategory] = useState("");
@@ -35,6 +36,7 @@ export function BulkStockEntry({ products, initialQuery = "", big = false }: { p
   const [qty, setQty] = useState<Record<string, string>>({});
   const [dispatch, setDispatch] = useState<DispatchForm>(EMPTY_DISPATCH);
   const [showMissing, setShowMissing] = useState(false);
+  const [fromOrder, setFromOrder] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const inputs = useRef(new Map<string, HTMLInputElement>());
@@ -86,25 +88,29 @@ export function BulkStockEntry({ products, initialQuery = "", big = false }: { p
     if (nxt) inputs.current.get(nxt._id)?.focus();
   };
 
+  /** The vehicle and driver, or null: then the first box that needs attention is shown (it can be above the product list). */
+  const getTrip = () => {
+    const { value, errors } = readDispatch(dispatch);
+    const missing = Object.keys(errors)[0];
+    if (!missing) return value;
+    setShowMissing(true);
+    const el = document.getElementById(`dispatch-${missing}`);
+    el?.scrollIntoView({ block: "center", behavior: "smooth" });
+    el?.focus({ preventScroll: true });
+    return null;
+  };
+
   const save = async () => {
     if (!entered.length || wrong.length) return;
-    const trip = kind === "out" ? readDispatch(dispatch) : null;
-    const missing = trip && Object.keys(trip.errors)[0];
-    if (missing) {
-      // Take them to the first box that needs attention (it can be above the product list)
-      setShowMissing(true);
-      const el = document.getElementById(`dispatch-${missing}`);
-      el?.scrollIntoView({ block: "center", behavior: "smooth" });
-      el?.focus({ preventScroll: true });
-      return;
-    }
+    const trip = kind === "out" ? getTrip() : null;
+    if (kind === "out" && !trip) return;
     const label = movementLabel({ kind });
     const ok = await confirmDialog({
       title: `Save ${label} for ${entered.length} product${entered.length === 1 ? "" : "s"}?`,
       message: `${entered
         .slice(0, 6)
         .map((p) => `${p.name}: ${fmtQty(Number(qty[p._id]))}`)
-        .join("\n")}${entered.length > 6 ? `\n…and ${entered.length - 6} more` : ""}\n\nTotal ${fmtQty(total)}.${trip ? `\nVehicle ${trip.value.vehicleNo} · Driver ${trip.value.driverMobile}` : ""}`,
+        .join("\n")}${entered.length > 6 ? `\n…and ${entered.length - 6} more` : ""}\n\nTotal ${fmtQty(total)}.${trip ? `\nVehicle ${trip.vehicleNo} · Driver ${trip.driverMobile}` : ""}`,
       confirmLabel: `Save ${label}`,
       tone: kind === "out" ? "danger" : undefined,
     });
@@ -112,7 +118,7 @@ export function BulkStockEntry({ products, initialQuery = "", big = false }: { p
     setError(null);
     start(async () => {
       try {
-        const r = await api<{ saved: number; totalQty: number }>("/api/v1/inventory/movements/bulk", { body: { kind, items: entered.map((p) => ({ productId: p._id, qty: Number(qty[p._id]) })), ...(trip ? { dispatch: trip.value } : {}) } });
+        const r = await api<{ saved: number; totalQty: number }>("/api/v1/inventory/movements/bulk", { body: { kind, items: entered.map((p) => ({ productId: p._id, qty: Number(qty[p._id]) })), ...(trip ? { dispatch: trip } : {}) } });
         toast(`${label} saved for ${r.saved} product${r.saved === 1 ? "" : "s"} · ${fmtQty(r.totalQty)}`);
         setQty({});
         setDispatch(EMPTY_DISPATCH);
@@ -129,13 +135,28 @@ export function BulkStockEntry({ products, initialQuery = "", big = false }: { p
   return (
     <div className="space-y-4">
       <div>
-        <KindSwitch kind={kind} onChange={(k) => setKind(k === "out" ? "out" : "in")} big={big} />
+        <KindSwitch kind={kind} onChange={(k) => { setKind(k === "out" ? "out" : "in"); setFromOrder(false); }} big={big} />
         <p className="mt-2 text-xs text-ink-faint">{KIND_HELP[kind]}</p>
       </div>
 
       {out && <DispatchFields value={dispatch} onChange={setDispatch} showErrors={showMissing} />}
 
-      <div className="grid gap-3 sm:grid-cols-[14rem_minmax(0,1fr)]">
+      {out && fromOrder ? (
+        <div className="overflow-x-clip">
+          <OrderOut
+            products={products}
+            getTrip={getTrip}
+            onClose={() => setFromOrder(false)}
+            onSaved={() => {
+              setFromOrder(false);
+              setDispatch(EMPTY_DISPATCH);
+              setShowMissing(false);
+            }}
+          />
+        </div>
+      ) : (
+      <>
+      <div className={`grid gap-3 ${out && canOrders ? "sm:grid-cols-[14rem_minmax(0,1fr)_auto]" : "sm:grid-cols-[14rem_minmax(0,1fr)]"}`}>
         <label className="block">
           <span className={field.label}>Category</span>
           <select value={category} onChange={(e) => { setCategory(e.target.value); setOnlyEntered(false); }} className={field.input}>
@@ -159,6 +180,11 @@ export function BulkStockEntry({ products, initialQuery = "", big = false }: { p
             )}
           </span>
         </label>
+        {out && canOrders && (
+          <button type="button" onClick={() => setFromOrder(true)} className={`${btn.secondary} self-end justify-center whitespace-nowrap py-2.5`}>
+            <ClipboardList className="size-4" /> From existing order
+          </button>
+        )}
       </div>
 
       <div className="overflow-hidden rounded-2xl border border-line">
@@ -263,6 +289,8 @@ export function BulkStockEntry({ products, initialQuery = "", big = false }: { p
           </button>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }

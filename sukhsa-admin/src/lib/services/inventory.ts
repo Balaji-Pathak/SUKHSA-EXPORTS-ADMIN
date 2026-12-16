@@ -110,6 +110,7 @@ export const movementView = (m: StockMovement) => ({
   remarks: m.remarks ?? null,
   date: m.date ?? null,
   dispatch: m.kind === "out" ? (m.dispatch ?? null) : null,
+  orderNo: m.order?.orderNo ?? null,
   at: m.at.toISOString(),
   by: m.by.name || m.by.email.replace(/^guard:/, ""),
   byRole: m.by.role,
@@ -468,7 +469,7 @@ const productField = z.string({ error: "Choose a product" }).min(1, "Choose a pr
 const IN_OUT = ["in", "out"] as const;
 const typed = z.string().max(200, "Too long").nullable().optional();
 /** OUT needs the vehicle and the driver's mobile; ID proof and the rest are optional (see lib/inventory/dispatch). */
-const dispatchField = z
+export const dispatchField = z
   .object({ vehicleNo: typed, driverMobile: typed, driverName: typed, idType: typed, idNumber: typed, sentTo: typed }, { error: "Enter the vehicle number and the driver's mobile number" })
   .transform((d, ctx) => {
     const { value, errors } = readDispatch(d);
@@ -515,7 +516,7 @@ export const cancelInput = z.object({ reason: z.string().trim().max(300, "Reason
  * Add `delta` to a product's stock inside the transaction. A decrease only matches while the stock is at least
  * that much, so the check and the change are one atomic database step (two OUTs at the same moment can't both pass).
  */
-async function moveStock(productId: ObjectId, delta: number, session: ClientSession, what: "out" | "edit") {
+export async function moveStock(productId: ObjectId, delta: number, session: ClientSession, what: "out" | "edit") {
   const { products } = await cols();
   if (delta === 0) return;
   const r = await products.updateOne(
@@ -533,7 +534,7 @@ async function moveStock(productId: ObjectId, delta: number, session: ClientSess
 }
 
 /** Run `fn` in one database transaction (retried by the driver on a write conflict). */
-async function inTransaction<T>(fn: (session: ClientSession) => Promise<T>): Promise<T> {
+export async function inTransaction<T>(fn: (session: ClientSession) => Promise<T>): Promise<T> {
   const session = (await getClient()).startSession();
   try {
     let out: T | undefined;
@@ -549,7 +550,7 @@ async function inTransaction<T>(fn: (session: ClientSession) => Promise<T>): Pro
 const entryText = (m: Pick<StockMovement, "kind" | "direction" | "qty">) => `${movementLabel(m)} ${fmtQty(m.qty)}`;
 /** The vehicle in the activity log (never the driver's ID). */
 const vehicleChange = (d?: Dispatch): Record<string, { from: null; to: string }> => (d ? { Vehicle: { from: null, to: d.vehicleNo } } : {});
-const person = (a: Actor) => ({ id: a.id, email: a.email, name: a.name ?? null });
+export const person = (a: Actor) => ({ id: a.id, email: a.email, name: a.name ?? null });
 
 /** Record IN, OUT or REJECTED for one product: the entry and the new stock are saved together. */
 export async function recordMovement(input: z.infer<typeof movementInput>, actor: Actor) {
@@ -636,6 +637,7 @@ export async function updateMovement(id: string, patch: z.infer<typeof movementP
     if (!m) throw notFound("Stock movement");
     if (m.voided) throw new ApiError(409, "This entry was cancelled, so it can't be changed.");
     if (m.kind === "rejected") throw new ApiError(400, "A rejection can't be edited. Cancel it and record it again.");
+    if (m.order) throw new ApiError(400, `This OUT belongs to ${m.order.orderNo}. Cancel it and send the right quantity again.`);
     before = m;
     const kind = patch.kind ?? m.kind;
     const qty = patch.qty !== undefined ? roundQty(patch.qty) : m.qty;
@@ -675,6 +677,13 @@ export async function cancelMovement(id: string, input: z.infer<typeof cancelInp
   const { movements } = await cols();
   const _id = oid(id, "Stock entry");
   const reason = input.reason || null;
+  // An OUT made from an order: the order gets its due back, and both stones of a pair are cancelled together.
+  const linked = await movements.findOne({ _id }, { projection: { order: 1, voided: 1 } });
+  if (linked?.order && !linked.voided) {
+    const { undoDispatch } = await import("./order-dispatch");
+    await undoDispatch(linked.order.id, linked.order.dispatchId, linked.order.itemId, actor, reason);
+    return;
+  }
   let done: StockMovement | null = null;
   await inTransaction(async (session) => {
     const m = await movements.findOne({ _id }, { session });
@@ -727,7 +736,7 @@ function movementFilter(q: MovementQuery): Filter<StockMovement> {
     const rx = { $regex: looseRx(q.q.trim()), $options: "i" };
     const text = { $regex: q.q.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
     const plate = cleanVehicle(q.q);
-    f.$or = [{ productName: rx }, { productCode: rx }, { "dispatch.sentTo": text }, ...(plate.length >= 4 ? [{ "dispatch.vehicleNo": { $regex: plate } }] : [])];
+    f.$or = [{ productName: rx }, { productCode: rx }, { "dispatch.sentTo": text }, { "order.orderNo": text }, ...(plate.length >= 4 ? [{ "dispatch.vehicleNo": { $regex: plate } }] : [])];
   }
   return f;
 }

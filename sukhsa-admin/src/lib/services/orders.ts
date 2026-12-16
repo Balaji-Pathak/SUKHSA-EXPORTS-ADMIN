@@ -10,6 +10,7 @@ import { CHOICE_FIELDS, GLASS_OPTIONS, MAX_PRODUCTS, MAX_SPARES, NA, NA_FIELDS, 
 import { logChange } from "./audit";
 import { checkAgainstModel } from "./product-models";
 import { notifyRoles } from "./notifications";
+import { itemSent, productName } from "@/lib/orders/order-stats";
 import { STONE_ORDERS } from "@/lib/orders/stone";
 import { stoneItems, stoneOrderInput, type StoneOrderInput } from "./stone-orders";
 
@@ -77,7 +78,7 @@ type MachineOrderInput = z.infer<typeof machineOrderInput>;
 export type OrderInput = MachineOrderInput | StoneOrderInput;
 export const orderInput = (STONE_ORDERS ? stoneOrderInput : machineOrderInput) as unknown as z.ZodType<OrderInput>;
 
-type BuiltItem = Omit<OrderItem, "id" | "delivered" | "deliveredAt" | "deliveredBy">;
+type BuiltItem = Omit<OrderItem, "id" | "sent" | "delivered" | "deliveredAt" | "deliveredBy">;
 /**
  * The order's products ready to save (without id and delivery status). Stones: read from the inventory.
  * Machines: products picked from a saved model must match it (and keep its code).
@@ -116,7 +117,7 @@ async function nextOrderNo() {
   return `ORD-${String(r?.seq ?? 1).padStart(4, "0")}`;
 }
 
-const nextDelivery = (items: OrderItem[]) => items.filter((i) => !i.delivered).map((i) => i.expectedDelivery).sort()[0] ?? null;
+export const nextDelivery = (items: OrderItem[]) => items.filter((i) => !i.delivered).map((i) => i.expectedDelivery).sort()[0] ?? null;
 
 /** Hash of the sender's IP (with the app secret), only to limit spam on the public link. */
 export const hashIp = (ip: string) => createHash("sha256").update(`${process.env.AUTH_SECRET ?? ""}:${ip}`).digest("hex").slice(0, 32);
@@ -179,7 +180,13 @@ function oid(id: string) {
   return new ObjectId(id);
 }
 
-/** Mark one product delivered (or not delivered again). */
+/** Saved only if nobody changed the order since it was read (a dispatch or another edit). */
+const CHANGED = "This order was changed by someone else just now. Reload and try again.";
+
+/**
+ * Mark one product delivered (or not delivered again). Partly sent: this closes its due (the rest won't be sent), and
+ * undoing it opens the due again. A product that was sent in full is undone from its dispatch, so the stock comes back too.
+ */
 export async function setDelivered(orderId: string, itemId: string, delivered: boolean, actor: Actor) {
   const c = await col();
   const o = await c.findOne({ _id: oid(orderId) });
@@ -187,14 +194,17 @@ export async function setDelivered(orderId: string, itemId: string, delivered: b
   const item = o.items.find((i) => i.id === itemId);
   if (!item) throw notFound("Product");
   if (item.delivered === delivered) return o;
+  const sent = itemSent(item);
+  if (!delivered && sent >= item.quantity) throw new ApiError(409, "This product was sent in full. Undo its dispatch on this page instead.");
   const items = o.items.map((i) => (i.id === itemId ? { ...i, delivered, deliveredAt: delivered ? new Date() : null, deliveredBy: delivered ? actor.email : null } : i));
-  await c.updateOne({ _id: o._id }, { $set: { items, nextDelivery: nextDelivery(items), updatedAt: new Date() } });
+  const r = await c.updateOne({ _id: o._id, updatedAt: o.updatedAt }, { $set: { items, nextDelivery: nextDelivery(items), updatedAt: new Date() } });
+  if (!r.matchedCount) throw new ApiError(409, CHANGED);
   const n = o.items.indexOf(item) + 1;
   await logChange(actor, {
-    action: delivered ? "order.delivered" : "order.undelivered",
+    action: delivered ? (sent ? "order.due_closed" : "order.delivered") : "order.undelivered",
     entity: "order",
     entityId: o.orderNo,
-    changes: { [`product ${n} (${item.productName ?? item.size}, ${item.quantity} pcs)`]: { from: delivered ? "pending" : "delivered", to: delivered ? "delivered" : "pending" } },
+    changes: { [`product ${n} (${item.productName ?? item.size}, ${item.quantity} pcs)`]: sent ? { from: delivered ? `${item.quantity - sent} due` : "closed", to: delivered ? "closed" : `${item.quantity - sent} due` } : { from: delivered ? "pending" : "delivered", to: delivered ? "delivered" : "pending" } },
   });
   return { ...o, items };
 }
@@ -228,12 +238,25 @@ export async function updateOrder(orderId: string, input: OrderInput, itemIds: (
     if (p.expectedDelivery < today && p.expectedDelivery !== old?.expectedDelivery)
       throw new ApiError(400, `Product ${i + 1}: the expected delivery date can't be in the past`, [{ field: `items.${i}.expectedDelivery`, message: "Can't be in the past" }]);
   });
+  // Goods already sent stay on the order: their product can't be removed, swapped, or cut below what went out.
+  for (const x of o.items) if (itemSent(x) && !seen.has(x.id)) throw new ApiError(400, `${productName(x)}: ${itemSent(x)} already sent, so it can't be removed from the order`);
   const items: OrderItem[] = (await buildItems(input, before)).map((p, i) => {
     const old = before[i];
+    const sent = old ? itemSent(old) : 0;
+    if (old && sent) {
+      if (p.quantity < sent) throw new ApiError(400, `Product ${i + 1}: ${sent} already sent, so the quantity can't be less than ${sent}`, [{ field: `items.${i}.quantity`, message: `At least ${sent}` }]);
+      if ((p.productId ?? null) !== (old.productId ?? null) || (p.pairProductId ?? null) !== (old.pairProductId ?? null)) throw new ApiError(400, `Product ${i + 1}: ${sent} already sent, so it can't be changed to another product`);
+      if (p.quantity !== old.quantity) {
+        // A new quantity decides again: all of it sent = delivered, otherwise the rest is due
+        const full = sent >= p.quantity;
+        return { ...p, id: old.id, sent, delivered: full, deliveredAt: full ? (old.deliveredAt ?? new Date()) : null, deliveredBy: full ? (old.deliveredBy ?? actor.email) : null };
+      }
+    }
     return {
       ...p,
       id: old?.id ?? randomBytes(4).toString("hex"),
       // delivery status stays as it was
+      ...(sent ? { sent } : {}),
       delivered: old?.delivered ?? false,
       deliveredAt: old?.deliveredAt ?? null,
       ...(old?.deliveredBy ? { deliveredBy: old.deliveredBy } : {}),
@@ -260,7 +283,8 @@ export async function updateOrder(orderId: string, input: OrderInput, itemIds: (
   if (!Object.keys(changes).length) return o;
 
   const set = { address: input.address, email: input.email, items, nextDelivery: nextDelivery(items), updatedAt: new Date() };
-  await c.updateOne({ _id: o._id }, { $set: set });
+  const r = await c.updateOne({ _id: o._id, updatedAt: o.updatedAt }, { $set: set });
+  if (!r.matchedCount) throw new ApiError(409, CHANGED);
   await logChange(actor, { action: "order.update", entity: "order", entityId: o.orderNo, changes });
   return { ...o, ...set };
 }
@@ -271,6 +295,7 @@ export async function deleteOrder(orderId: string, actor: Actor) {
   const c = await col();
   const o = await c.findOne({ _id: oid(orderId) });
   if (!o) throw notFound("Order");
+  if (o.items.some((i) => itemSent(i))) throw new ApiError(409, "Goods of this order were already sent. Undo its dispatches first, so the stock comes back.");
   await c.deleteOne({ _id: o._id });
   await logChange(actor, {
     action: "order.delete",
@@ -283,14 +308,15 @@ export async function deleteOrder(orderId: string, actor: Actor) {
 
 export interface OrderFilter {
   q?: string;
-  /** "open" = has products not yet delivered; "done" = everything delivered */
-  status?: "open" | "done";
+  /** "open" = has products not yet delivered; "due" = partly sent, the rest still due; "done" = everything delivered */
+  status?: "open" | "due" | "done";
 }
 
 /** Orders, newest first. */
 export async function listOrders(f: OrderFilter = {}) {
   const q: Record<string, unknown> = {};
-  if (f.status === "open") q.nextDelivery = { $ne: null };
+  if (f.status === "open" || f.status === "due") q.nextDelivery = { $ne: null };
+  if (f.status === "due") q["items.sent"] = { $gt: 0 };
   if (f.status === "done") q.nextDelivery = null;
   if (f.q?.trim()) {
     const rx = new RegExp(f.q.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
@@ -303,7 +329,7 @@ export async function listOrders(f: OrderFilter = {}) {
 /** Every order, with only what the overview cards and lists need (no search, no limit). */
 export async function orderFigures() {
   return (await col())
-    .find({}, { projection: { orderNo: 1, address: 1, nextDelivery: 1, createdAt: 1, "items.quantity": 1, "items.delivered": 1, "items.deliveredAt": 1, "items.expectedDelivery": 1, "items.modelCode": 1, "items.size": 1, "items.plate": 1, "items.variant": 1, "items.productName": 1 } })
+    .find({}, { projection: { orderNo: 1, address: 1, nextDelivery: 1, createdAt: 1, "items.quantity": 1, "items.sent": 1, "items.delivered": 1, "items.deliveredAt": 1, "items.expectedDelivery": 1, "items.modelCode": 1, "items.size": 1, "items.plate": 1, "items.variant": 1, "items.productName": 1 } })
     .toArray();
 }
 
@@ -326,6 +352,7 @@ export function orderView(o: Order) {
     createdAt: o.createdAt.toISOString(),
     nextDelivery: o.nextDelivery,
     items: o.items.map((i) => ({ ...i, deliveredAt: i.deliveredAt ? i.deliveredAt.toISOString() : null })),
+    dispatches: (o.dispatches ?? []).map((d) => ({ id: d.id, at: d.at.toISOString(), by: d.by.name || d.by.email, dispatch: d.dispatch, lines: d.lines.map((l) => ({ itemId: l.itemId, name: l.name, qty: l.qty, undone: !!l.undone })) })),
   };
 }
 export type OrderView = ReturnType<typeof orderView>;

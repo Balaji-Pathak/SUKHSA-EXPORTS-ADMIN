@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 /** All orders, newest first, one card each. Clicking an order opens its details. (Header, cards and tabs: ../(tabs)/layout.tsx) */
 export default async function OrdersPage({ searchParams }: { searchParams: Promise<{ q?: string; status?: string }> }) {
   const sp = await searchParams;
-  const status = sp.status === "done" ? "done" : sp.status === "all" ? undefined : "open";
+  const status = sp.status === "done" ? "done" : sp.status === "due" ? "due" : sp.status === "all" ? undefined : "open";
   const orders = await listOrders({ q: sp.q, status });
   const today = todayIST();
   const href = (s: string) => `/orders?${new URLSearchParams(Object.entries({ q: sp.q, status: s }).filter(([, v]) => v) as [string, string][])}`;
@@ -31,6 +31,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-ink-faint">{orders.length} order{orders.length === 1 ? "" : "s"}</span>
           <Link href={href("open")} className={chip(status === "open")}>Open</Link>
+          <Link href={href("due")} className={chip(status === "due")}>Due</Link>
           <Link href={href("done")} className={chip(status === "done")}>Delivered</Link>
           <Link href={href("all")} className={chip(sp.status === "all")}>All</Link>
         </div>
@@ -38,8 +39,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
 
       {orders.length === 0 ? (
         <Card>
-          <EmptyState icon={Package} title={sp.q ? "No orders match the search" : status === "open" ? "No open orders" : "No orders yet"}>
-            Send vendors the order form link (Copy vendor link), or enter an order with New order.
+          <EmptyState icon={Package} title={sp.q ? "No orders match the search" : status === "open" ? "No open orders" : status === "due" ? "No due orders" : "No orders yet"}>
+            {status === "due" ? "An order shows here when part of it was sent and the rest is still to go." : "Send vendors the order form link (Copy vendor link), or enter an order with New order."}
           </EmptyState>
         </Card>
       ) : (

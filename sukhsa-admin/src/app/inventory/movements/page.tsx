@@ -110,7 +110,7 @@ export default async function MovementsPage({ searchParams }: { searchParams: Pr
             {sp.productId && <input type="hidden" name="productId" value={sp.productId} />}
             {from && <input type="hidden" name="from" value={from} />}
             {to && <input type="hidden" name="to" value={to} />}
-            <input name="q" defaultValue={sp.q} placeholder="Search product, vehicle or party" className={`${field.input} pl-9`} />
+            <input name="q" defaultValue={sp.q} placeholder="Search product, vehicle, party or order" className={`${field.input} pl-9`} />
           </form>
           <div className="flex flex-wrap items-center gap-1.5">
             {sp.productId && (
@@ -157,7 +157,7 @@ export default async function MovementsPage({ searchParams }: { searchParams: Pr
                     </td>
                     <td className={table.td}>
                       <EntryBadge m={m} />
-                      <DispatchNote d={m.dispatch} />
+                      <DispatchNote d={m.dispatch} orderNo={m.orderNo} />
                       {(m.cancelled || m.reason) && (
                         <div className="mt-0.5 max-w-56 truncate text-xs text-ink-faint" title={m.cancelled ? `Cancelled ${when(m.cancelled.at)} by ${m.cancelled.by}${m.cancelled.reason ? `: ${m.cancelled.reason}` : ""}` : (m.remarks ?? undefined)}>
                           {m.cancelled ? `by ${m.cancelled.by}${m.cancelled.reason ? `: ${m.cancelled.reason}` : ""}` : m.reason}

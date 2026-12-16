@@ -22,15 +22,17 @@ async function copy(text: string, done: string) {
 }
 
 /** Mark one product delivered, or back to pending. */
-export function DeliveredToggle({ orderId, itemId, delivered, label }: { orderId: string; itemId: string; delivered: boolean; label: string }) {
+export function DeliveredToggle({ orderId, itemId, delivered, label, due = 0, closed = 0 }: { orderId: string; itemId: string; delivered: boolean; label: string; /** partly sent: pieces still to send (the button closes them) */ due?: number; /** pieces closed without sending */ closed?: number }) {
   const router = useRouter();
   const [pending, run] = useTransition();
   const toggle = async () => {
-    if (delivered && !(await confirmDialog({ title: "Mark as not delivered?", message: `${label} goes back to pending.`, confirmLabel: "Mark not delivered" }))) return;
+    if (due && !(await confirmDialog({ title: `Close ${due} due?`, message: `${label}: the remaining ${due} won't be sent, and the product is marked fully delivered. You can open the due again later.`, confirmLabel: "Close due" }))) return;
+    if (closed && !(await confirmDialog({ title: "Open the due again?", message: `${label}: ${closed} go back to due.`, confirmLabel: "Open due" }))) return;
+    if (delivered && !closed && !(await confirmDialog({ title: "Mark as not delivered?", message: `${label} goes back to pending.`, confirmLabel: "Mark not delivered" }))) return;
     run(async () => {
       try {
         await api(`/api/v1/orders/${orderId}/items/${itemId}`, { method: "PATCH", body: { delivered: !delivered } });
-        toast(delivered ? `${label}: back to pending` : `${label}: delivered`);
+        toast(closed ? `${label}: ${closed} due again` : delivered ? `${label}: back to pending` : due ? `${label}: due closed, fully delivered` : `${label}: delivered`);
         router.refresh();
       } catch (e) {
         toast((e as Error).message, "error");
@@ -38,12 +40,35 @@ export function DeliveredToggle({ orderId, itemId, delivered, label }: { orderId
     });
   };
   return delivered ? (
-    <button type="button" disabled={pending} onClick={() => void toggle()} className={`${btn.ghost} whitespace-nowrap`} title="Mark as not delivered">
-      <Undo2 className="size-3.5" /> Undo
+    <button type="button" disabled={pending} onClick={() => void toggle()} className={`${btn.ghost} whitespace-nowrap`} title={closed ? "Open the due again" : "Mark as not delivered"}>
+      <Undo2 className="size-3.5" /> {closed ? "Open due" : "Undo"}
     </button>
   ) : (
     <button type="button" disabled={pending} onClick={() => void toggle()} className={`${btn.secondary} whitespace-nowrap px-3 py-1.5 text-xs`}>
-      <Check className="size-3.5" /> Delivered
+      <Check className="size-3.5" /> {due ? "Close due" : "Delivered"}
+    </button>
+  );
+}
+
+/** Undo a send recorded by mistake: the quantities go back to due and the stock goes back up. */
+export function UndoDispatchButton({ orderId, dispatchId, vehicleNo }: { orderId: string; dispatchId: string; vehicleNo: string }) {
+  const router = useRouter();
+  const [pending, run] = useTransition();
+  const undo = async () => {
+    if (!(await confirmDialog({ title: "Undo this dispatch?", message: `Everything sent in ${vehicleNo} goes back to due, and its stock goes back up. Use this only for a wrong entry.`, tone: "danger", confirmLabel: "Undo dispatch" }))) return;
+    run(async () => {
+      try {
+        await api(`/api/v1/orders/${orderId}/dispatch/${dispatchId}`, { method: "DELETE" });
+        toast("Dispatch undone");
+        router.refresh();
+      } catch (e) {
+        toast((e as Error).message, "error");
+      }
+    });
+  };
+  return (
+    <button type="button" disabled={pending} onClick={() => void undo()} className={`${btn.ghost} whitespace-nowrap`}>
+      <Undo2 className="size-3.5" /> {pending ? "Undoing…" : "Undo"}
     </button>
   );
 }

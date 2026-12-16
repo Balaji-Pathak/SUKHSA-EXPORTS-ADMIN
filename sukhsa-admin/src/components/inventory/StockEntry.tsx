@@ -352,6 +352,8 @@ export interface MovementRow {
   direction?: StockDirection | null;
   cancelled?: unknown;
   qty: number;
+  /** OUT made from an order: cancelled as a whole line, never edited */
+  orderNo?: string | null;
 }
 
 /**
@@ -390,7 +392,7 @@ export function MovementActions({ movement: m, stockNow, canManage = false }: { 
 
   return (
     <span className="inline-flex items-center gap-1">
-      {!rejected && (
+      {!rejected && !m.orderNo && (
         <button
           type="button"
           className={btn.ghost}
@@ -417,7 +419,7 @@ export function MovementActions({ movement: m, stockNow, canManage = false }: { 
           }
           const yes = await confirmDialog({
             title: "Cancel this entry?",
-            message: `${movementLabel(m)} ${fmtQty(m.qty)} · ${m.productName}.${base !== null ? ` Available stock becomes ${fmtQty(base)}.` : ""} It stays in the history, marked cancelled.`,
+            message: `${movementLabel(m)} ${fmtQty(m.qty)} · ${m.productName}.${base !== null ? ` Available stock becomes ${fmtQty(base)}.` : ""} It stays in the history, marked cancelled.${m.orderNo ? ` The quantity goes back to due on ${m.orderNo} (for a Fix + Runner pair, both stones are cancelled).` : ""}`,
             confirmLabel: "Cancel entry",
             cancelLabel: "Keep it",
             tone: "danger",

@@ -4,10 +4,10 @@ import { createOrder, listOrders, orderInput, orderView } from "@/lib/services/o
 
 export const dynamic = "force-dynamic";
 
-/** GET /api/v1/orders?q=&status=open|done  (CEO, Admin, Supervisor) */
+/** GET /api/v1/orders?q=&status=open|due|done  (CEO, Admin, Supervisor) */
 export const GET = withAuth(ORDER_ROLES, async (req) => {
   const p = searchParams(req);
-  const orders = await listOrders({ q: p.q, status: p.status === "open" || p.status === "done" ? p.status : undefined });
+  const orders = await listOrders({ q: p.q, status: p.status === "open" || p.status === "due" || p.status === "done" ? p.status : undefined });
   return { orders: orders.map(orderView) };
 });
 

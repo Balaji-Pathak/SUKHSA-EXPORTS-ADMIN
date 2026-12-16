@@ -1,6 +1,6 @@
 import "server-only";
 import { currentMonthIST, monthLabel, shiftDate, todayIST } from "@/lib/dates";
-import { orderStats, pendingPcs, productName } from "@/lib/orders/order-stats";
+import { itemClosed, itemLeft, orderStats, pendingPcs, productName } from "@/lib/orders/order-stats";
 import { progressOf } from "@/lib/work-progress";
 import { orderFigures } from "./orders";
 import { listModels } from "./product-models";
@@ -34,7 +34,7 @@ export async function businessOverview() {
   const deliveredThisMonth = orders.flatMap((o) => o.items).filter((i) => i.delivered && i.deliveredAt && monthOf(i.deliveredAt) === month);
   const receivedThisMonth = orders.filter((o) => monthOf(o.createdAt) === month);
   const nextDeliveries = open
-    .flatMap((o) => o.items.filter((i) => !i.delivered).map((i) => ({ orderNo: o.orderNo, address: o.address, product: productName(i), quantity: i.quantity, expectedDelivery: i.expectedDelivery })))
+    .flatMap((o) => o.items.filter((i) => !i.delivered).map((i) => ({ orderNo: o.orderNo, address: o.address, product: productName(i), quantity: itemLeft(i), expectedDelivery: i.expectedDelivery })))
     .sort((a, b) => a.expectedDelivery.localeCompare(b.expectedDelivery) || a.orderNo.localeCompare(b.orderNo))
     .slice(0, 6);
 
@@ -69,7 +69,7 @@ export async function businessOverview() {
       stats: orderStats(orders, today),
       open: open.length,
       openPcs: pendingPcs(open),
-      deliveredThisMonth: { products: deliveredThisMonth.length, pcs: deliveredThisMonth.reduce((s, i) => s + i.quantity, 0) },
+      deliveredThisMonth: { products: deliveredThisMonth.length, pcs: deliveredThisMonth.reduce((s, i) => s + i.quantity - itemClosed(i), 0) },
       receivedThisMonth: { orders: receivedThisMonth.length, pcs: receivedThisMonth.reduce((s, o) => s + o.items.reduce((t, i) => t + i.quantity, 0), 0) },
       nextDeliveries,
     },
