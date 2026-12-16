@@ -82,6 +82,7 @@ export async function workbookToXlsx(wb: Workbook): Promise<Buffer> {
         }
       }
     });
+    for (const n of tab.notes ?? []) ws.getRow(first + n.row).getCell(n.col + 1).numFmt = `"₹"#,##0.00" ${n.text}"`;
     if (tab.rows.length) ws.autoFilter = { from: { row: header.number, column: 1 }, to: { row: header.number + tab.rows.length, column: ncol } };
   }
 

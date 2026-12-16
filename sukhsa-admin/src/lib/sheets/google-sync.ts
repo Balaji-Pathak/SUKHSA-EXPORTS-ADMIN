@@ -151,6 +151,14 @@ async function writeWorkbook(wb: Workbook, existingId: string | null | undefined
         });
       }
     });
+    for (const n of t.notes ?? [])
+      fmt.push({
+        repeatCell: {
+          range: { sheetId, startRowIndex: bodyStart + n.row, endRowIndex: bodyStart + n.row + 1, startColumnIndex: n.col, endColumnIndex: n.col + 1 },
+          cell: { userEnteredFormat: { numberFormat: { type: "NUMBER", pattern: `"₹"#,##0.00" ${n.text}"` } } },
+          fields: "userEnteredFormat.numberFormat",
+        },
+      });
     if (t.print === "a4") {
       // Google has no print settings in its API: sized so its default "Fit to width" on A4 portrait is one page.
       const height = Math.max(15, Math.min(24, Math.floor(950 / (end - bodyStart))));

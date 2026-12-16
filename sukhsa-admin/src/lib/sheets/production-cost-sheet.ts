@@ -10,97 +10,111 @@ import { parseDate, readGrids, text, type Grid } from "./import";
 import type { Cell, Column, SheetTab, Workbook } from "./layout";
 
 /**
- * Production cost sheet (Sarvottam). An entry takes as many rows as it has products or employees (whichever is more):
- * row 1 holds the first product and the first employee, row 2 the second of each, and so on. Every row of an entry
+ * Production cost sheet (Sarvottam). An entry takes as many rows as it has products or people (whichever is more):
+ * row 1 holds the first product and the first person, row 2 the second of each, and so on. Every row of an entry
  * has the same Entry number. The entry's totals are on its first row. The import reads the same layout back.
  *
- *   Entry | Date | Category | Product | Part | Quantity | Weight of one (kg) | Weight (kg) |
- *   Employee Code | Employee Name | Hours | Rate / hour (₹) | Cost (₹) |
- *   Total weight (kg) | Total cost (₹) | Cost per kg (₹) | Note
+ *   Entry | Entry date | Product name ("20 BT Red Pair") | Quantity | Weight (kg) | No. of products | Total weight (kg) |
+ *   Employee name | Hours | Cost (₹) | Total cost (₹) | Cost per kg (₹) | Note
  *
- * Import needs only: Entry, Date, Product ("18 BT Red"), Part (Fix / Runner / Pair), Quantity, Employee Code (or
- * Name), Hours. Weights, rates and costs are always worked out by the app.
+ * Theka work is listed under the employees: "Ramesh (from Theka)", no hours, and the cost "₹500.00 (from Theka)".
+ *
+ * Import needs only: Entry, Entry date, Product name with its part, Quantity, Employee name, Hours. Weights and costs
+ * are always worked out by the app. Older files (separate Part and Employee Code columns) still work.
  */
 
 export const COST_COLUMNS: Column[] = [
   { header: "Entry", kind: "int", width: 7 },
-  { header: "Date", kind: "text", width: 12 },
-  { header: "Category", kind: "text", width: 11 },
-  { header: "Product", kind: "text", width: 26 },
-  { header: "Part", kind: "text", width: 8 },
+  { header: "Entry date", kind: "text", width: 12 },
+  { header: "Product name", kind: "text", width: 28 },
   { header: "Quantity", kind: "qty", width: 10 },
-  { header: "Weight of one (kg)", kind: "qty", width: 12 },
   { header: "Weight (kg)", kind: "qty", width: 12 },
-  { header: "Employee Code", kind: "text", width: 13 },
-  { header: "Employee Name", kind: "text", width: 22 },
-  { header: "Hours", kind: "hours", width: 8 },
-  { header: "Rate / hour (₹)", kind: "rate", width: 12 },
-  { header: "Cost (₹)", kind: "money", width: 12 },
-  { header: "Theka work", kind: "text", width: 30 },
-  { header: "Theka cost (₹)", kind: "money", width: 12 },
   { header: "No. of products", kind: "qty", width: 12 },
   { header: "Total weight (kg)", kind: "qty", width: 13 },
-  { header: "Total cost (₹)", kind: "money", width: 13 },
+  { header: "Employee name", kind: "text", width: 30 },
+  { header: "Hours", kind: "hours", width: 8 },
+  { header: "Cost (₹)", kind: "money", width: 24 },
+  { header: "Total cost (₹)", kind: "money", width: 14 },
   { header: "Cost per kg (₹)", kind: "rate", width: 12 },
   { header: "Note", kind: "text", width: 24 },
 ];
+const COST_COL = COST_COLUMNS.findIndex((c) => c.header === "Cost (₹)");
+const FROM_THEKA = "(from Theka)";
+
+/** The part as written after the product name: "20 BT Red Fixed" / "… Runner" / "… Pair". Other products have none. */
+const PART_WORD: Record<Part, string> = { fix: " Fixed", runner: " Runner", pair: " Pair", piece: "" };
+
+/** Employees who share a name with someone else are written with their code, so the import knows who is meant. */
+async function sharedNames(): Promise<Set<string>> {
+  const people = await (await getDb()).collection<Employee>(COLLECTIONS.employees).find({}, { projection: { name: 1 } }).toArray();
+  const seen = new Set<string>();
+  const shared = new Set<string>();
+  for (const p of people) {
+    const k = labelKey(p.name);
+    if (seen.has(k)) shared.add(k);
+    seen.add(k);
+  }
+  return shared;
+}
 
 export async function productionCostWorkbook(month: string | null, template = false): Promise<Workbook> {
   assertEnabled();
   const entries = template || !month ? [] : (await listCosts({ month })).reverse(); // oldest first
+  const shared = entries.length ? await sharedNames() : new Set<string>();
+  const who = (p: { name: string; empCode: string }) => (shared.has(labelKey(p.name)) ? `${p.name} (${p.empCode})` : p.name);
   const rows: Cell[][] = [];
+  const notes: NonNullable<SheetTab["notes"]> = [];
   let kg = 0;
   let qty = 0;
   let cost = 0;
   let hours = 0;
   entries.forEach((e, n) => {
     const items = productionItems(e);
-    const lines = Math.max(items.length, e.workers.length, e.theka?.length ?? 0);
-    for (let j = 0; j < lines; j++) {
+    // One line per Theka person, with all their work on this entry added up
+    const theka = new Map<string, { name: string; cost: number }>();
+    for (const t of e.theka ?? []) theka.set(t.employeeId, { name: `${who(t)} ${FROM_THEKA}`, cost: r2((theka.get(t.employeeId)?.cost ?? 0) + t.amount) });
+    const people = [...e.workers.map((w) => ({ name: who(w), hours: w.hours as number | null, cost: w.cost, theka: false })), ...[...theka.values()].map((t) => ({ ...t, hours: null, theka: true }))];
+    const count = r2(items.reduce((s, i) => s + i.quantity, 0));
+    for (let j = 0; j < Math.max(items.length, people.length); j++) {
       const i = items[j];
-      const w = e.workers[j];
+      const p = people[j];
       const first = j === 0;
+      if (p?.theka) notes.push({ row: rows.length, col: COST_COL, text: FROM_THEKA });
       rows.push([
         n + 1,
         first ? e.date : "",
-        i?.category ?? "",
-        i?.label ?? "",
-        i ? PART_LABEL[i.part] : "",
+        i ? `${i.label}${PART_WORD[i.part]}` : "",
         i?.quantity ?? null,
-        i?.unitWeight ?? null,
         i?.totalWeight ?? null,
-        w?.empCode ?? "",
-        w?.name ?? "",
-        w?.hours ?? null,
-        w?.hourlyRate ?? null,
-        w?.cost ?? null,
-        e.theka?.[j] ? `${e.theka[j].name} · ${e.theka[j].operationName} ${e.theka[j].pieces} × ₹${e.theka[j].rate}` : "",
-        e.theka?.[j]?.amount ?? null,
-        first ? r2(items.reduce((s, i) => s + i.quantity, 0)) : null,
+        first ? count : null,
         first ? e.totalWeight : null,
+        p?.name ?? "",
+        p?.hours ?? null,
+        p?.cost ?? null,
         first ? e.totalCost : null,
         first ? e.costPerKg : null,
         first ? (e.note ?? "") : "",
       ]);
     }
     kg = r3(kg + e.totalWeight);
-    qty = r2(qty + items.reduce((s, i) => s + i.quantity, 0));
+    qty = r2(qty + count);
     cost = r2(cost + e.totalCost);
     hours = r2(hours + e.totalHours);
   });
   const title = template
     ? [
         `${COMPANY.name} · PRODUCTION COST (template)`,
-        "Every row of one entry has the same Entry number. Row 1: Date, the first Product (e.g. 18 BT Red), Part (Fix / Runner / Pair), Quantity, and the first Employee Code + Hours. More products or employees: next rows, same Entry number.",
-        "Weights, rates and costs are worked out by the app, so those columns can stay empty.",
+        "Every row of one entry has the same Entry number. Row 1: Entry date, the first Product name with its part (e.g. 20 BT Red Pair, Runner or Fixed), Quantity, and the first Employee name + Hours. More products or employees: next rows, same Entry number.",
+        "Weights and costs are worked out by the app, so those columns can stay empty.",
       ]
-    : [`${COMPANY.name} · PRODUCTION COST ${monthLabel(month!).toUpperCase()}`, "Weight = Quantity × Weight of one · Total weight = all products of the entry · Cost = Hours × Rate / hour · Total cost = employees' cost + Theka cost · Cost per kg = Total cost ÷ Total weight", `${entries.length} entries`];
+    : [`${COMPANY.name} · PRODUCTION COST ${monthLabel(month!).toUpperCase()}`, "Total weight = all products of the entry · Total cost = cost of all its employees and Theka work · Cost per kg = Total cost ÷ Total weight", `${entries.length} entries`];
   const tab: SheetTab = {
     name: template ? "Production cost" : `Production ${month}`,
     title,
     columns: COST_COLUMNS,
     rows,
-    footer: entries.length ? [{ cells: ["", "TOTAL", "", "", "", null, null, null, "", "", hours, null, null, "", null, qty, kg, cost, kg > 0 ? r2(cost / kg) : null, ""], style: "total" }] : [],
+    notes,
+    footer: entries.length ? [{ cells: ["", "TOTAL", "", null, null, qty, kg, "", hours, null, cost, kg > 0 ? r2(cost / kg) : null, ""], style: "total" }] : [],
   };
   return { title: tab.name, tabs: [tab] };
 }
@@ -110,13 +124,14 @@ export async function productionCostWorkbook(month: string | null, template = fa
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z]/g, "");
 const COLS = {
   entry: ["entry", "entryno", "sr", "srno"],
-  date: ["date", "productiondate"],
+  date: ["entrydate", "date", "productiondate"],
   product: ["product", "productname", "stone", "item"],
   part: ["part", "type", "fixrunnerpair"],
   quantity: ["quantity", "qty", "pieces", "pcs"],
   code: ["employeecode", "empcode", "employeeid", "code"],
   name: ["employeename", "employee", "name", "worker"],
   hours: ["hours", "hoursworked", "hrs", "workinghours"],
+  theka: ["thekawork"],
   note: ["note", "remarks", "remark"],
 } as const;
 type ColKey = keyof typeof COLS;
@@ -160,12 +175,12 @@ async function plan(buf: Buffer, file: string) {
       break;
     }
   }
-  if (!grid || !header) throw new ApiError(400, "No table found. The sheet needs the columns Product, Hours and Employee Code (or Employee Name). Download the template to see the layout.");
+  if (!grid || !header) throw new ApiError(400, "No table found. The sheet needs the columns Product name, Employee name and Hours. Download the template to see the layout.");
   const c = header.cols;
   const get = (r: unknown[], k: ColKey) => (c[k] >= 0 ? r[c[k]] : null);
 
   // Group sheet rows into entries: a new Entry number starts one (without an Entry column: a filled-in Date does).
-  type Draft = { row: number; entryNo: string; date: unknown; note: string; items: { row: number; product: string; part: string; quantity: unknown }[]; workers: { row: number; code: string; name: string; hours: unknown }[] };
+  type Draft = { row: number; entryNo: string; date: unknown; note: string; theka: boolean; items: { row: number; product: string; part: string; quantity: unknown }[]; workers: { row: number; code: string; name: string; hours: unknown }[] };
   const drafts: Draft[] = [];
   for (let i = header.index + 1; i < grid.rows.length; i++) {
     const r = grid.rows[i] ?? [];
@@ -178,12 +193,15 @@ async function plan(buf: Buffer, file: string) {
     if (!product && !code && !name) continue;
     const last = drafts[drafts.length - 1];
     const startsNew = !last || (entryNo ? entryNo !== last.entryNo : !!text(dateCell));
-    if (startsNew) drafts.push({ row: i + 1, entryNo, date: dateCell, note: text(get(r, "note")), items: [], workers: [] });
+    if (startsNew) drafts.push({ row: i + 1, entryNo, date: dateCell, note: text(get(r, "note")), theka: false, items: [], workers: [] });
     const d = drafts[drafts.length - 1]!;
     if (!text(d.date) && text(dateCell)) d.date = dateCell;
     if (!d.note && text(get(r, "note"))) d.note = text(get(r, "note"));
     if (product) d.items.push({ row: i + 1, product, part: text(get(r, "part")), quantity: get(r, "quantity") });
-    if (code || name) d.workers.push({ row: i + 1, code, name, hours: get(r, "hours") });
+    // Theka work is added on the page from the Theka list, never typed in a sheet
+    const fromTheka = /\(from theka\)/i.test(name);
+    if (fromTheka || text(get(r, "theka"))) d.theka = true;
+    if ((code || name) && !fromTheka) d.workers.push({ row: i + 1, code, name, hours: get(r, "hours") });
   }
 
   const [catalog, people, existing] = await Promise.all([
@@ -196,6 +214,8 @@ async function plan(buf: Buffer, file: string) {
   const byCode = new Map(people.map((p) => [p.empCode.toUpperCase(), p]));
   const byName = new Map<string, typeof people>();
   for (const p of people) byName.set(labelKey(p.name), [...(byName.get(labelKey(p.name)) ?? []), p]);
+  // Names as they were when an entry was saved (the employee can be renamed later)
+  const oldName = new Map(existing.flatMap((e) => e.workers.map((w) => [labelKey(w.name), w.employeeId] as const)));
   // What is already saved, to skip entries imported before (export → import changes nothing)
   const saved = new Set(existing.map((e) => costView(e)).map((v) => costSignature(v.date, v.items, v.workers)));
   const seen = new Set<string>();
@@ -211,13 +231,15 @@ async function plan(buf: Buffer, file: string) {
     const items: CostInput["items"] = [];
     for (const it of d.items) {
       const quantity = toNum(it.quantity);
-      const groups = byLabel.get(labelKey(it.product)) ?? [];
+      // "20 BT Red Pair" = the stone and its part; with a Part column the name is only the stone
+      const named = byLabel.has(labelKey(it.product)) ? null : /^(.*\S)\s+(fixed|fix|runner|pair)$/i.exec(it.product);
+      const groups = byLabel.get(labelKey(named ? named[1]! : it.product)) ?? [];
       const g = groups.length === 1 ? groups[0]! : null;
-      const part = g?.piece ? "piece" : PART_BY_TEXT[norm(it.part)];
+      const part = g?.piece ? "piece" : PART_BY_TEXT[norm(named ? named[2]! : it.part)];
       out.products.push({ product: g?.label ?? it.product, part: part ? PART_LABEL[part] : it.part, quantity: quantity !== null && Number.isFinite(quantity) ? quantity : 0 });
-      if (!groups.length) problems.push(`Row ${it.row}: product "${it.product}" not found. Write it like the list, e.g. 18 BT Red`);
+      if (!groups.length) problems.push(`Row ${it.row}: product "${it.product}" not found. Write it like the list, e.g. 18 BT Red Pair`);
       else if (!g) problems.push(`Row ${it.row}: "${it.product}" is in more than one category`);
-      else if (!part || !PARTS.includes(part)) problems.push(`Row ${it.row}: part "${it.part || "(empty)"}". Write Fix, Runner or Pair`);
+      else if (!part || !PARTS.includes(part)) problems.push(`Row ${it.row}: write Fixed, Runner or Pair after "${it.product}"`);
       else if (quantity === null || !Number.isFinite(quantity) || quantity <= 0) problems.push(`Row ${it.row}: enter the quantity of ${g.label}`);
       else items.push({ product: g.key, part, quantity: Math.round(quantity * 100) / 100 });
     }
@@ -225,31 +247,37 @@ async function plan(buf: Buffer, file: string) {
     const ws: { employeeId: string; hours: number }[] = [];
     for (const w of d.workers) {
       const hours = toNum(w.hours);
-      const found = w.code ? byCode.get(w.code.toUpperCase()) : undefined;
+      // "Ramesh (EMP-012)": the code is written when two employees share the name
+      const code = w.code || (/\(([^()]+)\)\s*$/.exec(w.name)?.[1]?.trim() ?? "");
+      const found = code ? byCode.get(code.toUpperCase()) : undefined;
       const named = !found && w.name ? byName.get(labelKey(w.name)) : undefined;
-      const p = found ?? (named?.length === 1 ? named[0] : undefined);
+      const p = found ?? (named?.length === 1 ? named[0] : named ? undefined : people.find((x) => x._id === oldName.get(labelKey(w.name))));
       out.workers.push({ code: p?.empCode ?? w.code, name: p?.name ?? w.name, hours: hours ?? 0 });
-      if (!p) problems.push(`Row ${w.row}: employee "${w.code || w.name}" not found${named && named.length > 1 ? " (two employees have this name: use the Employee Code)" : ""}`);
+      if (!p) problems.push(`Row ${w.row}: employee "${w.code || w.name}" not found${named && named.length > 1 ? ` (two employees have this name: write the code after it, e.g. ${w.name} (${named[0]!.empCode}))` : ""}`);
       else if (hours === null || !Number.isFinite(hours) || hours <= 0) problems.push(`Row ${w.row}: enter the hours ${p.name} worked`);
       else ws.push({ employeeId: p._id, hours: Math.round(hours * 100) / 100 });
     }
 
     if (!date) problems.unshift("Date is missing or not a date");
     if (!d.items.length) problems.push("No product for this entry");
-    if (!d.workers.length) problems.push("No employee and hours for this entry");
+    if (!d.workers.length && !d.theka) problems.push("No employee and hours for this entry");
     if (problems.length) {
       out.message = problems[0];
+      continue;
+    }
+    const key = costSignature(date, items, ws);
+    if (saved.has(key)) {
+      out.status = "saved";
+      out.message = "Already saved";
+      continue;
+    }
+    if (d.theka) {
+      out.message = "Has Theka work, which can't come from a sheet. Add this entry on the page with “Add from Theka work”";
       continue;
     }
     const parsed = costInput.safeParse({ date, items, workers: ws, note: d.note || null });
     if (!parsed.success) {
       out.message = parsed.error.issues[0]?.message ?? "Check this entry";
-      continue;
-    }
-    const key = costSignature(date, parsed.data.items, parsed.data.workers);
-    if (saved.has(key)) {
-      out.status = "saved";
-      out.message = "Already saved";
       continue;
     }
     if (seen.has(key)) {

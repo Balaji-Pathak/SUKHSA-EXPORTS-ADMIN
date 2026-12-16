@@ -37,6 +37,8 @@ export interface SheetTab {
   rows: Cell[][];
   /** Total rows under the table, each with a style. */
   footer: { cells: Cell[]; style: "total" | "less" | "net" }[];
+  /** Words shown after the number in a money cell, e.g. "₹500.00 (from Theka)". The cell stays a number, so sums work. `row` / `col` count from 0 in `rows`. */
+  notes?: { row: number; col: number; text: string }[];
   /** "a4": laid out to print on one A4 portrait page */
   print?: "a4";
 }
@@ -500,11 +502,12 @@ export function tabToCsv(tab: SheetTab): string {
     const s = v === null || v === undefined ? "" : String(v);
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
+  const note = (row: number, col: number) => tab.notes?.find((n) => n.row === row && n.col === col)?.text;
   const lines = [
     ...tab.title.map((t) => esc(t)),
     "",
     tab.columns.map((c) => esc(c.header)).join(","),
-    ...tab.rows.map((r) => r.map(esc).join(",")),
+    ...tab.rows.map((r, ri) => r.map((v, ci) => esc(note(ri, ci) ? `${v} ${note(ri, ci)}` : v)).join(",")),
     ...tab.footer.map((f) => f.cells.map(esc).join(",")),
   ];
   return "﻿" + lines.join("\r\n");
