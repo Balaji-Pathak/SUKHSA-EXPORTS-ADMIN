@@ -100,9 +100,10 @@ export function buildSalarySlipPdf(s: SalarySlip, company: Company, logo?: PdfLo
     const lh = 18;
     doc.addImage(logo.data, "PNG", X + 5, y + 1.5, (lh * logo.width) / logo.height, lh, "company-logo", "FAST");
   }
-  text(company.name.toUpperCase(), MID - 25, END, y + 7.5, { bold: true, size: 17, align: "right", color: SLATE });
+  const headEnd = END - 5 + PAD; // the same 5 mm gap from the border as the logo
+  text(company.name.toUpperCase(), MID - 25, headEnd, y + 7.5, { bold: true, size: 17, align: "right", color: SLATE });
   const address = company.slip?.address?.length ? company.slip.address : ["-"];
-  address.slice(0, 2).forEach((line, i) => text(line, MID - 25, END, y + 13 + i * 5.2, { bold: true, size: 11.5, align: "right", color: SLATE }));
+  address.slice(0, 2).forEach((line, i) => text(line, MID - 25, headEnd, y + 13 + i * 5.2, { bold: true, size: 11.5, align: "right", color: SLATE }));
   y += headH;
   h(y, thick);
 
