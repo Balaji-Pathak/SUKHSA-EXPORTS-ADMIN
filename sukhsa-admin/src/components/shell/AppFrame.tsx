@@ -439,7 +439,7 @@ export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUs
             <Logo priority />
             {/* The CEO works in both companies' panels: always show which one this is. */}
             {user.role === "super_admin" && (
-              <span className="hidden rounded-full border border-brand/30 bg-brand-soft px-2.5 py-0.5 text-xs font-bold text-brand sm:inline">{COMPANY.name}</span>
+              <span className="hidden rounded-full border border-brand/30 bg-brand-soft px-2.5 py-0.5 text-xs font-bold text-brand sm:inline">{COMPANY.badge ?? COMPANY.name}</span>
             )}
           </div>
           <div className="flex items-center gap-2.5">

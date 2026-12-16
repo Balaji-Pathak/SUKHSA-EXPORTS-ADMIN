@@ -17,6 +17,8 @@ export interface Company {
   name: string;
   /** Short name for file names: "Sukhsa" */
   shortName: string;
+  /** Shorter name for the top-bar badge; not set = the full name */
+  badge?: string;
   /** Employee category names, as on the company's own sheets */
   category: { permanent: string; temporary: string };
   /** This deployment's address, without https:// */
@@ -50,10 +52,12 @@ export const COMPANIES: Record<CompanyId, Company> = {
   },
   sarvottam: {
     id: "sarvottam",
-    name: "Sarvottam",
+    name: "Sarvottam Emery Stones",
     shortName: "Sarvottam",
+    badge: "Sarvottam",
     category: { permanent: "Sarvottam Permanent", temporary: "Sarvottam Temporary" },
     domain: "ses-admin.sukhsa.in",
+    slip: { address: ["Near Biyani Petrol Pump, Kuchaman Road", "Nawa City, Rajasthan"] },
     productSizeWeight: true,
     stoneOrders: true,
     productionCost: true,

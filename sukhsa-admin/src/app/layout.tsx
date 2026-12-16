@@ -3,10 +3,15 @@ import type { ReactNode } from "react";
 import "./globals.css";
 import { DialogHost } from "@/components/ui/dialogs";
 import { COMPANY } from "@/lib/company";
+import { BRAND } from "@/lib/brand";
 
 export const metadata: Metadata = {
   title: `${COMPANY.name} · Admin Panel`,
   description: `Central Admin & ERP for ${COMPANY.name}`,
+  icons: {
+    icon: { url: BRAND.icon.src, type: "image/png", sizes: "64x64" },
+    apple: { url: BRAND.appleIcon.src, sizes: "180x180" },
+  },
 };
 
 /**

@@ -1,14 +1,12 @@
 import type { PdfLogo } from "@/lib/orders/order-pdf";
-import { COMPANY } from "@/lib/company";
-import sukhsaLogo from "@/assets/brand/sukhsa-logo.png";
+import { BRAND } from "@/lib/brand";
 
-/** The logo for PDFs (orders, salary slips): Sukhsa's logo on Sukhsa's site; other companies have none yet (their name is printed). */
+/** The company's logo for PDFs (orders, salary slips). */
 export async function pdfLogo(): Promise<PdfLogo | null> {
-  if (COMPANY.id !== "sukhsa") return null;
   try {
-    const res = await fetch(sukhsaLogo.src);
+    const res = await fetch(BRAND.logo.src);
     if (!res.ok) return null;
-    return { data: new Uint8Array(await res.arrayBuffer()), width: sukhsaLogo.width, height: sukhsaLogo.height };
+    return { data: new Uint8Array(await res.arrayBuffer()), width: BRAND.logo.width, height: BRAND.logo.height };
   } catch {
     return null; // no logo is better than no PDF
   }
