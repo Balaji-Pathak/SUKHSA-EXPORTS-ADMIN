@@ -10,6 +10,7 @@ import { confirmDialog, toast } from "@/components/ui/dialogs";
 import type { netPayroll } from "@/lib/payroll-summary";
 import { openSheetHref } from "@/lib/sheet-link";
 import { COMPANY } from "@/lib/company";
+import { monthLabel } from "@/lib/dates";
 
 type Kind = "attendance-permanent" | "attendance-temporary" | "payroll";
 type SyncKind = Kind | "payroll-summary" | "theka" | "production-cost";
@@ -25,7 +26,16 @@ async function sheetsApi<T>(body: unknown): Promise<T> {
   return data as T;
 }
 
-/** Create / update a month sheet in Google, and open it. */
+const SHEET_NAME: Record<SyncKind, string> = {
+  "attendance-permanent": `${COMPANY.category.permanent} attendance`,
+  "attendance-temporary": `${COMPANY.category.temporary} attendance`,
+  payroll: "payroll",
+  "payroll-summary": "summarized payroll",
+  theka: "Theka",
+  "production-cost": "production",
+};
+
+/** Create / update a month sheet in Google (a pop-up says when it is done), and a button to open it. */
 function GoogleButtons({ kind, month, link, connected, busy, setBusy, name = "Google Sheet", verb = "Create" }: { kind: SyncKind; month: string; link: Link; connected: boolean; busy: string | null; setBusy: (k: string | null) => void; /** what the buttons call the sheet */ name?: string; verb?: string }) {
   const router = useRouter();
   if (!connected) {
@@ -42,8 +52,9 @@ function GoogleButtons({ kind, month, link, connected, busy, setBusy, name = "Go
       if (r.skipped) {
         toast(`The Google Sheet has ${r.pending} edited day(s) that aren't saved in the panel yet. Use “Pull edits” first (or Overwrite to discard them).`, "error");
       } else {
-        toast(link ? "Google Sheet updated." : "Google Sheet created and shared with Admins and the CEO.");
-        window.open(openSheetHref(r.url), "_blank", "noopener");
+        // Only a message: the Open button next to it goes to Google
+        const sheet = `${monthLabel(month)} ${SHEET_NAME[kind]} sheet`;
+        toast(link ? `${sheet} updated.` : `${sheet} created and shared with Admins and the CEO. Use the Open button to see it.`);
       }
       router.refresh();
     } catch (e) {
