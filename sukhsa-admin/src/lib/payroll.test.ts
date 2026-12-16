@@ -270,10 +270,10 @@ test("Advance: an admin's cut for one month (skip, or more), a second advance, a
   assert.deepEqual(fr.map((m) => [m.cut, m.dueAfter]), [[1000, 4000], [2000, 2000]]);
 });
 
-test("PL pay: half a day of minimum wages, rounded off; 0 without basic pay", () => {
-  // Dec 2026: 31 days, 4 Sundays -> 27 days; 12000 / 27 / 2 = 222.2 -> 222
-  assert.equal(plDayRate("2026-12", 12000), 222);
-  // Nov 2026: 30 - 5 Sundays = 25; 10000 / 25 / 2 = 200
-  assert.equal(plDayRate("2026-11", 10000), 200);
+test("PL pay: one day of minimum wages, rounded off; 0 without basic pay", () => {
+  // Dec 2026: 31 days, 4 Sundays -> 27 days; 12000 / 27 = 444.4 -> 444
+  assert.equal(plDayRate("2026-12", 12000), 444);
+  // Nov 2026: 30 - 5 Sundays = 25; 10000 / 25 = 400
+  assert.equal(plDayRate("2026-11", 10000), 400);
   assert.equal(plDayRate("2026-12", 0), 0);
 });

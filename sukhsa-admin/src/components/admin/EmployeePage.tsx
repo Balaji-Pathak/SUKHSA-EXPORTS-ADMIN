@@ -121,7 +121,7 @@ export async function EmployeePage({ id, month: wanted, viewer }: { id: string; 
                   <th className={table.thNum}>Theka</th>
                   <th className={table.thNum} title="Overtime + hours on short days and Sundays, after Theka">Total working hrs (H)</th>
                   <th className={table.thNum}>Contract pay</th>
-                  {COMPANY.plHalfDay && <th className={table.thNum} title="PL / holiday days × half a day of minimum wages">PL</th>}
+                  {COMPANY.plHalfDay && <th className={table.thNum} title="PL / holiday days × one day of minimum wages">PL</th>}
                   <th className={table.thNum}>Net payable</th>
                   <th className={table.thNum} title="Tea cups × ₹2.50 (deducted in Payroll)">Tea</th>
                   <th className={table.thNum} title="Advance still due after this month's cut">Advance due</th>
@@ -315,7 +315,7 @@ export async function EmployeePage({ id, month: wanted, viewer }: { id: string; 
                     {m.plDays > 0 && (
                       <tr className="bg-accent-soft/40">
                         <td className={table.td} colSpan={10}>
-                          Add: PL / holiday pay · {m.plDays} day{m.plDays === 1 ? "" : "s"} ({m.plDates.map((d) => d.slice(8)).join(", ")}) × {fmtRupees(m.plDayRate)} (half a day of minimum wages)
+                          Add: PL / holiday pay · {m.plDays} day{m.plDays === 1 ? "" : "s"} ({m.plDates.map((d) => d.slice(8)).join(", ")}) × {fmtRupees(m.plDayRate)} (one day of minimum wages)
                         </td>
                         <td className={table.num}>+{fmtRupees(m.plPay)}</td>
                         <td className={table.td} colSpan={2} />

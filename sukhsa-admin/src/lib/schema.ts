@@ -630,7 +630,7 @@ export interface AdvanceCut {
   updatedAt: Date;
 }
 
-/** A paid leave (PL) or holiday day of a permanent employee (Sarvottam): paid half a day of minimum wages, no hours. */
+/** A paid leave (PL) or holiday day of a permanent employee (Sarvottam): paid one day of minimum wages, no hours. */
 export interface PlDay {
   _id: string; // "<date>_<employeeId>"
   employeeId: string;

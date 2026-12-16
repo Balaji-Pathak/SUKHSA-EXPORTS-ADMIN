@@ -5,7 +5,7 @@ import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Download, Factory, FileSpreadsheet, IndianRupee, ListChecks, Pencil, Plus, Scale, Trash2, TrendingUp, Upload } from "lucide-react";
 import { Modal, FormError } from "@/components/ui/Modal";
-import { Badge, Card, EmptyState, MonthPicker, StatCard, btn, field, table } from "@/components/ui/ui";
+import { Badge, Card, EmptyState, MonthPicker, btn, field, table } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
 import { dayLabel, fmtRupees, monthLabel } from "@/lib/dates";
@@ -40,6 +40,35 @@ const perHour = (n: number) => `₹${num(n)}/h`;
 const chip = (on: boolean) => `rounded-full border px-3 py-1.5 text-xs font-semibold transition ${on ? "border-brand bg-brand text-on-brand shadow-sm" : "border-line bg-surface text-ink-soft hover:border-brand/40 hover:text-ink"}`;
 const PART_TONE: Record<Part, "green" | "blue" | "gray"> = { fix: "gray", runner: "blue", pair: "green", piece: "gray" };
 
+const CARD_TONE = {
+  brand: { chip: "bg-brand-soft text-brand", bar: "from-brand/70 to-brand/0" },
+  accent: { chip: "bg-accent-soft text-accent", bar: "from-accent/80 to-accent/0" },
+  sky: { chip: "bg-sky-500/10 text-sky-500", bar: "from-sky-500/70 to-sky-500/0" },
+  violet: { chip: "bg-violet-500/10 text-violet-500", bar: "from-violet-500/70 to-violet-500/0" },
+  ink: { chip: "bg-surface-2 text-ink-soft", bar: "from-ink-faint/50 to-ink-faint/0" },
+} as const;
+
+/** Summary card: label + icon on top, the full number below (never cut off), unit in small text. */
+function CostCard({ icon: Icon, tone, label, value, unit, hint, featured }: { icon: typeof Scale; tone: keyof typeof CARD_TONE; label: string; value: string; unit?: string; hint?: string; featured?: boolean }) {
+  const t = CARD_TONE[tone];
+  return (
+    <div className={`relative overflow-hidden rounded-2xl border p-4 transition hover:-translate-y-0.5 hover:shadow-lg ${featured ? "border-accent/40 bg-gradient-to-br from-accent-soft/60 to-surface" : "border-line bg-surface"}`}>
+      <span className={`absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r ${t.bar}`} />
+      <div className="flex items-center gap-2">
+        <span className={`grid size-8 shrink-0 place-items-center rounded-lg ${t.chip}`}>
+          <Icon className="size-4" />
+        </span>
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-faint">{label}</span>
+      </div>
+      <div className="mt-3 flex flex-wrap items-baseline gap-x-1 tabular-nums">
+        <span className="text-2xl font-extrabold leading-tight tracking-tight text-ink xl:text-[1.4rem]">{value}</span>
+        {unit && <span className="text-sm font-semibold text-ink-soft">{unit}</span>}
+      </div>
+      {hint && <div className="mt-1 text-xs text-ink-soft">{hint}</div>}
+    </div>
+  );
+}
+
 /**
  * Production cost (Sarvottam): the stones made (one or more products per entry), their weight from the products'
  * weights, and the workers' hours × hourly rate. Cost per kg = total cost ÷ total weight of all the products. Filter by category and part; Excel export and import.
@@ -71,12 +100,19 @@ export function ProductionCostPanel({ month, basePath, entries, catalog, employe
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-        <StatCard icon={IndianRupee} label="Production cost" value={fmtRupees(totalCost)} hint={`${num(totalHours)} hours of work`} />
-        <StatCard icon={Scale} label="Produced" value={fmtKg(totalKg)} hint={monthLabel(month)} tone="ink" />
-        <StatCard icon={Factory} label="Cost per kg" value={perKg(avg)} hint="Total cost ÷ total weight" tone="accent" />
-        <StatCard icon={ListChecks} label="Entries" value={shown.length} tone="ink" />
-        <StatCard icon={TrendingUp} label="Average till date" value={perKg(tillDate.average)} hint={tillDate.entries ? `Average of ${tillDate.entries} entries' cost per kg${tillDate.since ? `, since ${monthLabel(tillDate.since.slice(0, 7))}` : ""}` : "No entries yet"} tone="accent" />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-5">
+        <CostCard icon={IndianRupee} tone="brand" label="Production cost" value={fmtRupees(totalCost)} hint={`${num(totalHours)} hours of work`} />
+        <CostCard icon={Scale} tone="sky" label="Produced" value={num(totalKg, 3)} unit="kg" hint={monthLabel(month)} />
+        <CostCard icon={Factory} tone="accent" label="Cost per kg" value={avg === null ? "—" : `₹${num(avg)}`} unit={avg === null ? undefined : "/kg"} hint="Total cost ÷ total weight" featured />
+        <CostCard icon={ListChecks} tone="ink" label="Entries" value={String(shown.length)} hint={shown.length === 1 ? "production entry" : "production entries"} />
+        <CostCard
+          icon={TrendingUp}
+          tone="violet"
+          label="Average till date"
+          value={tillDate.average === null ? "—" : `₹${num(tillDate.average)}`}
+          unit={tillDate.average === null ? undefined : "/kg"}
+          hint={tillDate.entries ? `${tillDate.entries} entries${tillDate.since ? ` since ${monthLabel(tillDate.since.slice(0, 7))}` : ""}` : "No entries yet"}
+        />
       </div>
 
       <Card>

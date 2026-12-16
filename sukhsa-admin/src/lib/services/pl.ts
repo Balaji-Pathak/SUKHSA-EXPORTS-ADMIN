@@ -9,7 +9,7 @@ import { logChange } from "./audit";
 import { basicPayFor } from "./payroll";
 
 /**
- * PL / holiday days (Sarvottam): a permanent employee's day off that is still paid half a day of minimum wages
+ * PL / holiday days (Sarvottam): a permanent employee's day off that is still paid one day of minimum wages
  * (plDayRate). Ticked in Build attendance instead of Present; no in / out times. The day also counts for PF / ESI.
  * A day that also has attendance is paid as attendance only.
  */

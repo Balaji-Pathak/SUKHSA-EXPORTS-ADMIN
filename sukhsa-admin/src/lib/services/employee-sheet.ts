@@ -79,7 +79,7 @@ export async function employeeSheet(employeeId: string, month?: string) {
       contractPay: s.contractPay,
       /** true: Theka hours come from Theka entries (the single Theka number is not used) */
       thekaFromEntries: th.fromEntries,
-      /** PL / holiday days and their pay (half a day of minimum wages each) */
+      /** PL / holiday days and their pay (one day of minimum wages each) */
       plDays: plList.length,
       plDates: plList,
       plDayRate: plRate,

@@ -268,11 +268,11 @@ export function calculateStatutory(month: string, payDays: number, basicPay: num
 }
 
 /**
- * Pay for one PL / holiday day of a permanent employee (Sarvottam): half a day of minimum wages, rounded off to
- * whole rupees. Day = basic pay ÷ days in the month without Sundays (Dec 2026: ₹12,000 ÷ 27 ÷ 2 = ₹222).
+ * Pay for one PL / holiday day of a permanent employee (Sarvottam): one day of minimum wages, rounded off to
+ * whole rupees. Day = basic pay ÷ days in the month without Sundays (Dec 2026: ₹12,000 ÷ 27 = ₹444).
  */
 export function plDayRate(month: string, basicPay: number): number {
-  return basicPay > 0 ? Math.round(basicPay / daysExcludingSundays(month) / 2) : 0;
+  return basicPay > 0 ? Math.round(basicPay / daysExcludingSundays(month)) : 0;
 }
 
 // ---------- Tea expenses ----------

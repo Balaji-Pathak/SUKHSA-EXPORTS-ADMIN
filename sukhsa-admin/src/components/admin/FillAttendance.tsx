@@ -315,7 +315,7 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
                   <th className="px-2 py-2.5">Day</th>
                   <th className="px-2 py-2.5 text-center">Present</th>
                   {pl.enabled && (
-                    <th className="px-2 py-2.5 text-center" title={`Paid leave / holiday: paid half a day of minimum wages (${fmtRupees(pl.dayRate)}), no hours. Mon–Sat only.`}>
+                    <th className="px-2 py-2.5 text-center" title={`Paid leave / holiday: paid one day of minimum wages (${fmtRupees(pl.dayRate)}), no hours. Mon–Sat only.`}>
                       PL
                     </th>
                   )}

@@ -125,7 +125,7 @@ function buildPayroll(month: string, category: "permanent" | "temporary" | undef
     const th = effectiveTheka(entryTotals.get(`${e._id}|${month}`), thekaBy.get(e._id));
     const m = calculateMonth(month, done, th.minutes, rate, th.contractPay);
     const basic = e.category === "permanent" ? (frozenBasics?.[e._id] ?? e.basicPay ?? 0) : 0;
-    // PL days: paid half a day of minimum wages each (permanent staff only); a day that also has attendance counts as attendance.
+    // PL days: paid one day of minimum wages each (permanent staff only); a day that also has attendance counts as attendance.
     const worked = new Set(recs.map((r) => r.date));
     const plDays = e.category === "permanent" ? (pl.get(`${e._id}|${month}`) ?? []).filter((d) => !worked.has(d)).length : 0;
     const plRate = plDays ? plDayRate(month, basic) : 0;

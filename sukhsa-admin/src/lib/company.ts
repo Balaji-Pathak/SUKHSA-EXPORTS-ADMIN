@@ -33,7 +33,7 @@ export interface Company {
   stoneOrders?: boolean;
   /** Production cost: stones made (kg, from product weights) and the workers' hours x hourly rate (Sarvottam) */
   productionCost?: boolean;
-  /** PL / holiday days of permanent staff are paid half a day of minimum wages: round(basic pay ÷ days without Sundays ÷ 2) (Sarvottam) */
+  /** PL / holiday days of permanent staff are paid one day of minimum wages: round(basic pay ÷ days without Sundays) (Sarvottam) */
   plHalfDay?: boolean;
 }
 

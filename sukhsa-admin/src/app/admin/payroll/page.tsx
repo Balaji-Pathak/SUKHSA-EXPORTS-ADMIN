@@ -71,7 +71,7 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
     inHand: 0,
   });
 
-  // PL / holiday pay (Sarvottam): half a day of minimum wages per PL day
+  // PL / holiday pay (Sarvottam): one day of minimum wages per PL day
   const showPl = !!COMPANY.plHalfDay;
   const href = (o: Partial<SP>) => `/admin/payroll?${new URLSearchParams(Object.entries({ month, category, worked: sp.worked, ...o }).filter(([, v]) => v) as [string, string][])}`;
   const tab = (label: string, c?: string) => {
