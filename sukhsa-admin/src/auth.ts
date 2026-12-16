@@ -84,6 +84,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         if (!panel) return null; // removed or deactivated -> signed out
         token.uid = panel.id;
         token.role = panel.role;
+        // The name saved in this company's user list (one Google account can be a user in both companies)
+        if (panel.displayName) token.name = panel.displayName;
         token.checkedAt = Date.now();
         return token;
       } catch (err) {
