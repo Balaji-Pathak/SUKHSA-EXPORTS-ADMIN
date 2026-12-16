@@ -6,7 +6,7 @@ import { COLLECTIONS, INDEXES, productionItems, type Employee, type Product, typ
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { DATE_RE, todayIST } from "@/lib/dates";
 import { NOT_STONE_CATEGORIES } from "@/lib/orders/stone";
-import { PARTS, PART_LABEL, PRODUCTION_COST, costFigures, fmtKg, labelKey, partsFor, stoneLabel, unitWeightFor, type CostGroup } from "@/lib/production-cost";
+import { PARTS, PART_LABEL, PRODUCTION_COST, costFigures, fmtKg, labelKey, partsFor, r2, stoneLabel, unitWeightFor, type CostGroup } from "@/lib/production-cost";
 import { diff, logChange } from "./audit";
 
 /**
@@ -164,7 +164,7 @@ async function build(input: CostInput, before: ProductionCost | null) {
 }
 
 /**
- * The Theka work entries picked for a production: same date, each used in one production only.
+ * The Theka work entries picked for a production: same month, each used in one production only.
  * Entries already on the production being edited keep the amount they were saved with.
  */
 async function pickTheka(input: CostInput, before: ProductionCost | null): Promise<ProductionTheka[]> {
@@ -186,7 +186,7 @@ async function pickTheka(input: CostInput, before: ProductionCost | null): Promi
       if (k) return k; // deleted from Theka work since: keep what was saved
       throw new ApiError(400, "A picked Theka work entry no longer exists");
     }
-    if (t.date !== input.date) throw new ApiError(400, `${t.employeeName} · ${t.operationName} is Theka work of ${t.date ?? "the whole month"}, not ${input.date}`);
+    if (t.month !== input.date.slice(0, 7)) throw new ApiError(400, `${t.employeeName} · ${t.operationName} is Theka work of ${t.date ?? t.month}, not of ${input.date.slice(0, 7)}`);
     const other = used.find((c) => c.theka?.some((x) => x.entryId === id));
     if (other) throw new ApiError(400, `${t.employeeName} · ${t.operationName} is already counted in another production entry of ${other.date}`);
     const k = kept.get(id);
@@ -194,11 +194,11 @@ async function pickTheka(input: CostInput, before: ProductionCost | null): Promi
   });
 }
 
-/** Theka work saved for a date, for "Add from Theka work": `usedBy` = the date of another production entry already counting it. */
-export async function thekaForDate(date: string, exceptCostId?: string) {
+/** Theka work saved in a month, for "Add from Theka work": `usedBy` = the date of another production entry already counting it. */
+export async function thekaForMonth(month: string, exceptCostId?: string) {
   assertEnabled();
   const { db, costs } = await cols();
-  const list = await db.collection<ThekaEntry>(COLLECTIONS.thekaEntries).find({ date }).sort({ employeeName: 1, createdAt: 1 }).toArray();
+  const list = await db.collection<ThekaEntry>(COLLECTIONS.thekaEntries).find({ month }).sort({ date: 1, employeeName: 1, createdAt: 1 }).toArray();
   const ids = list.map((t) => String(t._id));
   const except = exceptCostId && ObjectId.isValid(exceptCostId) ? new ObjectId(exceptCostId) : null;
   const used = ids.length ? await costs.find({ "theka.entryId": { $in: ids }, ...(except ? { _id: { $ne: except } } : {}) }, { projection: { date: 1, theka: 1 } }).toArray() : [];
@@ -206,6 +206,8 @@ export async function thekaForDate(date: string, exceptCostId?: string) {
     const id = String(t._id);
     return {
       id,
+      /** null = whole-month Theka work */
+      date: t.date ?? null,
       employeeId: t.employeeId,
       empCode: t.empCode,
       name: t.employeeName,
@@ -239,6 +241,18 @@ export async function listCosts(f: { month?: string } = {}) {
   assertEnabled();
   const { costs } = await cols();
   return costs.find(f.month ? { month: f.month } : {}).sort({ date: -1, createdAt: -1 }).toArray();
+}
+
+/**
+ * Average cost per kg till date: every entry up to today, each entry's cost per kg added up and divided by the
+ * number of entries (entries with no weight are left out).
+ */
+export async function averageTillDate() {
+  assertEnabled();
+  const { costs } = await cols();
+  const list = await costs.find({ date: { $lte: todayIST() }, costPerKg: { $ne: null } }, { projection: { costPerKg: 1, date: 1 } }).sort({ date: 1 }).toArray();
+  const sum = list.reduce((s, c) => s + (c.costPerKg ?? 0), 0);
+  return { average: list.length ? r2(sum / list.length) : null, entries: list.length, since: list[0]?.date ?? null };
 }
 
 /** One saved entry (for the edit page). */

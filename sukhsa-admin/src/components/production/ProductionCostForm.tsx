@@ -8,7 +8,7 @@ import { FormError } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
-import { fmtRupees, monthLabel, todayIST } from "@/lib/dates";
+import { dayLabel, fmtRupees, monthLabel, todayIST } from "@/lib/dates";
 import { PART_LABEL, costFigures, fmtKg, partsFor, unitWeightFor, type CostGroup, type Part } from "@/lib/production-cost";
 import type { CostEntry, Person } from "./ProductionCostPanel";
 
@@ -24,7 +24,7 @@ const squash = (s: string) => loose(s).replace(/ /g, "");
 type Line = { id: string; group: string; part: Part | ""; qty: string };
 type WorkerRow = { key: number; employeeId: string; hours: string };
 /** Theka work of the date (from the Theka work page); usedBy = date of another production already counting it */
-type ThekaPick = { id: string; empCode: string; name: string; operationName: string; pieces: number; rate: number; amount: number; usedBy?: string | null };
+type ThekaPick = { id: string; date?: string | null; empCode: string; name: string; operationName: string; pieces: number; rate: number; amount: number; usedBy?: string | null };
 let rowKey = 0;
 const blankWorker = (): WorkerRow => ({ key: ++rowKey, employeeId: "", hours: "" });
 const defaultPart = (g: CostGroup): Part | "" => {
@@ -148,17 +148,18 @@ export function ProductionCostForm({ basePath, month, catalog, employees, entry 
     setOnlyEntered(false);
   };
 
-  /** Theka work belongs to one date: changing the date drops the picked Theka work. */
+  /** Theka work belongs to a month: moving the date to another month drops the picked Theka work. */
   const changeDate = (d: string) => {
-    if (d !== date && theka.length) toast(`${theka.length} Theka work removed: it was for ${date}`, "error");
     setDate(d);
+    if (d.slice(0, 7) === date.slice(0, 7)) return;
+    if (theka.length) toast(`${theka.length} Theka work removed: it was for ${monthLabel(date.slice(0, 7))}`, "error");
     setTheka([]);
     setThekaList(null);
   };
   const openTheka = async () => {
     setThekaBusy(true);
     try {
-      const r = await api<{ entries: ThekaPick[] }>(`/api/v1/production-cost/theka?date=${date}${entry ? `&except=${entry.id}` : ""}`);
+      const r = await api<{ entries: ThekaPick[] }>(`/api/v1/production-cost/theka?month=${date.slice(0, 7)}${entry ? `&except=${entry.id}` : ""}`);
       setThekaList(r.entries);
       setThekaTick(new Set());
     } catch (e) {
@@ -408,7 +409,7 @@ export function ProductionCostForm({ basePath, month, catalog, employees, entry 
                 <span className="rounded-md bg-accent-soft px-1.5 py-0.5 text-[11px] font-bold uppercase text-accent">Theka</span>
                 <span className="min-w-0 flex-1">
                   <b className="text-ink">{t.name}</b> <span className="text-ink-faint">· {t.empCode}</span>
-                  <span className="block text-xs text-ink-soft">{t.operationName} · {num(t.pieces)} pcs × ₹{num(t.rate)}</span>
+                  <span className="block text-xs text-ink-soft">{t.date ? `${dayLabel(t.date)} · ` : ""}{t.operationName} · {num(t.pieces)} pcs × ₹{num(t.rate)}</span>
                 </span>
                 <b className="tabular-nums text-ink">{fmtRupees(t.amount)}</b>
                 <button type="button" onClick={() => setTheka((ts) => ts.filter((x) => x.id !== t.id))} className="rounded-lg p-1.5 text-ink-faint hover:bg-red-500/10 hover:text-red-600" aria-label="Remove Theka work">
@@ -421,13 +422,13 @@ export function ProductionCostForm({ basePath, month, catalog, employees, entry 
         {thekaList && (
           <div className="rounded-xl border border-line bg-surface-2/50 p-3">
             <div className="mb-2 flex items-center justify-between gap-2">
-              <span className="text-sm font-semibold text-ink">Theka work saved for {date}</span>
+              <span className="text-sm font-semibold text-ink">Theka work of {monthLabel(date.slice(0, 7))} · tick what was used for this production</span>
               <button type="button" onClick={() => setThekaList(null)} className="rounded-lg p-1 text-ink-faint hover:text-ink" aria-label="Close">
                 <X className="size-4" />
               </button>
             </div>
             {thekaList.length === 0 ? (
-              <p className="py-3 text-sm text-ink-faint">No Theka work is saved for {date}. Add it on the Theka work page first.</p>
+              <p className="py-3 text-sm text-ink-faint">No Theka work is saved for {monthLabel(date.slice(0, 7))}. Add it on the Theka work page first.</p>
             ) : (
               <ul className="max-h-64 space-y-1 overflow-y-auto">
                 {thekaList.map((t) => {
@@ -453,7 +454,7 @@ export function ProductionCostForm({ basePath, month, catalog, employees, entry 
                         <span className="min-w-0 flex-1">
                           <b className="text-ink">{t.name}</b> · {t.operationName}
                           <span className="block text-xs text-ink-faint">
-                            {num(t.pieces)} pcs × ₹{num(t.rate)}
+                            {t.date ? dayLabel(t.date) : "Whole month"} · {num(t.pieces)} pcs × ₹{num(t.rate)}
                             {t.usedBy ? ` · already in production of ${t.usedBy}` : added ? " · added" : ""}
                           </span>
                         </span>

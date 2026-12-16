@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, Download, Factory, FileSpreadsheet, IndianRupee, ListChecks, Pencil, Plus, Scale, Trash2, Upload } from "lucide-react";
+import { CheckCircle2, Download, Factory, FileSpreadsheet, IndianRupee, ListChecks, Pencil, Plus, Scale, Trash2, TrendingUp, Upload } from "lucide-react";
 import { Modal, FormError } from "@/components/ui/Modal";
 import { Badge, Card, EmptyState, MonthPicker, StatCard, btn, field, table } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
@@ -44,7 +44,7 @@ const PART_TONE: Record<Part, "green" | "blue" | "gray"> = { fix: "gray", runner
  * Production cost (Sarvottam): the stones made (one or more products per entry), their weight from the products'
  * weights, and the workers' hours × hourly rate. Cost per kg = total cost ÷ total weight of all the products. Filter by category and part; Excel export and import.
  */
-export function ProductionCostPanel({ month, basePath, entries, catalog, employees }: { month: string; basePath: string; entries: CostEntry[]; catalog: CostGroup[]; employees: Person[] }) {
+export function ProductionCostPanel({ month, basePath, entries, catalog, employees, tillDate }: { month: string; basePath: string; entries: CostEntry[]; catalog: CostGroup[]; employees: Person[]; tillDate: { average: number | null; entries: number; since: string | null } }) {
   const categories = useMemo(() => [...new Set(catalog.map((g) => g.category))], [catalog]);
   const [cat, setCat] = useState("");
   const [part, setPart] = useState<"" | Part>("");
@@ -71,11 +71,12 @@ export function ProductionCostPanel({ month, basePath, entries, catalog, employe
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         <StatCard icon={IndianRupee} label="Production cost" value={fmtRupees(totalCost)} hint={`${num(totalHours)} hours of work`} />
         <StatCard icon={Scale} label="Produced" value={fmtKg(totalKg)} hint={monthLabel(month)} tone="ink" />
         <StatCard icon={Factory} label="Cost per kg" value={perKg(avg)} hint="Total cost ÷ total weight" tone="accent" />
         <StatCard icon={ListChecks} label="Entries" value={shown.length} tone="ink" />
+        <StatCard icon={TrendingUp} label="Average till date" value={perKg(tillDate.average)} hint={tillDate.entries ? `Average of ${tillDate.entries} entries' cost per kg${tillDate.since ? `, since ${monthLabel(tillDate.since.slice(0, 7))}` : ""}` : "No entries yet"} tone="accent" />
       </div>
 
       <Card>
