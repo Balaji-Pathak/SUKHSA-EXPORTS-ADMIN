@@ -13,7 +13,9 @@ export default {
     signIn: "/", // not signed in -> back to the welcome page
     error: "/auth/error",
   },
-  session: { strategy: "jwt", maxAge: 60 * 60 * 12 }, // stay signed in for 12 hours
+  // Stay signed in for 3 months (90 days) after the last visit. Removed or switched-off users are still signed
+  // out within 5 minutes (see RECHECK_MS in src/auth.ts).
+  session: { strategy: "jwt", maxAge: 60 * 60 * 24 * 90 },
   callbacks: {
     /** Runs in middleware for protected paths: who may open which section. */
     authorized({ auth, request }) {
