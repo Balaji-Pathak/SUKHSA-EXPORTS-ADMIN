@@ -8,6 +8,7 @@ import { logChange } from "./audit";
 import { IDLE_DAYS, INSUFFICIENT, LEVEL_KEYS, NO_LEVELS, UOMS, categoryKey, cleanName, fmtQty, levelsProblem, movementLabel, productKey, qtyProblem, roundQty, stockEffect, stockStatus, type MovementKind, type StockDirection, type StockLevels, type Uom } from "@/lib/inventory/catalog";
 import { ABOVE_MAX, BELOW_MIN, CRITICAL } from "@/lib/inventory/stock-filters";
 import { suggestedOrder } from "@/lib/inventory/planning";
+import { cleanVehicle, readDispatch, type Dispatch } from "@/lib/inventory/dispatch";
 import { INVENTORY_MANAGE_ROLES } from "@/lib/access";
 import { COMPANY } from "@/lib/company";
 import { DATE_RE, currentMonthIST, istMoment, monthLabel, shiftDate, shiftMonth, todayIST } from "@/lib/dates";
@@ -108,6 +109,7 @@ export const movementView = (m: StockMovement) => ({
   reason: m.reason ?? null,
   remarks: m.remarks ?? null,
   date: m.date ?? null,
+  dispatch: m.kind === "out" ? (m.dispatch ?? null) : null,
   at: m.at.toISOString(),
   by: m.by.name || m.by.email.replace(/^guard:/, ""),
   byRole: m.by.role,
@@ -464,10 +466,20 @@ const qtyField = z.coerce
   });
 const productField = z.string({ error: "Choose a product" }).min(1, "Choose a product");
 const IN_OUT = ["in", "out"] as const;
+const typed = z.string().max(200, "Too long").nullable().optional();
+/** OUT needs the vehicle and the driver's mobile; ID proof and the rest are optional (see lib/inventory/dispatch). */
+const dispatchField = z
+  .object({ vehicleNo: typed, driverMobile: typed, driverName: typed, idType: typed, idNumber: typed, sentTo: typed }, { error: "Enter the vehicle number and the driver's mobile number" })
+  .transform((d, ctx) => {
+    const { value, errors } = readDispatch(d);
+    for (const [k, message] of Object.entries(errors)) ctx.addIssue({ code: "custom", message, path: [k] });
+    return value;
+  });
 export const movementInput = z.discriminatedUnion(
   "kind",
   [
-    z.object({ kind: z.enum(IN_OUT), productId: productField, qty: qtyField }),
+    z.object({ kind: z.literal("in"), productId: productField, qty: qtyField }),
+    z.object({ kind: z.literal("out"), productId: productField, qty: qtyField, dispatch: dispatchField }),
     z.object({
       kind: z.literal("rejected"),
       productId: productField,
@@ -486,13 +498,15 @@ export const movementInput = z.discriminatedUnion(
 );
 /** IN or OUT for many products at once (Record Stock page): one quantity per product. */
 export const MAX_BULK = 300;
-export const bulkMovementInput = z.object({
-  kind: z.enum(IN_OUT, { error: "Choose IN or OUT" }),
-  items: z
-    .array(z.object({ productId: productField, qty: qtyField }))
-    .min(1, "Enter a quantity for at least one product")
-    .max(MAX_BULK, `At most ${MAX_BULK} products at a time`),
-});
+const bulkItems = z
+  .array(z.object({ productId: productField, qty: qtyField }))
+  .min(1, "Enter a quantity for at least one product")
+  .max(MAX_BULK, `At most ${MAX_BULK} products at a time`);
+export const bulkMovementInput = z.discriminatedUnion(
+  "kind",
+  [z.object({ kind: z.literal("in"), items: bulkItems }), z.object({ kind: z.literal("out"), items: bulkItems, dispatch: dispatchField })],
+  { error: "Choose IN or OUT" },
+);
 export const movementPatch = z.object({ kind: z.enum(IN_OUT).optional(), qty: qtyField.optional() });
 /** Cancelling needs no reason (a reason is kept only if an API caller sends one). */
 export const cancelInput = z.object({ reason: z.string().trim().max(300, "Reason is too long").nullable().optional() });
@@ -533,6 +547,8 @@ async function inTransaction<T>(fn: (session: ClientSession) => Promise<T>): Pro
 }
 
 const entryText = (m: Pick<StockMovement, "kind" | "direction" | "qty">) => `${movementLabel(m)} ${fmtQty(m.qty)}`;
+/** The vehicle in the activity log (never the driver's ID). */
+const vehicleChange = (d?: Dispatch): Record<string, { from: null; to: string }> => (d ? { Vehicle: { from: null, to: d.vehicleNo } } : {});
 const person = (a: Actor) => ({ id: a.id, email: a.email, name: a.name ?? null });
 
 /** Record IN, OUT or REJECTED for one product: the entry and the new stock are saved together. */
@@ -550,6 +566,7 @@ export async function recordMovement(input: z.infer<typeof movementInput>, actor
     kind: input.kind,
     qty,
     ...(input.kind === "rejected" ? { direction: input.direction, reason: input.reason, remarks: input.remarks || null, date: input.date } : {}),
+    ...(input.kind === "out" ? { dispatch: input.dispatch } : {}),
     at: new Date(),
     by: { ...person(actor), role: actor.role },
   };
@@ -562,7 +579,7 @@ export async function recordMovement(input: z.infer<typeof movementInput>, actor
     action: input.kind === "rejected" ? "stock.reject" : `stock.${input.kind}`,
     entity: "stock",
     entityId: String(p._id),
-    changes: { [`${p.code} ${p.name}`]: { from: null, to: entryText(doc) } },
+    changes: { [`${p.code} ${p.name}`]: { from: null, to: entryText(doc) }, ...vehicleChange(doc.dispatch) },
     ...(doc.reason ? { reason: doc.reason } : {}),
   });
   return movementView(doc);
@@ -584,7 +601,7 @@ export async function recordMovements(input: z.infer<typeof bulkMovementInput>, 
     if (!p) throw notFound("Product");
     if (!p.tracksStock) throw new ApiError(400, `${p.name} is in "${p.categoryName}", which keeps no stock.`);
     if (!p.active) throw new ApiError(400, `${p.name} is inactive. Activate it to record stock.`);
-    return { productId: p._id!, productCode: p.code, productName: p.name, uom: p.uom ?? "", kind: input.kind, qty: roundQty(it.qty), at, by };
+    return { productId: p._id!, productCode: p.code, productName: p.name, uom: p.uom ?? "", kind: input.kind, qty: roundQty(it.qty), ...(input.kind === "out" ? { dispatch: input.dispatch } : {}), at, by };
   });
   await inTransaction(async (session) => {
     for (const d of docs) {
@@ -603,7 +620,7 @@ export async function recordMovements(input: z.infer<typeof bulkMovementInput>, 
     action: `stock.${input.kind}`,
     entity: "stock",
     entityId: `bulk:${docs.length}`,
-    changes: Object.fromEntries(docs.map((d) => [`${d.productCode} ${d.productName}`, { from: null, to: entryText(d) }])),
+    changes: { ...Object.fromEntries(docs.map((d) => [`${d.productCode} ${d.productName}`, { from: null, to: entryText(d) }])), ...vehicleChange(docs[0]?.dispatch) },
   });
   return { saved: docs.length, totalQty: roundQty(docs.reduce((s, d) => s + d.qty, 0)), movements: docs.map(movementView) };
 }
@@ -708,7 +725,9 @@ function movementFilter(q: MovementQuery): Filter<StockMovement> {
   if (q.byId) f["by.id"] = q.byId;
   if (q.q?.trim()) {
     const rx = { $regex: looseRx(q.q.trim()), $options: "i" };
-    f.$or = [{ productName: rx }, { productCode: rx }];
+    const text = { $regex: q.q.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
+    const plate = cleanVehicle(q.q);
+    f.$or = [{ productName: rx }, { productCode: rx }, { "dispatch.sentTo": text }, ...(plate.length >= 4 ? [{ "dispatch.vehicleNo": { $regex: plate } }] : [])];
   }
   return f;
 }

@@ -8,6 +8,8 @@ import { btn, field } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
 import { fmtQty, movementLabel, qtyProblem, roundQty } from "@/lib/inventory/catalog";
+import { EMPTY_DISPATCH, readDispatch, type DispatchForm } from "@/lib/inventory/dispatch";
+import { DispatchFields } from "./DispatchFields";
 import { KindSwitch, type StockPick } from "./StockEntry";
 
 /** "32x14" also finds "32*14"; "14 JT" also finds "14JT". */
@@ -16,13 +18,13 @@ const squash = (s: string) => loose(s).replace(/ /g, "");
 
 const KIND_HELP = {
   in: "Good pieces received or made. Adds to the available stock.",
-  out: "Pieces sent out or used. Takes them off the available stock.",
+  out: "Pieces sent out in a vehicle. Takes them off the available stock.",
 } as const;
 
 /**
  * Record IN or OUT for many products at once: pick IN / OUT, narrow the list by category or search
  * (e.g. "14 JT"), type the quantity next to each product, save once. Quantities stay while the search changes,
- * so products from different categories can go in one save. All or nothing on the server.
+ * so products from different categories can go in one save. OUT also asks for the vehicle and driver. All or nothing on the server.
  */
 export function BulkStockEntry({ products, initialQuery = "", big = false }: { products: StockPick[]; initialQuery?: string; big?: boolean }) {
   const router = useRouter();
@@ -31,6 +33,8 @@ export function BulkStockEntry({ products, initialQuery = "", big = false }: { p
   const [q, setQ] = useState(initialQuery);
   const [onlyEntered, setOnlyEntered] = useState(false);
   const [qty, setQty] = useState<Record<string, string>>({});
+  const [dispatch, setDispatch] = useState<DispatchForm>(EMPTY_DISPATCH);
+  const [showMissing, setShowMissing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const inputs = useRef(new Map<string, HTMLInputElement>());
@@ -84,13 +88,23 @@ export function BulkStockEntry({ products, initialQuery = "", big = false }: { p
 
   const save = async () => {
     if (!entered.length || wrong.length) return;
+    const trip = kind === "out" ? readDispatch(dispatch) : null;
+    const missing = trip && Object.keys(trip.errors)[0];
+    if (missing) {
+      // Take them to the first box that needs attention (it can be above the product list)
+      setShowMissing(true);
+      const el = document.getElementById(`dispatch-${missing}`);
+      el?.scrollIntoView({ block: "center", behavior: "smooth" });
+      el?.focus({ preventScroll: true });
+      return;
+    }
     const label = movementLabel({ kind });
     const ok = await confirmDialog({
       title: `Save ${label} for ${entered.length} product${entered.length === 1 ? "" : "s"}?`,
       message: `${entered
         .slice(0, 6)
         .map((p) => `${p.name}: ${fmtQty(Number(qty[p._id]))}`)
-        .join("\n")}${entered.length > 6 ? `\n…and ${entered.length - 6} more` : ""}\n\nTotal ${fmtQty(total)}.`,
+        .join("\n")}${entered.length > 6 ? `\n…and ${entered.length - 6} more` : ""}\n\nTotal ${fmtQty(total)}.${trip ? `\nVehicle ${trip.value.vehicleNo} · Driver ${trip.value.driverMobile}` : ""}`,
       confirmLabel: `Save ${label}`,
       tone: kind === "out" ? "danger" : undefined,
     });
@@ -98,9 +112,11 @@ export function BulkStockEntry({ products, initialQuery = "", big = false }: { p
     setError(null);
     start(async () => {
       try {
-        const r = await api<{ saved: number; totalQty: number }>("/api/v1/inventory/movements/bulk", { body: { kind, items: entered.map((p) => ({ productId: p._id, qty: Number(qty[p._id]) })) } });
+        const r = await api<{ saved: number; totalQty: number }>("/api/v1/inventory/movements/bulk", { body: { kind, items: entered.map((p) => ({ productId: p._id, qty: Number(qty[p._id]) })), ...(trip ? { dispatch: trip.value } : {}) } });
         toast(`${label} saved for ${r.saved} product${r.saved === 1 ? "" : "s"} · ${fmtQty(r.totalQty)}`);
         setQty({});
+        setDispatch(EMPTY_DISPATCH);
+        setShowMissing(false);
         setOnlyEntered(false);
         router.refresh();
       } catch (e) {
@@ -116,6 +132,8 @@ export function BulkStockEntry({ products, initialQuery = "", big = false }: { p
         <KindSwitch kind={kind} onChange={(k) => setKind(k === "out" ? "out" : "in")} big={big} />
         <p className="mt-2 text-xs text-ink-faint">{KIND_HELP[kind]}</p>
       </div>
+
+      {out && <DispatchFields value={dispatch} onChange={setDispatch} showErrors={showMissing} />}
 
       <div className="grid gap-3 sm:grid-cols-[14rem_minmax(0,1fr)]">
         <label className="block">

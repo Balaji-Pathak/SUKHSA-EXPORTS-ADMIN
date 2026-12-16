@@ -108,6 +108,8 @@ export interface StockMovement {
   remarks?: string | null;
   /** Rejected only: the day it was rejected, YYYY-MM-DD (`at` is when it was recorded) */
   date?: string;
+  /** OUT only: the vehicle and driver that took the goods (entries made before Dec 2026 have none) */
+  dispatch?: import("@/lib/inventory/dispatch").Dispatch;
   at: Date;
   by: { id: string; email: string; name?: string | null; role: string };
   /** What it said before each edit, oldest first */

@@ -12,7 +12,7 @@ import { Badge, Card, CardHeader, EmptyState, PageHeader, StatCard, btn, table }
 import { EditProductButton } from "@/components/inventory/ProductForm";
 import { ProductStatusActions } from "@/components/inventory/InventoryActions";
 import { OrderCheck } from "@/components/inventory/OrderCheck";
-import { EntryBadge, StockChange, StockStatusBadge } from "@/components/inventory/StockUi";
+import { DispatchNote, EntryBadge, StockChange, StockStatusBadge } from "@/components/inventory/StockUi";
 import { MovementActions, StockEntryButton } from "@/components/inventory/StockEntry";
 import { COMPANY, pageTitle } from "@/lib/company";
 
@@ -162,7 +162,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
                   {moves.rows.map((m) => (
                     <tr key={m._id} className={table.row}>
                       <td className={table.td}>{when(m.at)}</td>
-                      <td className={table.td}><EntryBadge m={m} />{m.reason && <div className="mt-0.5 text-xs text-ink-faint">{m.reason}</div>}</td>
+                      <td className={table.td}><EntryBadge m={m} /><DispatchNote d={m.dispatch} />{m.reason && <div className="mt-0.5 text-xs text-ink-faint">{m.reason}</div>}</td>
                       <td className={`${table.num} ${m.cancelled ? "line-through opacity-60" : ""}`}>{fmtQty(m.qty)}</td>
                       <td className={table.num}><StockChange m={m} /></td>
                       <td className={table.td}>{m.by}</td>

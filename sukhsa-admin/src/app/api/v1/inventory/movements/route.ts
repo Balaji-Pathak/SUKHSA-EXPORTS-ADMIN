@@ -19,7 +19,7 @@ export const GET = withAuth(INVENTORY_ROLES, async (req) => {
 
 /**
  * POST /api/v1/inventory/movements  (guards too)
- *   { productId, kind: "in" | "out", qty }
+ *   { productId, kind: "in", qty } or { productId, kind: "out", qty, dispatch } (dispatch: see ./bulk)
  *   { productId, kind: "rejected", qty, direction: "in" | "out", reason, date: YYYY-MM-DD, remarks? }
  */
 export const POST = withAuth(STOCK_ENTRY_ROLES, async (req, _ctx, actor) => ({

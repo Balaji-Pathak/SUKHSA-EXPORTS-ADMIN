@@ -55,6 +55,7 @@ export default async function GateStockPage() {
                     <td className={`${table.td} whitespace-nowrap`}>{when(m.at)}</td>
                     <td className={`${table.tdStrong} max-w-[11rem] truncate whitespace-nowrap`} title={m.productName}>
                       {m.productName}
+                      {m.dispatch && <div className="text-xs font-normal text-ink-faint">{m.dispatch.vehicleNo}</div>}
                     </td>
                     <td className={`${table.num} whitespace-nowrap font-semibold`}>
                       <EntryBadge m={m} /> {fmtQty(m.qty)}
