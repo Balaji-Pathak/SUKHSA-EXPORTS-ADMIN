@@ -37,6 +37,8 @@ export interface Company {
   productionCost?: boolean;
   /** PL / holiday days of permanent staff are paid one day of minimum wages: round(basic pay ÷ days without Sundays) (Sarvottam) */
   plHalfDay?: boolean;
+  /** Work Management: daily work per department (Welding, Colour, Fitting, Spares), employee, quantity and hours (Sukhsa) */
+  workManagement?: boolean;
 }
 
 export const COMPANIES: Record<CompanyId, Company> = {
@@ -49,6 +51,7 @@ export const COMPANIES: Record<CompanyId, Company> = {
     slip: { address: ["E-110,111, RIICO Industrial Area, Extn-2", "Bagru, Rajasthan 303007"] },
     googleAccountHint: "sukhsaworking@gmail.com",
     legacyAttendanceApp: "attendance.sukhsa.in",
+    workManagement: true,
   },
   sarvottam: {
     id: "sarvottam",

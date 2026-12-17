@@ -13,7 +13,7 @@ import { COMPANY } from "@/lib/company";
 import { monthLabel } from "@/lib/dates";
 
 type Kind = "attendance-permanent" | "attendance-temporary" | "payroll";
-type SyncKind = Kind | "payroll-summary" | "theka" | "production-cost";
+type SyncKind = Kind | "payroll-summary" | "theka" | "production-cost" | "work-log";
 type Link = { url: string; syncedAt: string } | null;
 export type MonthSheetLinks = Record<Kind, Link>;
 
@@ -33,6 +33,7 @@ const SHEET_NAME: Record<SyncKind, string> = {
   "payroll-summary": "summarized payroll",
   theka: "Theka",
   "production-cost": "production",
+  "work-log": "Work Management",
 };
 
 /** Create / update a month sheet in Google (a pop-up says when it is done), and a button to open it. */
@@ -174,9 +175,11 @@ type OneSheet = { month: string; link: Link; connected: boolean };
 export const ThekaSheetButtons = (p: OneSheet) => <OneSheetButtons kind="theka" {...p} />;
 /** Production cost page (Admin / CEO, Sarvottam): the month's production cost sheet in Google. */
 export const ProductionSheetButtons = (p: OneSheet) => <OneSheetButtons kind="production-cost" {...p} />;
+/** Work Management page (Admin / CEO, Sukhsa): the month's work sheet in Google. */
+export const WorkLogSheetButtons = (p: OneSheet) => <OneSheetButtons kind="work-log" {...p} />;
 
 /** Build / Update sheet + Open sheet. */
-function OneSheetButtons({ kind, month, link, connected }: OneSheet & { kind: "theka" | "production-cost" }) {
+function OneSheetButtons({ kind, month, link, connected }: OneSheet & { kind: "theka" | "production-cost" | "work-log" }) {
   const [busy, setBusy] = useState<string | null>(null);
   return (
     <>

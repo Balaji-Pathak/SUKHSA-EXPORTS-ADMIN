@@ -30,6 +30,7 @@ export const COLLECTIONS = {
   products: "products",
   stockMovements: "stock_movements",
   productionCosts: "production_costs",
+  workLogs: "work_logs",
 } as const;
 
 // ---------- Products & Inventory (rules and fixed lists: src/lib/inventory/catalog.ts) ----------
@@ -289,7 +290,7 @@ export interface AuditEntry {
   at: Date;
   actor: { id: string; email: string; role: string };
   action: string; // e.g. "employee.update"
-  entity: "employee" | "attendance" | "theka" | "tea" | "advance" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock" | "production";
+  entity: "employee" | "attendance" | "theka" | "tea" | "advance" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock" | "production" | "worklog";
   entityId: string;
   reason?: string;
   changes?: Record<string, { from: unknown; to: unknown }>;
@@ -497,6 +498,50 @@ export interface ProductionTheka {
  * Entries saved before several products were allowed hold one product in the old top-level fields instead of
  * `items`; read them with productionItems().
  */
+/** One row of work on a Work Management entry (Sukhsa): one employee, one operation. */
+export interface WorkRow {
+  employeeId: string;
+  empCode: string;
+  name: string;
+  /** Welding / Fitting: the operation · Colour: the colour · Spares: the spare part (Pulley, Shaft, ..., Other) */
+  operation: string;
+  /** Spares only: the spare part's option, e.g. '8" 2-1 L' (typed in for "Other") */
+  spareItem: string | null;
+  /** Colour and Fitting only: Chakki, Hopper, Handle, ... */
+  chakkiPart: string | null;
+  /** "JT", "BT" (null for Spares Loading / Unloading) */
+  category: string | null;
+  /** "14", "30" (null for Spares Loading / Unloading) */
+  size: string | null;
+  /** Normal or Theka work (missing on old rows = normal) */
+  workType: "normal" | "theka";
+  quantity: number;
+  hours: number;
+  /** ₹ per hour when saved (a later pay change doesn't alter it) */
+  hourlyRate: number;
+  /** hours x hourlyRate, rounded off to whole rupees (missing on rows saved before cost was added) */
+  cost?: number;
+}
+
+/** Work Management (Sukhsa): work done in one department on one day. */
+export interface WorkLog {
+  _id?: import("mongodb").ObjectId;
+  date: string;
+  month: string;
+  department: "welding" | "colour" | "fitting" | "spares";
+  rows: WorkRow[];
+  totalQty: number;
+  totalHours: number;
+  /** All rows' cost, whole rupees */
+  totalCost?: number;
+  note: string | null;
+  createdBy: string;
+  createdByName: string;
+  createdAt: Date;
+  updatedAt: Date;
+  updatedBy?: string;
+}
+
 export interface ProductionCost {
   _id?: import("mongodb").ObjectId;
   /** "YYYY-MM-DD" production date, and its "YYYY-MM" */
@@ -837,6 +882,10 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
   [COLLECTIONS.productionCosts]: [
     [{ month: 1, date: -1 }, { name: "month_date" }],
     [{ "workers.employeeId": 1 }, { name: "worker" }],
+  ],
+  [COLLECTIONS.workLogs]: [
+    [{ month: 1, date: -1 }, { name: "month_date" }],
+    [{ "rows.employeeId": 1 }, { name: "employee" }],
   ],
   [COLLECTIONS.thekaEntries]: [
     [{ month: 1, employeeId: 1 }, { name: "month_employee" }],

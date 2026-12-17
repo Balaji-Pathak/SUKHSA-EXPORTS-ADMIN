@@ -17,6 +17,7 @@ import {
   FileSpreadsheet,
   Hammer,
   Calculator,
+  Wrench,
   History,
   Hourglass,
   IdCard,
@@ -80,6 +81,7 @@ function navFor(role: AppRole): Section[] {
       { href: "/admin/work", label: "Work allotment", short: "Work", icon: ClipboardCheck },
       { href: "/admin/theka", label: "Theka work", short: "Theka", icon: Hammer },
       ...(COMPANY.productionCost ? [{ href: "/admin/production-cost", label: "Production cost", short: "Cost", icon: Calculator }] : []),
+      ...(COMPANY.workManagement ? [{ href: "/admin/work-management", label: "Work Management", short: "Work Mgmt", icon: Wrench }] : []),
     ],
   };
   const orders: Item = { href: "/orders", label: "Orders", icon: Package, badge: "orders" };

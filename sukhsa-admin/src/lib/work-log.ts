@@ -1,0 +1,112 @@
+/**
+ * Work Management (Sukhsa) rules shared by the page and the server. Safe to import anywhere.
+ *
+ *   One entry = one date + one department + rows of work. One row = one employee doing one operation
+ *   on a category + size, with the quantity and hours. The same employee can have many rows (many kinds of work on one day).
+ *     Welding: the operation (Tacking, Line, ...)
+ *     Colour:  the colour (the order form's colours) + the Chakki part
+ *     Fitting: the operation (Kachhi / Complete Fitting) + the Chakki part
+ *     Spares:  the spare part + its option, as on the order form ("Other" is typed in);
+ *              Loading / Unloading (Salt or Chakki) have no category or size
+ *   Every row is Normal or Theka work.
+ *   Cost of a row = hours x the employee's hourly rate, rounded off to whole rupees (4h 15m x ₹85.70 = 364.23 -> ₹364).
+ *   The rate is saved on each row, so a later pay change never alters saved work.
+ */
+import { COMPANY } from "@/lib/company";
+import { SPARE_PARTS, fieldOf } from "@/lib/orders/fields";
+
+export const WORK_MANAGEMENT = !!COMPANY.workManagement;
+
+export const DEPARTMENTS = ["welding", "colour", "fitting", "spares"] as const;
+export type Department = (typeof DEPARTMENTS)[number];
+export const DEPT_LABEL: Record<Department, string> = { welding: "Welding", colour: "Colour", fitting: "Fitting", spares: "Spares" };
+
+/** What the "operation" column holds in each department, and its choices. */
+export const OP_LABEL: Record<Department, string> = { welding: "Operation", colour: "Colour", fitting: "Operation", spares: "Spare part" };
+export const OPERATIONS: Record<Department, string[]> = {
+  welding: ["Tacking", "Line", "Center", "Faaba Lagana", "Bush", "Ring", "Mooh", "Thala-Ring Welding"],
+  colour: fieldOf("color").options,
+  fitting: ["Kachhi Fitting", "Complete Fitting"],
+  spares: [...SPARE_PARTS.map((p) => p.label), "Loading", "Unloading", "Other"],
+};
+
+/** Spares Loading / Unloading (not the Chakki part Load / Unload): Salt or Chakki, with no category or size. */
+export const LOADING_WORK = ["Loading", "Unloading"];
+export const LOADING_OPTIONS = ["Salt", "Chakki"];
+/** This row has no category or size. */
+export const noSize = (d: Department, operation: string) => d === "spares" && LOADING_WORK.includes(operation);
+
+export const WORK_TYPES = ["normal", "theka"] as const;
+export type WorkType = (typeof WORK_TYPES)[number];
+export const WORK_TYPE_LABEL: Record<WorkType, string> = { normal: "Normal", theka: "Theka" };
+
+/** Spares: the options of a spare part (as on the order form). Empty = typed in ("Other"). */
+export const spareOptions = (part: string) => (part === "Other" ? [] : LOADING_WORK.includes(part) ? LOADING_OPTIONS : (SPARE_PARTS.find((p) => p.label === part)?.options ?? []));
+
+export const CHAKKI_PARTS = ["Chakki", "Hopper", "Handle", "Garari", "Jaam", "Runner", "Tappa", "Pulley", "Ready", "Kasai", "Load", "Unload"];
+/** Colour and Fitting rows also name the Chakki part. */
+export const hasChakki = (d: Department) => d === "colour" || d === "fitting";
+
+/** Category and size from the order form's sizes: "14JT" → JT 14, "30BT" → BT 30. */
+const SIZE_LIST = fieldOf("size").options
+  .map((o) => o.match(/^(\d+)\s*([A-Z]+)$/i))
+  .filter((m): m is RegExpMatchArray => !!m)
+  .map((m) => ({ category: m[2]!.toUpperCase(), size: m[1]! }));
+export const WORK_CATEGORIES = [...new Set(SIZE_LIST.map((s) => s.category))];
+export const sizesFor = (category: string) =>
+  SIZE_LIST.filter((s) => s.category === category)
+    .map((s) => s.size)
+    .sort((a, b) => Number(a) - Number(b));
+
+export const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+/** Cost of one row: hours (4h 15m = 4.25) x hourly rate, rounded off to whole rupees (555.50 -> 556, 555.45 -> 555). */
+export const rowCost = (hours: number, hourlyRate: number) => Math.round(r2(Math.max(0, hours) * Math.max(0, hourlyRate)));
+
+/** Totals of one entry, as the form shows them and the server saves them. */
+export function workFigures(rows: { quantity: number; hours: number; hourlyRate: number }[]) {
+  const costs = rows.map((r) => rowCost(r.hours, r.hourlyRate));
+  return {
+    costs,
+    totalQty: r2(rows.reduce((s, r) => s + r.quantity, 0)),
+    totalHours: r2(rows.reduce((s, r) => s + r.hours, 0)),
+    totalCost: costs.reduce((s, c) => s + c, 0),
+  };
+}
+
+/** Hours as typed: "4.25", "4:15" (4 h 15 min) or "4h 15m". null = not a time. */
+export function parseHours(v: string): number | null {
+  const t = v.trim().toLowerCase();
+  if (!t) return null;
+  const hm = /^(\d+)\s*(?::|h|hr|hrs)\s*(\d{1,2})?\s*(?:m|min|mins)?$/.exec(t);
+  if (hm) {
+    const m = Number(hm[2] ?? 0);
+    return m < 60 ? r2(Number(hm[1]) + m / 60) : null;
+  }
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
+}
+/** 4.25 -> "4h 15m", 3 -> "3h" */
+export const hoursLabel = (h: number) => {
+  const mins = Math.round(h * 60);
+  return `${Math.floor(mins / 60)}h${mins % 60 ? ` ${mins % 60}m` : ""}`;
+};
+
+export const MAX_HOURS_A_DAY = 24;
+
+/** What is wrong with the work part of a row (null = fine). Used by the server and the sheet import. */
+export function workProblem(d: Department, r: { operation: string; spareItem?: string | null; chakkiPart?: string | null; category?: string | null; size?: string | null }): string | null {
+  if (!OPERATIONS[d].includes(r.operation)) return `choose the ${OP_LABEL[d].toLowerCase()} from the ${DEPT_LABEL[d]} list`;
+  if (d === "spares") {
+    const opts = spareOptions(r.operation);
+    const item = r.spareItem?.trim() ?? "";
+    if (!item) return opts.length ? `choose the ${r.operation} option` : "type which spare part";
+    if (opts.length && !opts.includes(item)) return `choose a ${r.operation} option from the list (${opts.slice(0, 4).join(", ")}${opts.length > 4 ? ", …" : ""})`;
+  }
+  if (hasChakki(d) && !CHAKKI_PARTS.includes(r.chakkiPart ?? "")) return "choose the Chakki part";
+  if (!noSize(d, r.operation)) {
+    if (!WORK_CATEGORIES.includes(r.category ?? "")) return "choose the category (JT or BT)";
+    if (!sizesFor(r.category!).includes(r.size ?? "")) return r.size ? `${r.category} has no size ${r.size}` : "choose the size";
+  }
+  return null;
+}
