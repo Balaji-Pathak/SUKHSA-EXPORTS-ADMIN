@@ -43,8 +43,8 @@ const COST_COL = COST_COLUMNS.findIndex((c) => c.header === "Cost (₹)");
 const FROM_THEKA = "(from Theka)";
 const THEKA_OPERATION = "(Theka operation)";
 
-/** The part as written after the product name: "20 BT Red Fixed" / "… Runner" / "… Pair". Other products have none. */
-const PART_WORD: Record<Part, string> = { fix: " Fixed", runner: " Runner", pair: " Pair", piece: "" };
+/** The part as written after the product name: "20 BT Red Jaam" / "… Runner" / "… Pair". Other products have none. */
+const PART_WORD: Record<Part, string> = { fix: " Jaam", runner: " Runner", pair: " Pair", piece: "" };
 
 /** Employees who share a name with someone else are written with their code, so the import knows who is meant. */
 async function sharedNames(): Promise<Set<string>> {
@@ -105,7 +105,7 @@ export async function productionCostWorkbook(month: string | null, template = fa
   const title = template
     ? [
         `${COMPANY.name} · PRODUCTION COST (template)`,
-        "Every row of one entry has the same Entry number. Row 1: Entry date, the first Product name with its part (e.g. 20 BT Red Pair, Runner or Fixed), Quantity, and the first Employee name + Hours. More products or employees: next rows, same Entry number.",
+        "Every row of one entry has the same Entry number. Row 1: Entry date, the first Product name with its part (e.g. 20 BT Red Pair, Runner or Jaam), Quantity, and the first Employee name + Hours. More products or employees: next rows, same Entry number.",
         "Weights and costs are worked out by the app, so those columns can stay empty.",
       ]
     : [`${COMPANY.name} · PRODUCTION COST ${monthLabel(month!).toUpperCase()}`, "Total weight = all products of the entry · Total cost = cost of all its employees and Theka work · Cost per kg = Total cost ÷ Total weight", `${entries.length} entries`];
@@ -147,7 +147,7 @@ function findHeader(g: Grid) {
   return null;
 }
 
-const PART_BY_TEXT: Record<string, Part> = { fix: "fix", fixed: "fix", fixstone: "fix", runner: "runner", runnerstone: "runner", pair: "pair", fixrunner: "pair", piece: "piece", pcs: "piece" };
+const PART_BY_TEXT: Record<string, Part> = { jaam: "fix", fix: "fix", fixed: "fix", fixstone: "fix", jaamrunner: "pair", runner: "runner", runnerstone: "runner", pair: "pair", fixrunner: "pair", piece: "piece", pcs: "piece" };
 const toNum = (v: unknown) => {
   if (typeof v === "number") return v;
   const s = text(v).replace(/[,₹\s]|kgs?$/gi, "");
@@ -234,14 +234,14 @@ async function plan(buf: Buffer, file: string) {
     for (const it of d.items) {
       const quantity = toNum(it.quantity);
       // "20 BT Red Pair" = the stone and its part; with a Part column the name is only the stone
-      const named = byLabel.has(labelKey(it.product)) ? null : /^(.*\S)\s+(fixed|fix|runner|pair)$/i.exec(it.product);
+      const named = byLabel.has(labelKey(it.product)) ? null : /^(.*\S)\s+(jaam|fixed|fix|runner|pair)$/i.exec(it.product);
       const groups = byLabel.get(labelKey(named ? named[1]! : it.product)) ?? [];
       const g = groups.length === 1 ? groups[0]! : null;
       const part = g?.piece ? "piece" : PART_BY_TEXT[norm(named ? named[2]! : it.part)];
       out.products.push({ product: g?.label ?? it.product, part: part ? PART_LABEL[part] : it.part, quantity: quantity !== null && Number.isFinite(quantity) ? quantity : 0 });
       if (!groups.length) problems.push(`Row ${it.row}: product "${it.product}" not found. Write it like the list, e.g. 18 BT Red Pair`);
       else if (!g) problems.push(`Row ${it.row}: "${it.product}" is in more than one category`);
-      else if (!part || !PARTS.includes(part)) problems.push(`Row ${it.row}: write Fixed, Runner or Pair after "${it.product}"`);
+      else if (!part || !PARTS.includes(part)) problems.push(`Row ${it.row}: write Jaam, Runner or Pair after "${it.product}"`);
       else if (quantity === null || !Number.isFinite(quantity) || quantity <= 0) problems.push(`Row ${it.row}: enter the quantity of ${g.label}`);
       else items.push({ product: g.key, part, quantity: Math.round(quantity * 100) / 100 });
     }

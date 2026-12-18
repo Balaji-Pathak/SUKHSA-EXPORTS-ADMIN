@@ -6,7 +6,7 @@ import { COLLECTIONS, type OrderItem, type Product, type ProductCategory } from 
 import { ApiError } from "@/lib/api/errors";
 import { DATE_RE } from "@/lib/dates";
 import { MAX_PRODUCTS, QTY_MAX } from "@/lib/orders/fields";
-import { NOT_STONE_CATEGORIES, STONE_COLORS, STONE_PACKING, pairId, pairOptions, stoneParts, stoneSizeLabel, type StoneOption } from "@/lib/orders/stone";
+import { NOT_STONE_CATEGORIES, STONE_COLORS, STONE_PACKING, pairId, pairName, pairOptions, stoneParts, stoneSizeLabel, type StoneOption } from "@/lib/orders/stone";
 
 /**
  * Stone orders (Sarvottam): the products that can be ordered and the checks on an order line.
@@ -15,7 +15,7 @@ import { NOT_STONE_CATEGORIES, STONE_COLORS, STONE_PACKING, pairId, pairOptions,
 
 /**
  * Active stone products (every category except Semi-Finished and Raw Material), by type, size and variant,
- * with the Fix + Runner pairs (Red, Black) where a size has both stones.
+ * with the Jaam + Runner pairs (Red, Black) where a size has both stones.
  */
 export async function stoneCatalog(): Promise<StoneOption[]> {
   const db = await getDb();
@@ -81,7 +81,7 @@ export async function stoneItems(items: StoneOrderInput["items"], before: (Order
       const [a, b] = id.split("+").map((x) => kept.get(x!));
       if (!a || (id.includes("+") && !b)) continue;
       const one: StoneOption = { id: String(a._id), name: a.name, type: a.categoryName, ...stoneParts(a.name) };
-      catalog.set(id, b ? { ...one, id, name: a.name.replace(/fix\s+stone/i, "Fix + Runner Stone"), variant: one.variant.replace(/^Fix Stone/, "Fix + Runner Stone"), pair: [String(a._id), String(b._id)] } : one);
+      catalog.set(id, b ? { ...one, id, name: pairName(a.name), variant: one.variant.replace(/^Jaam/, "Jaam + Runner Stone"), pair: [String(a._id), String(b._id)] } : one);
     }
   }
   return items.map((p, i) => {

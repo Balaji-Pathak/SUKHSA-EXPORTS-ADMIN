@@ -36,7 +36,7 @@ async function cols() {
 const groupKey = (category: string, label: string) => `${labelKey(category)}|${labelKey(label)}`;
 
 /**
- * Every stone that can be picked, without Fix / Runner: "18 BT Red" holds the Fix and the Runner product.
+ * Every stone that can be picked, without Jaam / Runner: "18 BT Red" holds the Jaam and the Runner product.
  * Semi-Finished and Raw Material are left out. Switched-off products only when `keep` names them (editing an entry).
  */
 export async function costCatalog(keep: string[] = []): Promise<CostGroup[]> {
@@ -77,7 +77,7 @@ export const costInput = z.object({
       z.object({
         /** CostGroup.key, e.g. "BT|18 BT RED" */
         product: z.string().min(1, "Choose the product"),
-        part: z.enum(PARTS, { error: "Choose Fix, Runner or Pair" }),
+        part: z.enum(PARTS, { error: "Choose Jaam, Runner or Pair" }),
         quantity: z.coerce.number({ error: "Enter the quantity" }).positive("Quantity must be more than 0").max(1_000_000, "Quantity is too large").transform((n) => Math.round(n * 100) / 100),
       }),
     )

@@ -178,7 +178,7 @@ export function orderDescription(o: { address: string; email?: string | null; it
         `Brand: ${p.brand}`,
         `Color: ${p.color}`,
         `Packing: ${p.packing ?? ""}`,
-        p.pairProductId ? `Qty: ${p.quantity} pairs (${p.quantity} Fix + ${p.quantity} Runner)` : `Qty: ${p.quantity}`,
+        p.pairProductId ? `Qty: ${p.quantity} pairs (${p.quantity} Jaam + ${p.quantity} Runner)` : `Qty: ${p.quantity}`,
         `Delivery Date: ${ddmmyyyy(p.expectedDelivery)}`,
         `Special note: ${p.note || "No note"}`,
       );

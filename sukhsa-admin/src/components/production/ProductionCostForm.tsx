@@ -34,7 +34,7 @@ const defaultPart = (g: CostGroup): Part | "" => {
 
 /**
  * Add or edit a production entry on its own page, like Record stock: pick a category (or search), every stone of it
- * is listed in a table, choose Fix / Runner / Pair and type the quantity next to each stone made. Then the employees
+ * is listed in a table, choose Jaam / Runner / Pair and type the quantity next to each stone made. Then the employees
  * and their hours. Total weight = all products; cost per kg = total cost ÷ total weight.
  */
 export function ProductionCostForm({ basePath, month, catalog, employees, entry }: { basePath: string; month: string; catalog: CostGroup[]; employees: Person[]; entry?: CostEntry }) {
@@ -86,7 +86,7 @@ export function ProductionCostForm({ basePath, month, catalog, employees, entry 
     if (!l.qty.trim()) return null;
     const n = Number(l.qty);
     if (!Number.isFinite(n) || n <= 0) return "Enter a quantity above 0";
-    if (!l.part) return "Choose Fix, Runner or Pair";
+    if (!l.part) return "Choose Jaam, Runner or Pair";
     if (!weightOf(l)) return "No weight saved. Add it under Products first.";
     if (dupeKeys.has(`${l.group}#${l.part}`)) return "Same stone and part twice";
     return null;
@@ -214,7 +214,7 @@ export function ProductionCostForm({ basePath, month, catalog, employees, entry 
             <ArrowLeft className="size-4" /> Production cost
           </Link>
           <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">{entry ? "Edit production" : "Add production"}</h1>
-          <p className="mt-1 text-sm text-ink-soft">Pick a category, choose Fix / Runner / Pair and type the quantity next to each stone made. Total weight = all products · Cost per kg = total cost ÷ total weight.</p>
+          <p className="mt-1 text-sm text-ink-soft">Pick a category, choose Jaam / Runner / Pair and type the quantity next to each stone made. Total weight = all products · Cost per kg = total cost ÷ total weight.</p>
         </div>
         <label className="block sm:w-48">
           <span className={field.label}>Date</span>
@@ -269,7 +269,7 @@ export function ProductionCostForm({ basePath, month, catalog, employees, entry 
                           {extra && <span className="ml-1 text-xs font-normal text-ink-faint">(2nd line)</span>}
                         </div>
                         <div className="text-xs text-ink-faint">
-                          {g.category} · {g.piece ? `${g.piece.weight ?? "no"} kg` : [g.fix && `Fix ${g.fix.weight ?? "—"} kg`, g.runner && `Runner ${g.runner.weight ?? "—"} kg`].filter(Boolean).join(" · ")}
+                          {g.category} · {g.piece ? `${g.piece.weight ?? "no"} kg` : [g.fix && `Jaam ${g.fix.weight ?? "—"} kg`, g.runner && `Runner ${g.runner.weight ?? "—"} kg`].filter(Boolean).join(" · ")}
                         </div>
                       </td>
                       <td className="px-3 py-2">
@@ -327,7 +327,7 @@ export function ProductionCostForm({ basePath, month, catalog, employees, entry 
                         {l.qty.trim() && !err && w ? (
                           <>
                             <b className="text-ink">{fmtKg(Math.round(n * w * 1000) / 1000)}</b>
-                            <span className="block text-xs text-ink-faint">{num(n)} × {fmtKg(w)}{l.part === "pair" ? " (Fix + Runner)" : ""}</span>
+                            <span className="block text-xs text-ink-faint">{num(n)} × {fmtKg(w)}{l.part === "pair" ? " (Jaam + Runner)" : ""}</span>
                           </>
                         ) : (
                           <span className="text-ink-faint">—</span>

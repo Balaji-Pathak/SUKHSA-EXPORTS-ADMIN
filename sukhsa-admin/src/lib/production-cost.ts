@@ -1,8 +1,8 @@
 /**
  * Production cost (Sarvottam) rules shared by the page and the server. Safe to import anywhere.
  *
- *   Stones are picked by a short name without Fix / Runner ("18 BT Red"), then the part: Fix, Runner or Pair.
- *   An entry can hold several products. Each product's weight = quantity x weight of one (a pair = Fix + Runner);
+ *   Stones are picked by a short name without Jaam / Runner ("18 BT Red"), then the part: Jaam, Runner or Pair.
+ *   An entry can hold several products. Each product's weight = quantity x weight of one (a pair = Jaam + Runner);
  *   the entry's total weight = all its products together.
  *   Each worker's cost = hours x their hourly rate; total cost = the sum.
  *   Cost per kg = total cost / total weight.
@@ -13,16 +13,16 @@ export const PRODUCTION_COST = !!COMPANY.productionCost;
 
 export const PARTS = ["fix", "runner", "pair", "piece"] as const;
 export type Part = (typeof PARTS)[number];
-export const PART_LABEL: Record<Part, string> = { fix: "Fix", runner: "Runner", pair: "Pair", piece: "Piece" };
+export const PART_LABEL: Record<Part, string> = { fix: "Jaam", runner: "Runner", pair: "Pair", piece: "Piece" };
 
 export const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 export const r3 = (n: number) => Math.round((n + Number.EPSILON) * 1000) / 1000;
 
-/** "18 BT Fix Stone, Red" → { label: "18 BT Red", part: "fix" }. Other products keep their name as a "piece". */
+/** "18 BT Jaam, Red" (old: "18 BT Fix Stone, Red") → { label: "18 BT Red", part: "fix" }. Other products keep their name as a "piece". */
 export function stoneLabel(name: string): { label: string; part: "fix" | "runner" | "piece" } {
-  const m = name.match(/^(.*?)\s*\b(fix|runner)\s+stone\s*,\s*(.+)$/i);
+  const m = name.match(/^(.*?)\s*\b(jaam|fix\s+stone|runner\s+stone)\s*,\s*(.+)$/i);
   if (!m) return { label: name.replace(/\s+/g, " ").trim(), part: "piece" };
-  return { label: `${m[1]!.trim()} ${m[3]!.trim()}`.replace(/\s+/g, " "), part: m[2]!.toLowerCase() as "fix" | "runner" };
+  return { label: `${m[1]!.trim()} ${m[3]!.trim()}`.replace(/\s+/g, " "), part: /^runner/i.test(m[2]!) ? "runner" : "fix" };
 }
 
 /** Same key for "18 bt  red" and "18 BT Red". */
@@ -34,7 +34,7 @@ export interface CostProduct {
   /** kg, null = not saved on the product */
   weight: number | null;
 }
-/** One choice in the form: a stone without Fix / Runner, with the products behind it. */
+/** One choice in the form: a stone without Jaam / Runner, with the products behind it. */
 export interface CostGroup {
   key: string;
   category: string;
@@ -44,7 +44,7 @@ export interface CostGroup {
   piece: CostProduct | null;
 }
 
-/** The parts this stone can be made as (Pair needs both the Fix and the Runner). */
+/** The parts this stone can be made as (Pair needs both the Jaam and the Runner). */
 export function partsFor(g: CostGroup): Part[] {
   if (g.piece) return ["piece"];
   return [...(g.fix ? (["fix"] as const) : []), ...(g.runner ? (["runner"] as const) : []), ...(g.fix && g.runner ? (["pair"] as const) : [])];

@@ -240,7 +240,7 @@ export function StoneOrderForm({ mode, catalog, edit }: { mode: "public" | "pane
   };
   /** Type: the size and variant start again. */
   const setType = (i: number, type: string) => update(i, { type, size: "", productId: "" }, ["type", "size", "productId"]);
-  /** Size: the same variant is kept when that size has it (e.g. Fix Stone, Red in 30 BT → 24 BT). */
+  /** Size: the same variant is kept when that size has it (e.g. Jaam, Red in 30 BT → 24 BT). */
   const setSize = (i: number, size: string) => {
     const p = items[i]!;
     const was = options.find((s) => s.id === p.productId);
@@ -422,7 +422,7 @@ export function StoneOrderForm({ mode, catalog, edit }: { mode: "public" | "pane
                   <span className={field.label}>Quantity{chosen?.pair ? " (pairs)" : ""} {req}</span>
                   <input type="number" inputMode="numeric" min={1} max={QTY_MAX} step={1} value={p.quantity} onChange={(e) => update(i, { quantity: e.target.value }, ["quantity"])} placeholder={chosen?.pair ? "e.g. 20 pairs" : "e.g. 25"} className={`${field.input} ${err(k("quantity")) ? "border-red-400" : ""}`} aria-invalid={!!err(k("quantity"))} />
                   {chosen?.pair && !err(k("quantity")) && (
-                    <span className={field.hint}>{Number(p.quantity) > 0 ? `${p.quantity} Fix + ${p.quantity} Runner stones` : "Each pair = 1 Fix + 1 Runner stone"}</span>
+                    <span className={field.hint}>{Number(p.quantity) > 0 ? `${p.quantity} Jaam + ${p.quantity} Runner stones` : "Each pair = 1 Jaam + 1 Runner stone"}</span>
                   )}
                   <Err msg={err(k("quantity"))} />
                 </label>

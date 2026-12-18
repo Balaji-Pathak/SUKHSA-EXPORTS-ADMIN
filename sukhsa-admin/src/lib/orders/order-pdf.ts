@@ -211,7 +211,7 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
           ["Brand", it.brand],
           ["Color", it.color],
           ["Packing", it.packing ?? ""],
-          ...(it.pairProductId ? ([["Pieces", `${it.quantity.toLocaleString("en-IN")} Fix + ${it.quantity.toLocaleString("en-IN")} Runner`]] as [string, string][]) : []),
+          ...(it.pairProductId ? ([["Pieces", `${it.quantity.toLocaleString("en-IN")} Jaam + ${it.quantity.toLocaleString("en-IN")} Runner`]] as [string, string][]) : []),
         ]
       : [
       ...(it.variant ? ([["Variant", variantLabel(it.variant)]] as [string, string][]) : []),

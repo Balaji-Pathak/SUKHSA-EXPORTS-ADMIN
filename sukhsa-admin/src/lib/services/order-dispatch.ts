@@ -17,7 +17,7 @@ import { nextDelivery } from "./orders";
  * (closing = marking the product delivered, see setDelivered in ./orders).
  *
  * Stone orders (Sarvottam) name their inventory products, so each send is also an OUT entry and the stock goes down
- * (a Fix + Runner pair: one OUT entry for each stone). Machine orders (Sukhsa) have no inventory product: only the
+ * (a Jaam + Runner pair: one OUT entry for each stone). Machine orders (Sukhsa) have no inventory product: only the
  * order is updated. The order, the stock and the entries are always saved together, or not at all.
  */
 

@@ -118,7 +118,7 @@ export function ProductionCostPanel({ month, basePath, entries, catalog, employe
             ))}
           </div>
           <select value={part} onChange={(e) => setPart(e.target.value as "" | Part)} className={`${field.input} sm:w-56`} aria-label="Part">
-            <option value="">Fix, Runner & Pair</option>
+            <option value="">Jaam, Runner & Pair</option>
             <option value="fix">Fix only</option>
             <option value="runner">Runner only</option>
             <option value="pair">Pairs only</option>
@@ -333,7 +333,7 @@ function ImportButton({ month }: { month: string }) {
         <div className="space-y-4">
           <ol className="list-decimal space-y-1 pl-5 text-sm text-ink-soft">
             <li>
-              Fill the <a href={`/api/v1/production-cost/export?template=1&month=${month}`} className="font-semibold text-brand underline">template</a>, or edit an <b>Excel export</b>. Columns: <b>Entry</b>, <b>Entry date</b>, <b>Product name</b> with its part (e.g. 20 BT Red Pair, Runner or Fixed), <b>Quantity</b>, <b>Employee name</b>, <b>Hours</b>.
+              Fill the <a href={`/api/v1/production-cost/export?template=1&month=${month}`} className="font-semibold text-brand underline">template</a>, or edit an <b>Excel export</b>. Columns: <b>Entry</b>, <b>Entry date</b>, <b>Product name</b> with its part (e.g. 20 BT Red Pair, Runner or Jaam), <b>Quantity</b>, <b>Employee name</b>, <b>Hours</b>.
             </li>
             <li>More products or employees on one entry: next rows with the same <b>Entry</b> number. Row 2 holds the 2nd product and the 2nd employee, and so on.</li>
             <li>Weights, rates and costs are worked out here. Entries already saved are skipped, so uploading an export again adds nothing.</li>

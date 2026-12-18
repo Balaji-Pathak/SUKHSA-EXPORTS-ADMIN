@@ -143,7 +143,7 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
               <div className="px-4 py-3">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-faint">Quantity</div>
                 <div className="mt-0.5 text-2xl font-extrabold tabular-nums text-ink">{it.quantity.toLocaleString("en-IN")}<span className="ml-1 text-sm font-semibold text-ink-soft">{it.pairProductId ? "pairs" : "pcs"}</span></div>
-                {it.pairProductId && <div className="text-xs text-ink-faint">{it.quantity.toLocaleString("en-IN")} Fix + {it.quantity.toLocaleString("en-IN")} Runner</div>}
+                {it.pairProductId && <div className="text-xs text-ink-faint">{it.quantity.toLocaleString("en-IN")} Jaam + {it.quantity.toLocaleString("en-IN")} Runner</div>}
               </div>
               <div className="min-w-0 px-4 py-3">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-faint">Brand</div>

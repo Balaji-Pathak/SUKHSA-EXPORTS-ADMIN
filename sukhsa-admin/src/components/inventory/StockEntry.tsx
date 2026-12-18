@@ -419,7 +419,7 @@ export function MovementActions({ movement: m, stockNow, canManage = false }: { 
           }
           const yes = await confirmDialog({
             title: "Cancel this entry?",
-            message: `${movementLabel(m)} ${fmtQty(m.qty)} · ${m.productName}.${base !== null ? ` Available stock becomes ${fmtQty(base)}.` : ""} It stays in the history, marked cancelled.${m.orderNo ? ` The quantity goes back to due on ${m.orderNo} (for a Fix + Runner pair, both stones are cancelled).` : ""}`,
+            message: `${movementLabel(m)} ${fmtQty(m.qty)} · ${m.productName}.${base !== null ? ` Available stock becomes ${fmtQty(base)}.` : ""} It stays in the history, marked cancelled.${m.orderNo ? ` The quantity goes back to due on ${m.orderNo} (for a Jaam + Runner pair, both stones are cancelled).` : ""}`,
             confirmLabel: "Cancel entry",
             cancelLabel: "Keep it",
             tone: "danger",
