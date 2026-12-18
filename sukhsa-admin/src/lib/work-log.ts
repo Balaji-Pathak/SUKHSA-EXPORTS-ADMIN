@@ -48,8 +48,12 @@ export const WORK_TYPE_LABEL: Record<WorkType, string> = { normal: "Normal", the
 export const spareOptions = (part: string) => (part === "Other" ? [] : LOADING_WORK.includes(part) ? LOADING_OPTIONS : (SPARE_PARTS.find((p) => p.label === part)?.options ?? []));
 
 export const CHAKKI_PARTS = ["Chakki", "Hopper", "Handle", "Garari", "Jaam", "Runner", "Tappa", "Pulley", "Ready", "Kasai", "Load", "Unload", "Gata"];
-/** Chakki parts of a department: Fitting also has Patti. */
-export const chakkiPartsFor = (d: Department) => (d === "fitting" ? [...CHAKKI_PARTS, "Patti"] : CHAKKI_PARTS);
+/**
+ * Chakki parts of a department. Colour: the list above. Fitting: Hopper, Ready and Kasai are two jobs instead
+ * ("Hopper Kasae", "Hopper Ready"), plus Patti.
+ */
+const FITTING_PARTS = ["Chakki", "Hopper Kasae", "Hopper Ready", "Handle", "Garari", "Jaam", "Runner", "Tappa", "Pulley", "Load", "Unload", "Gata", "Patti"];
+export const chakkiPartsFor = (d: Department) => (d === "fitting" ? FITTING_PARTS : CHAKKI_PARTS);
 /** Colour and Fitting rows also name the Chakki part. */
 export const hasChakki = (d: Department) => d === "colour" || d === "fitting";
 
