@@ -13,12 +13,14 @@ import { googleStatus } from "@/lib/services/google";
 import { monthSheets } from "@/lib/sheets/google-sync";
 import { pageTitle } from "@/lib/company";
 import { thekaByDay } from "@/lib/services/theka";
-import { dayPaidMinutes } from "@/lib/payroll";
+import { FULL_DAY_MINUTES, dayPaidMinutes } from "@/lib/payroll";
 
 export const metadata: Metadata = { title: pageTitle("Attendance", " Admin") };
 
 type SP = { month?: string; employeeId?: string; status?: string };
-const STATUSES = { open: "Inside / no Out", completed: "Present", short_shift: "Short shift" } as const;
+const STATUSES = { open: "Inside / no Out", completed: "Present", short_shift: "Short shift", overtime: "Over time (more than 8h)" } as const;
+/** Over time: hours worked (Net) beyond 8h on that day. */
+const otOf = (r: { calc?: { netMinutes: number } | null }) => Math.max(0, (r.calc?.netMinutes ?? 0) - FULL_DAY_MINUTES);
 
 export default async function AttendancePage({ searchParams }: { searchParams: Promise<SP> }) {
   const sp = await searchParams;
@@ -40,9 +42,11 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
   const today = todayIST();
 
   const totals = records.reduce(
-    (t, r) => ({ net: t.net + (r.calc?.netMinutes ?? 0), p: t.p + (r.calc?.presentDays ?? 0), h: t.h + (r.calc?.hMinutes ?? 0), th: t.th + thekaOf(r) }),
-    { net: 0, p: 0, h: 0, th: 0 },
+    (t, r) => ({ net: t.net + (r.calc?.netMinutes ?? 0), p: t.p + (r.calc?.presentDays ?? 0), h: t.h + (r.calc?.hMinutes ?? 0), th: t.th + thekaOf(r), ot: t.ot + otOf(r) }),
+    { net: 0, p: 0, h: 0, th: 0, ot: 0 },
   );
+  const showOt = status === "overtime";
+  const otPeople = new Set(records.map((r) => r.employeeId)).size;
 
   return (
     <div className="animate-rise">
@@ -88,7 +92,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
               ))}
             </select>
           </label>
-          <label className="sm:w-52">
+          <label className="sm:w-60">
             <span className={field.label}>Status</span>
             <select name="status" defaultValue={status ?? ""} className={field.input}>
               <option value="">Any status</option>
@@ -105,11 +109,19 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
           </div>
         </form>
 
+        {showOt && records.length > 0 && (
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-line bg-brand-soft/40 px-4 py-3 text-sm text-ink-soft">
+            <span><b className="text-ink">{otPeople}</b> employee{otPeople === 1 ? "" : "s"} worked more than 8h on <b className="text-ink">{records.length}</b> day{records.length === 1 ? "" : "s"}</span>
+            <span>Total over time <b className="text-ink">{fmtMinutes(totals.ot)}</b></span>
+            <span className="text-xs text-ink-faint">Over time = hours worked − 8h</span>
+          </div>
+        )}
+
         {records.length === 0 ? (
-          <EmptyState icon={CalendarCheck} title="No attendance records">Nothing matches this month and filter.</EmptyState>
+          <EmptyState icon={CalendarCheck} title={showOt ? "No over time" : "No attendance records"}>{showOt ? "Nobody worked more than 8 hours in a day for this month and filter." : "Nothing matches this month and filter."}</EmptyState>
         ) : (
           <div className={table.wrap}>
-            <table className={`${table.table} min-w-[1060px]`}>
+            <table className={`${table.table} ${showOt ? "min-w-[1150px]" : "min-w-[1060px]"}`}>
               <thead>
                 <tr>
                   <th className={table.th}>Date</th>
@@ -120,6 +132,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
                   <th className={table.thNum}>Gross</th>
                   <th className={table.thNum}>Break</th>
                   <th className={table.thNum}>Net</th>
+                  {showOt && <th className={table.thNum} title="Hours worked (Net) − 8h">Over time</th>}
                   <th className={table.thNum}>P</th>
                   <th className={table.thNum} title="Total Working Hours (H): overtime + short-day and Sunday hours">Total (H)</th>
                   <th className={table.thNum} title="Theka hours recorded for the day (Theka work page)">Theka</th>
@@ -147,6 +160,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
                       <td className={table.num}>{r.calc ? fmtMinutes(r.calc.grossMinutes) : "—"}</td>
                       <td className={table.num}>{r.calc?.breakMinutes ? `${r.calc.breakMinutes}m` : "—"}</td>
                       <td className={table.num}><b>{r.calc ? fmtMinutes(r.calc.netMinutes) : "—"}</b></td>
+                      {showOt && <td className={table.num}><b className="text-brand">+{fmtMinutes(otOf(r))}</b></td>}
                       <td className={table.num}>{r.calc?.presentDays ?? "—"}</td>
                       <td className={table.num}>{r.calc ? fmtMinutes(r.calc.hMinutes) : "—"}</td>
                       <td className={table.num}>{thekaOf(r) ? <span className="text-red-600">{fmtMinutes(thekaOf(r))}</span> : "—"}</td>
@@ -168,6 +182,7 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
                 <tr className="bg-surface-2/60 font-semibold">
                   <td className={table.tdStrong} colSpan={7}>Total · {records.length} records</td>
                   <td className={table.num}>{fmtMinutes(totals.net)}</td>
+                  {showOt && <td className={table.num}>{fmtMinutes(totals.ot)}</td>}
                   <td className={table.num}>{totals.p}</td>
                   <td className={table.num}>{fmtMinutes(totals.h)}</td>
                   <td className={table.num}>{totals.th ? fmtMinutes(totals.th) : "—"}</td>
