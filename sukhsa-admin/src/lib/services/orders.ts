@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { ObjectId } from "mongodb";
 import { z } from "zod";
 import { getDb } from "@/lib/mongodb";
-import { COLLECTIONS, INDEXES, type Order, type OrderItem, type OrderPerson } from "@/lib/schema";
+import { COLLECTIONS, INDEXES, type Order, type OrderItem, type OrderPerson, type User } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { DATE_RE, todayIST } from "@/lib/dates";
 import { CHOICE_FIELDS, GLASS_OPTIONS, MAX_PRODUCTS, MAX_SPARES, NA, NA_FIELDS, QTY_MAX, SPARE_OTHER, SPARE_PARTS, VARIANT_CODES, isBT, sparesText, type ChoiceKey } from "@/lib/orders/fields";
@@ -322,6 +322,25 @@ export async function updateOrder(orderId: string, input: OrderInput, itemIds: (
   return { ...o, ...set };
 }
 
+/**
+ * Orders from before approval have only the creator's email. For showing them (order page, list, PDF), fill in who
+ * prepared them from the user list, and count an Admin's or the CEO's own order as approved by them (when it was made),
+ * the same as a new one. Nothing is saved; old Supervisor orders get only "Prepared by".
+ */
+async function withLegacySignoff<T extends Order>(orders: T[]): Promise<T[]> {
+  const emails = [...new Set(orders.filter((o) => !o.preparedBy && !o.approval && o.source === "panel" && o.submittedBy).map((o) => o.submittedBy!.toLowerCase()))];
+  if (!emails.length) return orders;
+  const db = await getDb();
+  const users = await db.collection<User>(COLLECTIONS.users).find({ email: { $in: emails } }, { projection: { email: 1, displayName: 1, role: 1 } }).toArray();
+  const byEmail = new Map(users.map((u) => [String(u.email).toLowerCase(), u]));
+  return orders.map((o) => {
+    const u = !o.preparedBy && !o.approval && o.source === "panel" && o.submittedBy ? byEmail.get(o.submittedBy.toLowerCase()) : undefined;
+    if (!u) return o;
+    const who: OrderPerson = { id: String(u._id), name: u.displayName?.trim() || String(u.email), email: String(u.email), role: u.role };
+    return { ...o, preparedBy: who, ...(APPROVER_ROLES.includes(u.role) ? { approval: { status: "approved" as const, by: who, at: o.createdAt } } : {}) };
+  });
+}
+
 /** Admin / CEO approve an order a Supervisor (or a vendor) entered. The one who prepared it is told. */
 export async function approveOrder(orderId: string, actor: Actor) {
   if (!APPROVER_ROLES.includes(actor.role)) throw new ApiError(403, "Only Admin or the CEO can approve orders");
@@ -382,7 +401,7 @@ export async function listOrders(f: OrderFilter = {}) {
     const rx = new RegExp(f.q.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
     q.$or = [{ orderNo: rx }, { address: rx }, { email: rx }, { "items.brand": rx }, { "items.size": rx }, { "items.productName": rx }];
   }
-  return (await col()).find(q, { projection: { ipHash: 0 } }).sort({ createdAt: -1 }).limit(500).toArray();
+  return withLegacySignoff(await (await col()).find(q, { projection: { ipHash: 0 } }).sort({ createdAt: -1 }).limit(500).toArray());
 }
 
 
@@ -397,7 +416,7 @@ export async function orderFigures() {
 export async function getOrder(orderNo: string) {
   const o = await (await col()).findOne({ orderNo: orderNo.toUpperCase() }, { projection: { ipHash: 0 } });
   if (!o) throw notFound("Order");
-  return o;
+  return (await withLegacySignoff([o]))[0]!;
 }
 
 /** Plain JSON for the browser. */
