@@ -11,8 +11,8 @@ import { itemClosed, itemLeft, itemSent } from "@/lib/orders/order-stats";
 import { idProofText } from "@/lib/inventory/dispatch";
 import { pageTitle } from "@/lib/company";
 import { Badge, Card, btn } from "@/components/ui/ui";
-import { DueBadge, OrderStatus, fmtDate, fmtDay } from "@/components/orders/OrderUi";
-import { CopyOrderText, DeleteOrderButton, DeliveredToggle, ExportOrderPdf, PreviewOrderPdf, SaveItemAsModel, UndoDispatchButton } from "@/components/orders/OrderActions";
+import { DueBadge, OrderStatus, fmtDate, fmtDay, pendingDue } from "@/components/orders/OrderUi";
+import { CopyOrderText, DeleteOrderButton, DeliveredToggle, ExportOrderPdf, MarkOrderDelivered, PreviewOrderPdf, SaveItemAsModel, UndoDispatchButton } from "@/components/orders/OrderActions";
 
 export const dynamic = "force-dynamic";
 
@@ -82,6 +82,7 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1">
+          {o.nextDelivery && <MarkOrderDelivered orderId={String(o._id)} orderNo={o.orderNo} pending={o.items.length - delivered} due={pendingDue(o)} />}
           {/* Everyone who can open orders (CEO, Admin, Supervisor) can edit them; guards never reach /orders */}
           <Link href={`/orders/${o.orderNo}/edit`} className={`${btn.secondary} whitespace-nowrap`}>
             <Pencil className="size-4" /> Edit order

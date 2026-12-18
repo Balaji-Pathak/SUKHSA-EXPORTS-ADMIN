@@ -75,6 +75,7 @@ export const ACTION_LABEL: Record<string, string> = {
   "order.create": "New order",
   "order.update": "Edited an order",
   "order.delivered": "Marked a product delivered",
+  "order.delivered_all": "Marked an order fully delivered",
   "order.dispatch": "Sent goods of an order",
   "order.dispatch_undo": "Undid a dispatch of an order",
   "order.due_closed": "Closed the due of a product",

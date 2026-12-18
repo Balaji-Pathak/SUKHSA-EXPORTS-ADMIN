@@ -17,6 +17,12 @@ export const itemClosed = (i: StatItem) => (i.delivered && itemSent(i) > 0 ? Mat
 /** Partly sent: something went out and something is still due. */
 export const isDueOrder = (o: Pick<StatOrder, "items">) => o.items.some((i) => itemSent(i) > 0) && o.items.some((i) => itemLeft(i) > 0);
 
+/**
+ * Partially delivered: started but not finished. Some products are delivered while others aren't yet, or some
+ * pieces went out (OUT dispatch) and the rest is still to send. (Kept the same as listOrders' "partial" filter.)
+ */
+export const isPartialOrder = (o: Pick<StatOrder, "items">) => o.items.some((i) => !i.delivered) && o.items.some((i) => i.delivered || itemSent(i) > 0);
+
 export function orderGroupOf(o: Pick<StatOrder, "nextDelivery">, today: string): OrderGroup {
   if (!o.nextDelivery) return "delivered";
   const s = dueState(o.nextDelivery, today);

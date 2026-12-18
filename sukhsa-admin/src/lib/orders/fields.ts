@@ -120,6 +120,7 @@ const realOptions = (k: ChoiceKey) => fieldOf(k).options.filter((o) => o !== NA 
 export const SPARE_PARTS: { key: string; label: string; options: string[] }[] = [
   ...(["plate", "angle", "khuta", "pulley", "stone", "belt", "shaft", "handi", "hoper"] as ChoiceKey[]).map((k) => ({ key: k, label: fieldOf(k).label, options: realOptions(k) })),
   { key: "glass", label: "Glass", options: GLASS_OPTIONS },
+  { key: "tapa", label: "Tapa", options: ["Light Color", "Light without color", "Heavy Color", "Heavy without color", "SS with Chamak", "SS original"] },
 ];
 export const SPARE_SIZES = () => fieldOf("size").options;
 export const spareLabel = (s: Spare) => `${s.part === SPARE_OTHER ? s.value : `${SPARE_PARTS.find((p) => p.key === s.part)?.label ?? s.part} ${s.value}`}${s.size ? ` (${s.size})` : ""}`;

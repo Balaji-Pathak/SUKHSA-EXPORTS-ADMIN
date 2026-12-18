@@ -4,11 +4,11 @@ import { auth } from "@/auth";
 import { orderFigures } from "@/lib/services/orders";
 import { todayIST } from "@/lib/dates";
 import { DUE_SOON_DAYS } from "@/lib/orders/fields";
-import { isDueOrder, orderStats, pendingPcs } from "@/lib/orders/order-stats";
+import { isPartialOrder, orderStats, pendingPcs } from "@/lib/orders/order-stats";
 import { PageHeader, StatCard, btn } from "@/components/ui/ui";
 import { CopyFormLink } from "./OrderActions";
 import { ImportSheetModelsButton, ModelEditorButton } from "./ModelEditor";
-import { DueLink, GroupLink, OrdersTabs, TabActions, TabSubtitle } from "./OrdersNav";
+import { GroupLink, PartialLink, OrdersTabs, TabActions, TabSubtitle } from "./OrdersNav";
 
 const pcs = (n: number) => `${n.toLocaleString("en-IN")} pcs`;
 
@@ -22,7 +22,7 @@ const pcs = (n: number) => `${n.toLocaleString("en-IN")} pcs`;
 export async function OrdersHeader() {
   const [figures, session] = await Promise.all([orderFigures(), auth()]);
   const s = orderStats(figures, todayIST());
-  const due = figures.filter(isDueOrder);
+  const partial = figures.filter(isPartialOrder);
   const role = session?.user?.role;
   const canManage = role === "admin" || role === "super_admin";
   return (
@@ -43,9 +43,9 @@ export async function OrdersHeader() {
         }
       />
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-        <DueLink>
-          <StatCard icon={PackageMinus} label="Due orders" value={due.length} hint={due.length ? `${pcs(pendingPcs(due))} still to send` : "None partly sent"} tone={due.length ? "accent" : "ink"} />
-        </DueLink>
+        <PartialLink>
+          <StatCard icon={PackageMinus} label="Partially delivered" value={partial.length} hint={partial.length ? `${pcs(pendingPcs(partial))} still to send` : "None part-done"} tone={partial.length ? "accent" : "ink"} />
+        </PartialLink>
         <GroupLink group="overdue">
           <StatCard icon={AlarmClock} label="Overdue" value={s.overdue.orders} hint={`${pcs(s.overdue.pcs)} pending`} tone={s.overdue.orders ? "red" : "ink"} />
         </GroupLink>

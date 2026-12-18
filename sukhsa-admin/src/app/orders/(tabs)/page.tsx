@@ -13,8 +13,9 @@ export const dynamic = "force-dynamic";
 /** All orders, newest first, one card each. Clicking an order opens its details. (Header, cards and tabs: ../(tabs)/layout.tsx) */
 export default async function OrdersPage({ searchParams }: { searchParams: Promise<{ q?: string; status?: string }> }) {
   const sp = await searchParams;
-  const status = sp.status === "done" ? "done" : sp.status === "due" ? "due" : sp.status === "all" ? undefined : "open";
-  const orders = await listOrders({ q: sp.q, status });
+  const status = sp.status === "done" ? "done" : sp.status === "due" ? "due" : sp.status === "partial" ? "partial" : sp.status === "all" ? undefined : "open";
+  // "Open" tab: orders with nothing delivered yet (partly delivered ones have their own tab)
+  const orders = await listOrders({ q: sp.q, status: status === "open" ? "untouched" : status });
   const today = todayIST();
   const href = (s: string) => `/orders?${new URLSearchParams(Object.entries({ q: sp.q, status: s }).filter(([, v]) => v) as [string, string][])}`;
   const chip = (on: boolean) =>
@@ -31,6 +32,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-ink-faint">{orders.length} order{orders.length === 1 ? "" : "s"}</span>
           <Link href={href("open")} className={chip(status === "open")}>Open</Link>
+          <Link href={href("partial")} className={chip(status === "partial")}>Partially delivered</Link>
           <Link href={href("due")} className={chip(status === "due")}>Due</Link>
           <Link href={href("done")} className={chip(status === "done")}>Delivered</Link>
           <Link href={href("all")} className={chip(sp.status === "all")}>All</Link>
@@ -39,8 +41,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
 
       {orders.length === 0 ? (
         <Card>
-          <EmptyState icon={Package} title={sp.q ? "No orders match the search" : status === "open" ? "No open orders" : status === "due" ? "No due orders" : "No orders yet"}>
-            {status === "due" ? "An order shows here when part of it was sent and the rest is still to go." : "Send vendors the order form link (Copy vendor link), or enter an order with New order."}
+          <EmptyState icon={Package} title={sp.q ? "No orders match the search" : status === "open" ? "No open orders" : status === "partial" ? "No partially delivered orders" : status === "due" ? "No due orders" : "No orders yet"}>
+            {status === "partial" ? "An order shows here when some of its products are delivered and others are not yet." : status === "due" ? "An order shows here when part of it was sent and the rest is still to go." :"Send vendors the order form link (Copy vendor link), or enter an order with New order."}
           </EmptyState>
         </Card>
       ) : (

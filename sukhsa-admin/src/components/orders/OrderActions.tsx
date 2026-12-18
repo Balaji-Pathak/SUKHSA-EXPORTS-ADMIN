@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { BookmarkPlus, Check, ClipboardCopy, ExternalLink, Eye, FileDown, Link2, Loader2, Trash2, Undo2 } from "lucide-react";
+import { BookmarkPlus, Check, CheckCheck, ClipboardCopy, ExternalLink, Eye, FileDown, Link2, Loader2, Trash2, Undo2 } from "lucide-react";
 import { btn } from "@/components/ui/ui";
 import { Modal } from "@/components/ui/Modal";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
@@ -46,6 +46,48 @@ export function DeliveredToggle({ orderId, itemId, delivered, label, due = 0, cl
   ) : (
     <button type="button" disabled={pending} onClick={() => void toggle()} className={`${btn.secondary} whitespace-nowrap px-3 py-1.5 text-xs`}>
       <Check className="size-3.5" /> {due ? "Close due" : "Delivered"}
+    </button>
+  );
+}
+
+/**
+ * Mark the whole order delivered in one click. `pending`: products not yet delivered; `due`: pieces still to send
+ * on partly sent products (those dues get closed). `compact`: just a tick icon, for the order list cards.
+ */
+export function MarkOrderDelivered({ orderId, orderNo, pending: left, due = 0, compact = false }: { orderId: string; orderNo: string; pending: number; due?: number; compact?: boolean }) {
+  const router = useRouter();
+  const [pending, run] = useTransition();
+  const mark = async () => {
+    const ok = await confirmDialog({
+      title: `Mark ${orderNo} fully delivered?`,
+      message: `${left} product${left === 1 ? "" : "s"} not yet delivered will be marked delivered.${due ? ` ${due} pcs still due on partly sent products won't be sent (their due is closed).` : ""} Each product can still be undone on the order page.`,
+      confirmLabel: "Mark fully delivered",
+    });
+    if (!ok) return;
+    run(async () => {
+      try {
+        await api(`/api/v1/orders/${orderId}/delivered`, { method: "POST" });
+        toast(`${orderNo} fully delivered`);
+        router.refresh();
+      } catch (e) {
+        toast((e as Error).message, "error");
+      }
+    });
+  };
+  return compact ? (
+    <button
+      type="button"
+      disabled={pending}
+      onClick={() => void mark()}
+      aria-label={`Mark order ${orderNo} fully delivered`}
+      title="Mark fully delivered"
+      className="grid size-8 place-items-center rounded-lg text-ink-faint transition hover:bg-green-500/10 hover:text-green-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 disabled:opacity-60"
+    >
+      {pending ? <Loader2 className="size-4 animate-spin" /> : <CheckCheck className="size-4" />}
+    </button>
+  ) : (
+    <button type="button" disabled={pending} onClick={() => void mark()} className={`${btn.secondary} whitespace-nowrap`}>
+      <CheckCheck className="size-4" /> {pending ? "Saving…" : "Mark fully delivered"}
     </button>
   );
 }

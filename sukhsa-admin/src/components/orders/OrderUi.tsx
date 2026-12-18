@@ -1,11 +1,14 @@
 import Link from "next/link";
-import { AlarmClock, CalendarCheck2, CalendarClock, CheckCircle2, ChevronRight, Clock, Package } from "lucide-react";
+import { AlarmClock, CalendarCheck2, CalendarClock, CheckCheck, CheckCircle2, ChevronRight, Clock, Package } from "lucide-react";
 import type { Order } from "@/lib/schema";
 import { Badge } from "@/components/ui/ui";
 import { daysBetween, ddmmyyyy, dueState } from "@/lib/orders/fields";
-import { isDueOrder, pendingPcs } from "@/lib/orders/order-stats";
+import { isDueOrder, isPartialOrder, itemLeft, itemSent, pendingPcs } from "@/lib/orders/order-stats";
 import { orderView } from "@/lib/services/orders";
-import { PreviewOrderPdf } from "./OrderActions";
+import { MarkOrderDelivered, PreviewOrderPdf } from "./OrderActions";
+
+/** Pieces still due on partly sent products (closed by "Mark fully delivered"). */
+export const pendingDue = (o: Pick<Order, "items">) => o.items.reduce((s, i) => s + (itemSent(i) ? itemLeft(i) : 0), 0);
 
 /** Overdue by N days / Due today / Due in N days / In N days / Delivered */
 export function DueBadge({ expected, today, delivered = false }: { expected: string; today: string; delivered?: boolean }) {
@@ -29,7 +32,7 @@ export function OrderStatus({ o, today }: { o: Order; today: string }) {
   return (
     <span className="flex flex-wrap items-center gap-1.5">
       {o.nextDelivery ? <DueBadge expected={o.nextDelivery} today={today} /> : <DueBadge expected={today} today={today} delivered />}
-      {done > 0 && o.nextDelivery && <Badge tone="green">{done} of {o.items.length} delivered</Badge>}
+      {isPartialOrder(o) && <Badge tone="green"><CheckCheck className="size-3" /> Partially delivered{done > 0 ? ` · ${done} of ${o.items.length}` : ""}</Badge>}
       {isDueOrder(o) && <Badge tone="amber">{pendingPcs([o]).toLocaleString("en-IN")} still to send</Badge>}
     </span>
   );
@@ -65,8 +68,8 @@ export function OrderCard({ o, today }: { o: Order; today: string }) {
           <div className="mt-1 truncate text-base font-bold text-ink">{o.address}</div>
           <div className="truncate text-xs text-ink-faint">{o.email || "No email given"}</div>
         </div>
-        {/* room for the eye icon placed over the card */}
-        <span aria-hidden className="size-8 shrink-0" />
+        {/* room for the icons placed over the card */}
+        <span aria-hidden className={`${o.nextDelivery ? "w-16" : "w-8"} h-8 shrink-0`} />
         <ChevronRight className="mt-1 size-5 shrink-0 text-ink-faint transition group-hover:translate-x-0.5 group-hover:text-brand" />
       </div>
       <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-line pt-3 text-sm sm:grid-cols-4">
@@ -91,7 +94,8 @@ export function OrderCard({ o, today }: { o: Order; today: string }) {
         </div>
       </dl>
     </Link>
-    <div className="absolute right-[52px] top-4 sm:right-14 sm:top-5">
+    <div className="absolute right-[52px] top-4 flex sm:right-14 sm:top-5">
+      {o.nextDelivery && <MarkOrderDelivered orderId={String(o._id)} orderNo={o.orderNo} pending={o.items.filter((i) => !i.delivered).length} due={pendingDue(o)} compact />}
       <PreviewOrderPdf order={orderView(o)} compact />
     </div>
     </div>

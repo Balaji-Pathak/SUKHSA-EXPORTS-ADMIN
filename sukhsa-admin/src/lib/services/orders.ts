@@ -209,6 +209,34 @@ export async function setDelivered(orderId: string, itemId: string, delivered: b
   return { ...o, items };
 }
 
+/**
+ * Mark every product of the order delivered in one go ("Mark fully delivered"). Products partly sent get their due
+ * closed (the rest won't be sent), the same as their own Close due button. Each one can still be undone on its own.
+ */
+export async function setOrderDelivered(orderId: string, actor: Actor) {
+  const c = await col();
+  const o = await c.findOne({ _id: oid(orderId) });
+  if (!o) throw notFound("Order");
+  const open = o.items.filter((i) => !i.delivered);
+  if (!open.length) return o;
+  const now = new Date();
+  const items = o.items.map((i) => (i.delivered ? i : { ...i, delivered: true, deliveredAt: now, deliveredBy: actor.email }));
+  const r = await c.updateOne({ _id: o._id, updatedAt: o.updatedAt }, { $set: { items, nextDelivery: null, updatedAt: now } });
+  if (!r.matchedCount) throw new ApiError(409, CHANGED);
+  await logChange(actor, {
+    action: "order.delivered_all",
+    entity: "order",
+    entityId: o.orderNo,
+    changes: Object.fromEntries(
+      open.map((i) => {
+        const sent = itemSent(i);
+        return [`product ${o.items.indexOf(i) + 1} (${i.productName ?? i.size}, ${i.quantity} pcs)`, sent ? { from: `${i.quantity - sent} due`, to: "closed" } : { from: "pending", to: "delivered" }];
+      }),
+    ),
+  });
+  return { ...o, items, nextDelivery: null };
+}
+
 /** Product ids sent back by the edit form (null for a product added while editing). Read next to orderInput. */
 export const orderItemIds = z.object({ items: z.array(z.object({ id: z.string().max(20).nullable().optional() }).loose()) });
 
@@ -308,14 +336,22 @@ export async function deleteOrder(orderId: string, actor: Actor) {
 
 export interface OrderFilter {
   q?: string;
-  /** "open" = has products not yet delivered; "due" = partly sent, the rest still due; "done" = everything delivered */
-  status?: "open" | "due" | "done";
+  /**
+   * "open" = has products not yet delivered (any); "untouched" = open, nothing delivered or sent yet (the Orders "Open" tab);
+   * "partial" = started but not finished: some products delivered or some pieces sent;
+   * "due" = partly sent, the rest still due; "done" = everything delivered
+   */
+  status?: "open" | "untouched" | "partial" | "due" | "done";
 }
 
 /** Orders, newest first. */
 export async function listOrders(f: OrderFilter = {}) {
   const q: Record<string, unknown> = {};
-  if (f.status === "open" || f.status === "due") q.nextDelivery = { $ne: null };
+  if (f.status && f.status !== "done") q.nextDelivery = { $ne: null };
+  // Part-done (same rule as isPartialOrder): a product delivered, or pieces already sent. "untouched" is the opposite.
+  const started = [{ "items.delivered": true }, { "items.sent": { $gt: 0 } }];
+  if (f.status === "untouched") q.$nor = started;
+  if (f.status === "partial") q.$and = [{ $or: started }];
   if (f.status === "due") q["items.sent"] = { $gt: 0 };
   if (f.status === "done") q.nextDelivery = null;
   if (f.q?.trim()) {
