@@ -182,7 +182,7 @@ export interface OrderItem {
   spares?: import("@/lib/orders/fields").Spare[];
   /** Stone orders (Sarvottam, see orders/stone.ts): the inventory product, its name and category at the time of ordering, and the packing */
   productId?: string | null;
-  /** A Fix + Runner pair: the Runner stone (productId is the Fix one). Each piece ordered = one of each. */
+  /** A Jaam + Runner pair: the Runner stone (productId is the Jaam one). Each piece ordered = one of each. */
   pairProductId?: string | null;
   productName?: string | null;
   stoneType?: string | null;
@@ -465,14 +465,14 @@ export interface ProductionWorker {
 export interface ProductionItem {
   /** Product category, e.g. "BT", "JANTA" */
   category: string;
-  /** Short name without Fix / Runner, e.g. "18 BT Red", "18 Marshal Red 5x4" */
+  /** Short name without Jaam / Runner, e.g. "18 BT Red", "18 Marshal Red 5x4" */
   label: string;
   part: "fix" | "runner" | "pair" | "piece";
-  /** The inventory products made: Fix and / or Runner (a pair has both); "piece" products use fixProductId */
+  /** The inventory products made: Jaam and / or Runner (a pair has both); "piece" products use fixProductId */
   fixProductId: string | null;
   runnerProductId: string | null;
   quantity: number;
-  /** kg per piece (per pair = Fix + Runner), saved with the entry */
+  /** kg per piece (per pair = Jaam + Runner), saved with the entry */
   unitWeight: number;
   /** quantity x unitWeight */
   totalWeight: number;
@@ -521,6 +521,17 @@ export interface WorkRow {
   hourlyRate: number;
   /** hours x hourlyRate, rounded off to whole rupees (missing on rows saved before cost was added) */
   cost?: number;
+  /** Assistants who helped on this work: the same work, their own hours, rate and cost (missing on older rows) */
+  helpers?: WorkHelper[];
+}
+export interface WorkHelper {
+  employeeId: string;
+  empCode: string;
+  name: string;
+  hours: number;
+  hourlyRate: number;
+  /** hours x hourlyRate, rounded off to whole rupees */
+  cost: number;
 }
 
 /** Work Management (Sukhsa): work done in one department on one day. */

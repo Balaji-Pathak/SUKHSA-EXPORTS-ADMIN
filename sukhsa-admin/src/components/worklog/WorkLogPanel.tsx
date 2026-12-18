@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
+  Calculator,
   CheckCircle2,
   Clock,
   Download,
@@ -36,6 +37,7 @@ import { currentMonthIST, dayLabel, monthLabel } from "@/lib/dates";
 import {
   DEPARTMENTS,
   DEPT_LABEL,
+  perPiece,
   r2,
   type Department,
   type WorkType,
@@ -61,6 +63,15 @@ export interface WorkEntry {
     hours: number;
     hourlyRate: number;
     cost: number;
+    /** Assistants on this work: their own hours and cost */
+    helpers: {
+      employeeId: string;
+      empCode: string;
+      name: string;
+      hours: number;
+      hourlyRate: number;
+      cost: number;
+    }[];
   }[];
   totalQty: number;
   totalHours: number;
@@ -151,6 +162,27 @@ function StatTile({
   );
 }
 
+type WRow = WorkEntry["rows"][number];
+/** The row's whole cost and hours: the worker's plus every assistant's. */
+const rowTotal = (r: WRow) => r.cost + r.helpers.reduce((s, h) => s + h.cost, 0);
+const rowHours = (r: WRow) => r.hours + r.helpers.reduce((s, h) => s + h.hours, 0);
+/** "₹41.67/pc" */
+const pcText = (cost: number, qty: number) => {
+  const p = perPiece(cost, qty);
+  return p === null ? "" : `₹${p.toLocaleString("en-IN", { maximumFractionDigits: 2 })}/pc`;
+};
+/** One line under a row for each assistant. */
+const HelperLines = ({ r }: { r: WRow }) =>
+  r.helpers.length ? (
+    <span className="mt-0.5 block text-[11px] text-ink-faint">
+      {r.helpers.map((h) => (
+        <span key={h.employeeId} className="mr-2 inline-block">
+          + <span className="font-semibold text-ink-soft">{h.name}</span> (assistant) {h.hours.toLocaleString("en-IN", { maximumFractionDigits: 2 })}h · ₹{h.cost.toLocaleString("en-IN")}
+        </span>
+      ))}
+    </span>
+  ) : null;
+
 const rowLabel = (r: WorkEntry["rows"][number]) =>
   `${r.operation}${r.spareItem ? ` ${r.spareItem}` : ""}${r.chakkiPart ? ` · ${r.chakkiPart}` : ""}${r.size ? ` · ${r.size} ${r.category}` : ""}`;
 /** Small "Theka" tag on Theka rows (Normal shows nothing). */
@@ -186,7 +218,7 @@ export function WorkLogPanel({
     !words.length ||
     words.every((w) =>
       loose(
-        `${r.name} ${r.empCode} ${r.operation} ${r.spareItem ?? ""} ${r.chakkiPart ?? ""} ${r.size ?? ""}${r.category ?? ""} ${r.size ?? ""} ${r.category ?? ""} ${r.workType}`,
+        `${r.name} ${r.empCode} ${r.helpers.map((h) => `${h.name} ${h.empCode}`).join(" ")} ${r.operation} ${r.spareItem ?? ""} ${r.chakkiPart ?? ""} ${r.size ?? ""}${r.category ?? ""} ${r.size ?? ""} ${r.category ?? ""} ${r.workType}`,
       ).includes(w),
     );
 
@@ -197,15 +229,16 @@ export function WorkLogPanel({
     .filter((e) => e.rows.length > 0);
   const allRows = shown.flatMap((e) => e.rows);
   const totalQty = r2(allRows.reduce((s, r) => s + r.quantity, 0));
-  const totalHours = r2(allRows.reduce((s, r) => s + r.hours, 0));
-  const totalCost = allRows.reduce((s, r) => s + r.cost, 0);
-  const people = new Set(allRows.map((r) => r.employeeId)).size;
+  const totalHours = r2(allRows.reduce((s, r) => s + rowHours(r), 0));
+  const totalCost = allRows.reduce((s, r) => s + rowTotal(r), 0);
+  const people = new Set(allRows.flatMap((r) => [r.employeeId, ...r.helpers.map((h) => h.employeeId)])).size;
+  const avgPiece = perPiece(totalCost, totalQty);
   const countOf = (d: Department) =>
     entries.filter((e) => e.department === d).length;
   const sumRows = (rows: WorkEntry["rows"]) => ({
     qty: r2(rows.reduce((s, r) => s + r.quantity, 0)),
-    hours: r2(rows.reduce((s, r) => s + r.hours, 0)),
-    cost: rows.reduce((s, r) => s + r.cost, 0),
+    hours: r2(rows.reduce((s, r) => s + rowHours(r), 0)),
+    cost: rows.reduce((s, r) => s + rowTotal(r), 0),
   });
 
   return (
@@ -232,7 +265,7 @@ export function WorkLogPanel({
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-5">
         <StatTile
           icon={Package}
           tone="sky"
@@ -261,6 +294,14 @@ export function WorkLogPanel({
           label="Labour cost"
           value={rupees(totalCost)}
           hint={`${shown.length} entr${shown.length === 1 ? "y" : "ies"} · ${dept ? DEPT_LABEL[dept] : "all departments"}`}
+        />
+        <StatTile
+          icon={Calculator}
+          tone="accent"
+          label="Average cost per piece"
+          value={avgPiece === null ? "—" : `₹${num(avgPiece)}`}
+          unit={avgPiece === null ? undefined : "/pc"}
+          hint={`${monthLabel(month)}${month === currentMonthIST() ? " till date" : ""} · labour cost ÷ quantity`}
           featured
         />
       </div>
@@ -363,6 +404,7 @@ export function WorkLogPanel({
                       <div className="text-right text-xs tabular-nums text-ink-soft">
                         Qty {num(s.qty)} · {num(s.hours)}h ·{" "}
                         <b className="text-ink">{rupees(s.cost)}</b>
+                        {pcText(s.cost, s.qty) && <span className="block text-brand">{pcText(s.cost, s.qty)}</span>}
                       </div>
                     </div>
                     <ul className="space-y-1 text-xs">
@@ -374,10 +416,12 @@ export function WorkLogPanel({
                               · {rowLabel(r)}
                             </span>
                             <ThekaTag r={r} />
+                            <HelperLines r={r} />
                           </span>
-                          <span className="shrink-0 tabular-nums text-ink-soft">
-                            Qty {num(r.quantity)} · {num(r.hours)}h ·{" "}
-                            {rupees(r.cost)}
+                          <span className="shrink-0 text-right tabular-nums text-ink-soft">
+                            Qty {num(r.quantity)} · {num(rowHours(r))}h ·{" "}
+                            {rupees(rowTotal(r))}
+                            {pcText(rowTotal(r), r.quantity) && <span className="block font-semibold text-brand">{pcText(rowTotal(r), r.quantity)}</span>}
                           </span>
                         </li>
                       ))}
@@ -408,7 +452,7 @@ export function WorkLogPanel({
                     <th className={table.th}>Date</th>
                     <th className={table.th}>Department</th>
                     <th className={table.th}>
-                      Employee · work · size · quantity · hours · cost
+                      Employee · work · size · quantity · hours · cost · per piece
                     </th>
                     <th className={table.thNum}>Quantity</th>
                     <th className={table.thNum}>Hours</th>
@@ -417,6 +461,9 @@ export function WorkLogPanel({
                       title="Hours × hourly rate, rounded off to whole rupees"
                     >
                       Cost
+                    </th>
+                    <th className={table.thNum} title="Cost ÷ quantity">
+                      Per piece
                     </th>
                     <th className={table.th} />
                   </tr>
@@ -450,10 +497,12 @@ export function WorkLogPanel({
                                     · {rowLabel(r)}
                                   </span>
                                   <ThekaTag r={r} />
+                                  <HelperLines r={r} />
                                 </span>
-                                <span className="tabular-nums text-ink-soft">
-                                  Qty {num(r.quantity)} · {num(r.hours)}h ·{" "}
-                                  {rupees(r.cost)}
+                                <span className="text-right tabular-nums text-ink-soft">
+                                  Qty {num(r.quantity)} · {num(rowHours(r))}h ·{" "}
+                                  {rupees(rowTotal(r))}
+                                  {pcText(rowTotal(r), r.quantity) && <span className="ml-1.5 font-semibold text-brand">{pcText(rowTotal(r), r.quantity)}</span>}
                                 </span>
                               </li>
                             ))}
@@ -472,6 +521,9 @@ export function WorkLogPanel({
                         </td>
                         <td className={`${table.num} font-bold text-ink`}>
                           {rupees(s.cost)}
+                        </td>
+                        <td className={`${table.num} font-semibold text-brand`}>
+                          {perPiece(s.cost, s.qty) === null ? "—" : `₹${num(perPiece(s.cost, s.qty)!)}`}
                         </td>
                         <td className={`${table.td} text-right`}>
                           <span className="inline-flex items-center gap-1">
@@ -504,6 +556,9 @@ export function WorkLogPanel({
                     </td>
                     <td className={table.num}>
                       <b>{rupees(totalCost)}</b>
+                    </td>
+                    <td className={table.num}>
+                      <b>{avgPiece === null ? "—" : `₹${num(avgPiece)}`}</b>
                     </td>
                     <td className={table.td} />
                   </tr>

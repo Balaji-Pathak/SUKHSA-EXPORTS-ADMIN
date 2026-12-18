@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, useTransition } from "react";
+import { Fragment, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Copy, Plus, X } from "lucide-react";
+import { ArrowLeft, Copy, CornerDownRight, Plus, UserPlus, X } from "lucide-react";
 import { FormError } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
 import { toast } from "@/components/ui/dialogs";
@@ -13,6 +13,7 @@ import {
   chakkiPartsFor,
   DEPARTMENTS,
   DEPT_LABEL,
+  MAX_HELPERS,
   MAX_HOURS_A_DAY,
   OPERATIONS,
   OP_LABEL,
@@ -28,6 +29,7 @@ import {
   sizesFor,
   spareOptions,
   hasOption,
+  perPiece,
   type Department,
   type WorkType,
 } from "@/lib/work-log";
@@ -39,6 +41,8 @@ const num = (n: number, d = 2) =>
   n.toLocaleString("en-IN", { maximumFractionDigits: d });
 const personLabel = (p: Person) => `${p.name} (${p.empCode})`;
 
+/** An assistant on a row: who and their hours (the work is the row's). */
+type Helper = { key: number; who: string; employeeId: string; hours: string };
 /** One row of the sheet: one employee, one kind of work. `who` is the text in the employee box. */
 type Row = {
   key: number;
@@ -52,6 +56,7 @@ type Row = {
   workType: WorkType;
   qty: string;
   hours: string;
+  helpers: Helper[];
 };
 let rowKey = 0;
 const blank = (from?: Partial<Row>): Row => ({
@@ -66,8 +71,10 @@ const blank = (from?: Partial<Row>): Row => ({
   workType: "normal",
   qty: "",
   hours: "",
+  helpers: [],
   ...from,
 });
+const helperBlank = (h: Helper) => !h.who.trim() && !h.hours.trim();
 /** A row nobody has started filling is left out when saving. */
 const isBlank = (r: Row) =>
   !r.who.trim() &&
@@ -75,7 +82,8 @@ const isBlank = (r: Row) =>
   !r.spareItem.trim() &&
   !r.chakkiPart &&
   !r.qty.trim() &&
-  !r.hours.trim();
+  !r.hours.trim() &&
+  r.helpers.every(helperBlank);
 
 const cell = `${field.input} !py-2 !text-sm`;
 const DEPT_HINT: Record<Department, string> = {
@@ -104,13 +112,13 @@ export function WorkLogForm({
   // Saved entries keep showing employees who were switched off since
   const people = useMemo(() => {
     const m = new Map(employees.map((p) => [p.id, p]));
-    for (const r of entry?.rows ?? [])
-      if (!m.has(r.employeeId))
-        m.set(r.employeeId, {
-          id: r.employeeId,
-          name: r.name,
-          empCode: r.empCode,
-          hourlyRate: r.hourlyRate,
+    for (const w of (entry?.rows ?? []).flatMap((r) => [r, ...r.helpers]))
+      if (!m.has(w.employeeId))
+        m.set(w.employeeId, {
+          id: w.employeeId,
+          name: w.name,
+          empCode: w.empCode,
+          hourlyRate: w.hourlyRate,
         });
     return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
   }, [employees, entry]);
@@ -121,7 +129,12 @@ export function WorkLogForm({
   const byId = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
   // Editing keeps the rate each employee was saved with; anyone new takes today's rate (like the server)
   const savedRate = useMemo(
-    () => new Map((entry?.rows ?? []).map((r) => [r.employeeId, r.hourlyRate])),
+    () =>
+      new Map(
+        (entry?.rows ?? [])
+          .flatMap((r) => [r, ...r.helpers])
+          .map((w) => [w.employeeId, w.hourlyRate]),
+      ),
     [entry],
   );
   const rateOf = (id: string) => savedRate.get(id) ?? byId.get(id)?.hourlyRate ?? 0;
@@ -149,6 +162,10 @@ export function WorkLogForm({
             workType: r.workType,
             qty: String(r.quantity),
             hours: String(r.hours),
+            helpers: r.helpers.map((h) => {
+              const hp = byId.get(h.employeeId);
+              return { key: ++rowKey, who: hp ? personLabel(hp) : h.name, employeeId: h.employeeId, hours: String(h.hours) };
+            }),
           });
         });
     return s;
@@ -198,9 +215,22 @@ export function WorkLogForm({
     if (h === null || h <= 0)
       return r.hours.trim() ? "Hours like 4.25 or 4:15" : "Enter the hours";
     if (h > MAX_HOURS_A_DAY) return `At most ${MAX_HOURS_A_DAY} hours`;
+    if (r.helpers.some((x) => helperProblem(r, x))) return "Check the assistant below";
     return null;
   };
   const problem = (r: Row) => problemIn(dept, r);
+  /** What is wrong with an assistant (null = fine, or left empty: then it is left out). */
+  const helperProblem = (r: Row, x: Helper): string | null => {
+    if (helperBlank(x)) return null;
+    if (!x.employeeId) return x.who.trim() ? "Pick the assistant from the list" : "Choose the assistant";
+    if (x.employeeId === r.employeeId) return "Can't be their own assistant";
+    if (r.helpers.some((y) => y.key !== x.key && y.employeeId === x.employeeId && r.helpers.indexOf(y) < r.helpers.indexOf(x))) return "Added twice";
+    const h = parseHours(x.hours);
+    if (h === null || h <= 0) return x.hours.trim() ? "Hours like 4.25 or 4:15" : "Enter the hours";
+    if (h > MAX_HOURS_A_DAY) return `At most ${MAX_HOURS_A_DAY} hours`;
+    return null;
+  };
+  const helpersOf = (r: Row) => r.helpers.filter((x) => !helperBlank(x));
 
   // Every department that has rows filled in (what Save will save)
   const parts = DEPARTMENTS.map((d) => {
@@ -212,18 +242,27 @@ export function WorkLogForm({
   const wrongCount = wrongParts.reduce((n, x) => n + x.wrong.length, 0);
   // Hours of each employee over all their rows, in every department
   const hoursBy = new Map<string, number>();
-  for (const r of ok)
-    hoursBy.set(
-      r.employeeId,
-      r2((hoursBy.get(r.employeeId) ?? 0) + hoursOf(r)!),
-    );
+  const addHours = (id: string, h: number) =>
+    hoursBy.set(id, r2((hoursBy.get(id) ?? 0) + h));
+  for (const r of ok) {
+    addHours(r.employeeId, hoursOf(r)!);
+    for (const x of helpersOf(r)) addHours(x.employeeId, parseHours(x.hours)!);
+  }
   const overworked = [...hoursBy]
     .filter(([, h]) => h > MAX_HOURS_A_DAY)
     .map(([id]) => id);
   const totalQty = r2(ok.reduce((s, r) => s + Number(r.qty), 0));
-  const totalHours = r2(ok.reduce((s, r) => s + hoursOf(r)!, 0));
+  const totalHours = r2(
+    ok.reduce(
+      (s, r) => s + hoursOf(r)! + helpersOf(r).reduce((t, x) => t + parseHours(x.hours)!, 0),
+      0,
+    ),
+  );
   const costOf = (r: Row) => rowCost(hoursOf(r) ?? 0, rateOf(r.employeeId));
-  const totalCost = ok.reduce((s, r) => s + costOf(r), 0);
+  const helperCost = (x: Helper) => rowCost(parseHours(x.hours) ?? 0, rateOf(x.employeeId));
+  /** The worker's cost plus every assistant's */
+  const rowTotal = (r: Row) => costOf(r) + helpersOf(r).reduce((s, x) => s + (x.employeeId ? helperCost(x) : 0), 0);
+  const totalCost = ok.reduce((s, r) => s + rowTotal(r), 0);
   const valid =
     !!date && ok.length > 0 && wrongCount === 0 && overworked.length === 0;
 
@@ -245,14 +284,22 @@ export function WorkLogForm({
       operation,
       ...(spares && operation !== r.operation ? { spareItem: "" } : {}),
     });
-  /** Same employee, new work: copies the row without the quantity and hours. */
+  /** Same employee, new work: copies the row without the quantity, hours and assistants. */
   const copyRow = (r: Row) =>
     setRows((rs) => {
       const i = rs.findIndex((x) => x.key === r.key);
       const next = [...rs];
-      next.splice(i + 1, 0, { ...r, key: ++rowKey, qty: "", hours: "" });
+      next.splice(i + 1, 0, { ...r, key: ++rowKey, qty: "", hours: "", helpers: [] });
       return next;
     });
+  const addHelper = (r: Row) =>
+    setRow(r.key, { helpers: [...r.helpers, { key: ++rowKey, who: "", employeeId: "", hours: "" }] });
+  const setHelper = (r: Row, key: number, patch: Partial<Helper>) =>
+    setRow(r.key, { helpers: r.helpers.map((x) => (x.key === key ? { ...x, ...patch } : x)) });
+  const setHelperWho = (r: Row, key: number, text: string) =>
+    setHelper(r, key, { who: text, employeeId: byLabel.get(text.trim().toLowerCase())?.id ?? "" });
+  const removeHelper = (r: Row, key: number) =>
+    setRow(r.key, { helpers: r.helpers.filter((x) => x.key !== key) });
   const removeRow = (key: number) =>
     setRows((rs) =>
       rs.length > 1 ? rs.filter((r) => r.key !== key) : [blank()],
@@ -291,6 +338,7 @@ export function WorkLogForm({
             workType: r.workType,
             quantity: Number(r.qty),
             hours: hoursOf(r),
+            helpers: helpersOf(r).map((x) => ({ employeeId: x.employeeId, hours: parseHours(x.hours) })),
           })),
           note: note.trim() || null,
         }));
@@ -405,7 +453,7 @@ export function WorkLogForm({
         <div className="overflow-hidden rounded-2xl border border-line bg-surface">
           <div className="max-h-[60dvh] overflow-auto">
             <table
-              className={`w-full text-left text-sm ${spares || chakki ? "min-w-[1300px]" : "min-w-[1120px]"}`}
+              className={`w-full text-left text-sm ${spares || chakki ? "min-w-[1420px]" : "min-w-[1240px]"}`}
             >
               <thead className="sticky top-0 z-10 bg-surface-2">
                 <tr className="text-xs font-semibold uppercase tracking-wider text-ink-faint">
@@ -421,6 +469,7 @@ export function WorkLogForm({
                   <th className="w-24 px-2 py-2.5 text-right">Quantity</th>
                   <th className="w-24 px-2 py-2.5 text-right">Hours</th>
                   <th className="w-28 px-2 py-2.5 text-right">Cost</th>
+                  <th className="w-28 px-2 py-2.5 text-right" title="Worker + assistants cost ÷ quantity">Per piece</th>
                   <th className="w-28 px-2 py-2.5">Work type</th>
                   <th className="w-20 px-2 py-2.5" />
                 </tr>
@@ -431,9 +480,11 @@ export function WorkLogForm({
                   const over = overworked.includes(r.employeeId);
                   const opts = spareOptions(r.operation);
                   const sized = !noSize(dept, r.operation);
+                  const workCols = 1 + (spares ? 1 : 0) + (chakki ? 1 : 0) + 2 + 1;
+                  const each = perPiece(rowTotal(r), Number(r.qty) || 0);
                   return (
+                    <Fragment key={r.key}>
                     <tr
-                      key={r.key}
                       className={`border-t border-line align-top ${isBlank(r) ? "" : err || over ? "bg-red-500/5" : "bg-brand-soft/30"}`}
                     >
                       <td className="px-3 py-2.5 text-xs font-semibold text-ink-faint">
@@ -458,6 +509,15 @@ export function WorkLogForm({
                             {num(hoursBy.get(r.employeeId) ?? 0)}h in total: at
                             most {MAX_HOURS_A_DAY}
                           </span>
+                        )}
+                        {r.helpers.length < MAX_HELPERS && (
+                          <button
+                            type="button"
+                            onClick={() => addHelper(r)}
+                            className="mt-1 inline-flex items-center gap-1 rounded-md px-1 text-xs font-semibold text-brand hover:underline"
+                          >
+                            <UserPlus className="size-3.5" /> Add assistant
+                          </button>
                         )}
                       </td>
                       <td className="px-2 py-1.5">
@@ -614,7 +674,21 @@ export function WorkLogForm({
                             <span className="block text-[11px] text-ink-faint">
                               × ₹{num(rateOf(r.employeeId))}/h
                             </span>
+                            {helpersOf(r).length > 0 && (
+                              <span className="block text-[11px] font-semibold text-ink-soft" title="Worker + assistants">
+                                Total {rupees(rowTotal(r))}
+                              </span>
+                            )}
                           </>
+                        ) : (
+                          <span className="block pt-2 text-ink-faint">—</span>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums">
+                        {r.employeeId && (hoursOf(r) ?? 0) > 0 && each !== null ? (
+                          <b className="block pt-2 text-brand" title={`${rupees(rowTotal(r))} ÷ ${num(Number(r.qty))}`}>
+                            ₹{num(each)}
+                          </b>
                         ) : (
                           <span className="block pt-2 text-ink-faint">—</span>
                         )}
@@ -661,6 +735,73 @@ export function WorkLogForm({
                         </span>
                       </td>
                     </tr>
+                    {r.helpers.map((x, j) => {
+                      const hErr = helperProblem(r, x);
+                      const xh = parseHours(x.hours);
+                      return (
+                        <tr key={x.key} className={`align-top ${hErr ? "bg-red-500/5" : "bg-surface-2/40"}`}>
+                          <td className="px-3 py-2 text-ink-faint">
+                            <CornerDownRight className="size-4" />
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <input
+                              list="wl-people"
+                              value={x.who}
+                              onChange={(e) => setHelperWho(r, x.key, e.target.value)}
+                              placeholder="Search assistant…"
+                              aria-label={`Assistant ${j + 1} of row ${i + 1}`}
+                              className={`${cell} ${x.who.trim() && !x.employeeId ? "border-red-500!" : ""}`}
+                            />
+                            {hErr && <span className="mt-1 block text-xs font-semibold text-red-600">{hErr}</span>}
+                          </td>
+                          <td colSpan={workCols} className="px-2 py-1.5">
+                            <span className="flex h-9 items-center gap-1.5 rounded-xl border border-dashed border-line px-3 text-xs text-ink-faint">
+                              <span className="rounded bg-brand-soft px-1.5 py-px text-[10px] font-bold uppercase text-brand">Assistant</span>
+                              Same work as {r.employeeId ? (byId.get(r.employeeId)?.name ?? "the worker") : "the worker above"}: only the hours are their own
+                            </span>
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <input
+                              inputMode="decimal"
+                              value={x.hours}
+                              onChange={(e) => setHelper(r, x.key, { hours: e.target.value })}
+                              placeholder="2:00"
+                              title="4.25 or 4:15 = 4 hours 15 minutes"
+                              className={`${cell} text-right tabular-nums`}
+                              aria-label={`Hours of assistant ${j + 1} of row ${i + 1}`}
+                            />
+                            {xh !== null && xh > 0 && <span className="mt-0.5 block text-right text-[11px] text-ink-faint">{hoursLabel(xh)}</span>}
+                          </td>
+                          <td className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums">
+                            {x.employeeId && xh !== null && xh > 0 ? (
+                              <>
+                                <b className="block pt-2 text-ink">{rupees(helperCost(x))}</b>
+                                <span className="block text-[11px] text-ink-faint">× ₹{num(rateOf(x.employeeId))}/h</span>
+                              </>
+                            ) : (
+                              <span className="block pt-2 text-ink-faint">—</span>
+                            )}
+                          </td>
+                          <td />
+                          <td className="px-2 py-1.5 text-xs text-ink-faint">
+                            <span className="block pt-2">{WORK_TYPE_LABEL[r.workType]}</span>
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <span className="flex justify-end pt-1">
+                              <button
+                                type="button"
+                                onClick={() => removeHelper(r, x.key)}
+                                className="rounded-lg p-1.5 text-ink-faint hover:bg-red-500/10 hover:text-red-600"
+                                aria-label={`Remove assistant ${j + 1} of row ${i + 1}`}
+                              >
+                                <X className="size-4" />
+                              </button>
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -724,6 +865,14 @@ export function WorkLogForm({
               {rupees(totalCost)}
             </div>
           </div>
+          {perPiece(totalCost, totalQty) !== null && (
+            <div title="Cost ÷ quantity">
+              <div className="text-xs text-ink-faint">Per piece</div>
+              <div className="font-semibold tabular-nums text-brand">
+                ₹{num(perPiece(totalCost, totalQty)!)}
+              </div>
+            </div>
+          )}
           {hoursBy.size > 0 && (
             <div className="flex max-w-xl flex-wrap gap-1">
               {[...hoursBy].map(([id, h]) => (

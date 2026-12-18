@@ -10,8 +10,11 @@
  *              Loading / Unloading (Salt, Chakki or Spares) have no category or size;
  *              Handi Kasae and Panni Lagana have no option
  *   Every row is Normal or Theka work.
- *   Cost of a row = hours x the employee's hourly rate, rounded off to whole rupees (4h 15m x ₹85.70 = 364.23 -> ₹364).
- *   The rate is saved on each row, so a later pay change never alters saved work.
+ *   A row can have assistants (helpers): other employees who helped on the same work. They share the row's work
+ *   (operation, size, quantity, work type); only their hours are their own.
+ *   Cost of a row = hours x the employee's hourly rate, rounded off to whole rupees (4h 15m x ₹85.70 = 364.23 -> ₹364),
+ *   plus each assistant's hours x their rate. Cost per piece = the row's whole cost / its quantity.
+ *   The rates are saved on each row, so a later pay change never alters saved work.
  */
 import { COMPANY } from "@/lib/company";
 import { SPARE_PARTS, fieldOf } from "@/lib/orders/fields";
@@ -73,14 +76,25 @@ export const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 /** Cost of one row: hours (4h 15m = 4.25) x hourly rate, rounded off to whole rupees (555.50 -> 556, 555.45 -> 555). */
 export const rowCost = (hours: number, hourlyRate: number) => Math.round(r2(Math.max(0, hours) * Math.max(0, hourlyRate)));
 
-/** Totals of one entry, as the form shows them and the server saves them. */
-export function workFigures(rows: { quantity: number; hours: number; hourlyRate: number }[]) {
+/** At most this many assistants on one row of work. */
+export const MAX_HELPERS = 5;
+
+/** ₹ per piece: the whole cost / quantity, to the paisa (null when nothing was made). */
+export const perPiece = (cost: number, quantity: number) => (quantity > 0 ? r2(cost / quantity) : null);
+
+type FigRow = { quantity: number; hours: number; hourlyRate: number; helpers?: { hours: number; hourlyRate: number }[] };
+/** Totals of one entry, as the form shows them and the server saves them. Assistants add their hours and cost, not quantity. */
+export function workFigures(rows: FigRow[]) {
   const costs = rows.map((r) => rowCost(r.hours, r.hourlyRate));
+  const helperCosts = rows.map((r) => (r.helpers ?? []).map((h) => rowCost(h.hours, h.hourlyRate)));
+  const rowTotals = costs.map((c, i) => c + helperCosts[i]!.reduce((s, x) => s + x, 0));
   return {
     costs,
+    helperCosts,
+    rowTotals,
     totalQty: r2(rows.reduce((s, r) => s + r.quantity, 0)),
-    totalHours: r2(rows.reduce((s, r) => s + r.hours, 0)),
-    totalCost: costs.reduce((s, c) => s + c, 0),
+    totalHours: r2(rows.reduce((s, r) => s + r.hours + (r.helpers ?? []).reduce((t, h) => t + h.hours, 0), 0)),
+    totalCost: rowTotals.reduce((s, c) => s + c, 0),
   };
 }
 

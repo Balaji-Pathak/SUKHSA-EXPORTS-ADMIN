@@ -4,8 +4,8 @@ import { COLLECTIONS, type Employee, type WorkLog } from "@/lib/schema";
 import { ApiError, type Actor } from "@/lib/api/errors";
 import { COMPANY } from "@/lib/company";
 import { monthLabel } from "@/lib/dates";
-import { DEPARTMENTS, DEPT_LABEL, OPERATIONS, WORK_TYPE_LABEL, chakkiPartsFor, hasChakki, hasOption, noSize, parseHours, r2, spareOptions, workProblem, type Department, type WorkType } from "@/lib/work-log";
-import { assertEnabled, costOf, createWork, listWork, totalCostOf, workInput, type WorkInput } from "@/lib/services/work-log";
+import { DEPARTMENTS, DEPT_LABEL, OPERATIONS, WORK_TYPE_LABEL, chakkiPartsFor, hasChakki, hasOption, noSize, parseHours, perPiece, r2, spareOptions, workProblem, type Department, type WorkType } from "@/lib/work-log";
+import { assertEnabled, costOf, createWork, listWork, rowTotalCost, totalCostOf, workInput, type WorkInput } from "@/lib/services/work-log";
 import { parseDate, readGrids, text, type Grid } from "./import";
 import type { Cell, Column, SheetTab, Workbook } from "./layout";
 
@@ -15,10 +15,12 @@ import type { Cell, Column, SheetTab, Workbook } from "./layout";
  * on its first row. Tab 2 "Employees": one line per employee with their hours per department, Normal / Theka hours,
  * quantity and days worked. The import reads tab 1 back.
  *
- *   Entry | Date | Department | Employee name | Work type | Operation / Colour / Spare part | Option | Chakki part |
- *   Category | Size | Quantity | Hours | Cost (₹) | Note
+ *   Entry | Date | Department | Employee name | Role | Work type | Operation / Colour / Spare part | Option | Chakki part |
+ *   Category | Size | Quantity | Hours | Cost (₹) | Total cost (₹) | Cost per piece (₹) | Note
  *
- * Cost = hours x the employee's hourly rate, rounded off to whole rupees. The import ignores it (always worked out again).
+ * Role: Worker, or Assistant for someone who helped on the worker's row above (same work; only their hours and cost;
+ * no quantity). Cost = hours x the employee's hourly rate, rounded off to whole rupees. Total cost (on the worker's row)
+ * = worker + assistants; Cost per piece = Total cost / Quantity. The import ignores the costs (always worked out again).
  *
  * Import: Date and Department may also be left empty on the next rows of an entry. Work type empty = Normal.
  * Entries already saved are skipped, so importing an export again adds nothing.
@@ -29,6 +31,7 @@ export const WORK_COLUMNS: Column[] = [
   { header: "Date", kind: "text", width: 12 },
   { header: "Department", kind: "text", width: 12 },
   { header: "Employee name", kind: "text", width: 26 },
+  { header: "Role", kind: "text", width: 10 },
   { header: "Work type", kind: "text", width: 10 },
   { header: "Operation", kind: "text", width: 20 },
   { header: "Option", kind: "text", width: 18 },
@@ -38,6 +41,8 @@ export const WORK_COLUMNS: Column[] = [
   { header: "Quantity", kind: "qty", width: 10 },
   { header: "Hours", kind: "hours", width: 8 },
   { header: "Cost (₹)", kind: "rupees", width: 11 },
+  { header: "Total cost (₹)", kind: "rupees", width: 13 },
+  { header: "Cost per piece (₹)", kind: "money", width: 15 },
   { header: "Note", kind: "text", width: 24 },
 ];
 
@@ -68,22 +73,11 @@ export async function workLogWorkbook(month: string | null, template = false): P
   entries.forEach((e, n) => {
     e.rows.forEach((r, j) => {
       const first = j === 0;
-      rows.push([
-        n + 1,
-        e.date,
-        DEPT_LABEL[e.department],
-        who(r),
-        WORK_TYPE_LABEL[r.workType ?? "normal"],
-        r.operation,
-        r.spareItem ?? "",
-        r.chakkiPart ?? "",
-        r.category ?? "",
-        r.size ?? "",
-        r.quantity,
-        r.hours,
-        costOf(r),
-        first ? (e.note ?? "") : "",
-      ]);
+      const work = [WORK_TYPE_LABEL[r.workType ?? "normal"], r.operation, r.spareItem ?? "", r.chakkiPart ?? "", r.category ?? "", r.size ?? ""];
+      const total = rowTotalCost(r);
+      rows.push([n + 1, e.date, DEPT_LABEL[e.department], who(r), "Worker", ...work, r.quantity, r.hours, costOf(r), total, perPiece(total, r.quantity), first ? (e.note ?? "") : ""]);
+      // Assistants: the same work on their own rows, with only their hours and cost
+      for (const h of r.helpers ?? []) rows.push([n + 1, e.date, DEPT_LABEL[e.department], who(h), "Assistant", ...work, null, h.hours, h.cost, null, null, ""]);
     });
     qty = r2(qty + e.totalQty);
     hours = r2(hours + e.totalHours);
@@ -93,40 +87,45 @@ export async function workLogWorkbook(month: string | null, template = false): P
     ? [
         `${COMPANY.name} · WORK MANAGEMENT (template)`,
         "One row per work. Rows of one entry share the Entry number; Date and Department on its first row. Department: Welding, Colour, Fitting or Spares. Work type: Normal or Theka.",
-        "Welding / Fitting: Operation · Colour: the colour in Operation · Spares: the spare part in Operation and its choice in Option. Colour and Fitting also need the Chakki part. Category JT or BT, Size e.g. 16.",
+        "Welding / Fitting: Operation · Colour: the colour in Operation · Spares: the spare part in Operation and its choice in Option. Colour and Fitting also need the Chakki part. Category JT or BT, Size e.g. 16. Role: Worker (or empty), or Assistant on the row under the worker they helped: only Employee name and Hours are needed.",
       ]
-    : [`${COMPANY.name} · WORK MANAGEMENT ${monthLabel(month!).toUpperCase()}`, "One row per work · Cost = hours × hourly rate, rounded off to whole rupees · Spares Loading / Unloading have no category or size", `${entries.length} entries`];
+    : [`${COMPANY.name} · WORK MANAGEMENT ${monthLabel(month!).toUpperCase()}`, "One row per work; assistants on the rows under it (Role: Assistant) · Cost = hours × hourly rate, rounded off · Total cost = worker + assistants · Cost per piece = Total cost ÷ Quantity", `${entries.length} entries`];
   const tab: SheetTab = {
     name: template ? "Work Management" : `Work ${month}`,
     title,
     columns: WORK_COLUMNS,
     rows,
-    footer: entries.length ? [{ cells: ["", "TOTAL", "", "", "", "", "", "", "", "", qty, hours, cost, ""], style: "total" }] : [],
+    footer: entries.length ? [{ cells: ["", "TOTAL", "", "", "", "", "", "", "", "", "", qty, hours, cost, cost, perPiece(cost, qty), ""], style: "total" }] : [],
   };
   return { title: tab.name, tabs: template ? [tab] : [tab, employeesTab(entries, month!)] };
 }
 
 /** One line per employee: their hours in each department, Normal / Theka hours, quantity and days worked. */
 function employeesTab(entries: WorkLog[], month: string): SheetTab {
-  type Sum = { name: string; empCode: string; days: Set<string>; dept: Record<Department, number>; normal: number; theka: number; qty: number; cost: number };
+  type Sum = { name: string; empCode: string; days: Set<string>; dept: Record<Department, number>; normal: number; theka: number; assist: number; qty: number; cost: number };
   const by = new Map<string, Sum>();
+  const add = (e: WorkLog, w: { employeeId: string; name: string; empCode: string; hours: number }, theka: boolean, qty: number, cost: number, assistant: boolean) => {
+    const s = by.get(w.employeeId) ?? { name: w.name, empCode: w.empCode, days: new Set<string>(), dept: { welding: 0, colour: 0, fitting: 0, spares: 0 }, normal: 0, theka: 0, assist: 0, qty: 0, cost: 0 };
+    s.days.add(e.date);
+    s.dept[e.department] = r2(s.dept[e.department] + w.hours);
+    if (theka) s.theka = r2(s.theka + w.hours);
+    else s.normal = r2(s.normal + w.hours);
+    if (assistant) s.assist = r2(s.assist + w.hours);
+    s.qty = r2(s.qty + qty);
+    s.cost += cost;
+    by.set(w.employeeId, s);
+  };
   for (const e of entries)
     for (const r of e.rows) {
-      const s = by.get(r.employeeId) ?? { name: r.name, empCode: r.empCode, days: new Set<string>(), dept: { welding: 0, colour: 0, fitting: 0, spares: 0 }, normal: 0, theka: 0, qty: 0, cost: 0 };
-      s.days.add(e.date);
-      s.dept[e.department] = r2(s.dept[e.department] + r.hours);
-      if (r.workType === "theka") s.theka = r2(s.theka + r.hours);
-      else s.normal = r2(s.normal + r.hours);
-      s.qty = r2(s.qty + r.quantity);
-      s.cost += costOf(r);
-      by.set(r.employeeId, s);
+      add(e, r, r.workType === "theka", r.quantity, costOf(r), false);
+      for (const h of r.helpers ?? []) add(e, h, r.workType === "theka", 0, h.cost, true);
     }
   const list = [...by.values()].sort((a, b) => a.name.localeCompare(b.name));
   const sum = (f: (s: Sum) => number) => r2(list.reduce((t, s) => t + f(s), 0));
   const hoursOf = (s: Sum) => r2(s.normal + s.theka);
   return {
     name: "Employees",
-    title: [`${COMPANY.name} · WORK BY EMPLOYEE ${monthLabel(month).toUpperCase()}`, "Hours per department, Normal and Theka hours, quantity, cost and days worked · Cost = hours × hourly rate, rounded off to whole rupees", `${list.length} employees`],
+    title: [`${COMPANY.name} · WORK BY EMPLOYEE ${monthLabel(month).toUpperCase()}`, "Hours per department, Normal and Theka hours, hours as an assistant, quantity, cost and days worked · Cost = hours × hourly rate, rounded off to whole rupees · Quantity counts only work done as the worker", `${list.length} employees`],
     columns: [
       { header: "Employee code", kind: "text", width: 13 },
       { header: "Employee name", kind: "text", width: 26 },
@@ -135,11 +134,12 @@ function employeesTab(entries: WorkLog[], month: string): SheetTab {
       { header: "Normal hours", kind: "hours", width: 12 },
       { header: "Theka hours", kind: "hours", width: 12 },
       { header: "Total hours", kind: "hours", width: 12 },
+      { header: "As assistant (hours)", kind: "hours", width: 17 },
       { header: "Quantity", kind: "qty", width: 10 },
       { header: "Total cost (₹)", kind: "rupees", width: 14 },
     ],
-    rows: list.map((s) => [s.empCode, s.name, s.days.size, ...DEPARTMENTS.map((d) => s.dept[d] || null), s.normal || null, s.theka || null, hoursOf(s), s.qty, s.cost]),
-    footer: list.length ? [{ cells: ["", "TOTAL", null, ...DEPARTMENTS.map((d) => sum((s) => s.dept[d])), sum((s) => s.normal), sum((s) => s.theka), sum(hoursOf), sum((s) => s.qty), sum((s) => s.cost)], style: "total" }] : [],
+    rows: list.map((s) => [s.empCode, s.name, s.days.size, ...DEPARTMENTS.map((d) => s.dept[d] || null), s.normal || null, s.theka || null, hoursOf(s), s.assist || null, s.qty, s.cost]),
+    footer: list.length ? [{ cells: ["", "TOTAL", null, ...DEPARTMENTS.map((d) => sum((s) => s.dept[d])), sum((s) => s.normal), sum((s) => s.theka), sum(hoursOf), sum((s) => s.assist), sum((s) => s.qty), sum((s) => s.cost)], style: "total" }] : [],
   };
 }
 
@@ -152,6 +152,7 @@ const COLS = {
   department: ["department", "workdepartment", "dept"],
   name: ["employeename", "employee", "name", "worker"],
   code: ["employeecode", "empcode", "employeeid", "code"],
+  role: ["role", "workerassistant", "workerhelper", "as"],
   workType: ["worktype", "type"],
   operation: ["operation", "work", "colour", "color", "sparepart", "operationcoloursparepart"],
   option: ["option", "spareoption", "item"],
@@ -185,9 +186,12 @@ const pick = (list: string[], v: string) => list.find((x) => loose(x) === loose(
 const DEPT_BY_TEXT = new Map<string, Department>(DEPARTMENTS.flatMap((d) => [[norm(d), d], [norm(DEPT_LABEL[d]), d]] as const).concat([["color", "colour"], ["wielding", "welding"], ["spare", "spares"]]));
 
 /** Same entry = same date, department and rows of work. */
-export function workSignature(date: string, department: string, rows: { employeeId: string; operation: string; spareItem?: string | null; chakkiPart?: string | null; category?: string | null; size?: string | null; workType?: string; quantity: number; hours: number }[]) {
-  return [date, department, ...rows.map((r) => [r.employeeId, r.operation, r.spareItem ?? "", r.chakkiPart ?? "", r.category ?? "", r.size ?? "", r.workType ?? "normal", r.quantity, r.hours].join("#")).sort()].join(";");
+export function workSignature(date: string, department: string, rows: { employeeId: string; operation: string; spareItem?: string | null; chakkiPart?: string | null; category?: string | null; size?: string | null; workType?: string; quantity: number; hours: number; helpers?: { employeeId: string; hours: number }[] }[]) {
+  const helpers = (r: { helpers?: { employeeId: string; hours: number }[] }) => (r.helpers ?? []).map((h) => `${h.employeeId}@${h.hours}`).sort().join("+");
+  return [date, department, ...rows.map((r) => [r.employeeId, r.operation, r.spareItem ?? "", r.chakkiPart ?? "", r.category ?? "", r.size ?? "", r.workType ?? "normal", r.quantity, r.hours, helpers(r)].join("#")).sort()].join(";");
 }
+/** "Assistant" / "Helper" in the Role column; anything else (or empty) is the worker. */
+const isAssistant = (role: string) => ["assistant", "helper", "assist", "help", "sahayak"].includes(norm(role));
 const savedSignature = (w: WorkLog) => workSignature(w.date, w.department, w.rows);
 
 export interface WorkImportRow {
@@ -218,7 +222,7 @@ async function plan(buf: Buffer, file: string) {
   const raw = (r: unknown[], k: ColKey) => (c[k] >= 0 ? r[c[k]] : null);
 
   // Group sheet rows into entries: a new Entry number starts one (without an Entry column: a different Date or Department does).
-  type Line = { row: number; name: string; code: string; workType: string; operation: string; option: string; chakki: string; category: string; size: string; quantity: unknown; hours: unknown };
+  type Line = { row: number; name: string; code: string; role: string; workType: string; operation: string; option: string; chakki: string; category: string; size: string; quantity: unknown; hours: unknown };
   type Draft = { row: number; entryNo: string; date: unknown; department: string; note: string; lines: Line[] };
   const drafts: Draft[] = [];
   for (let i = header.index + 1; i < grid.rows.length; i++) {
@@ -226,8 +230,13 @@ async function plan(buf: Buffer, file: string) {
     const entryNo = get(r, "entry");
     const dateText = get(r, "date");
     if (/^total$/i.test(dateText) || /^total$/i.test(entryNo)) continue;
-    const line: Line = { row: i + 1, name: get(r, "name"), code: get(r, "code"), workType: get(r, "workType"), operation: get(r, "operation"), option: get(r, "option"), chakki: get(r, "chakki"), category: get(r, "category"), size: get(r, "size"), quantity: raw(r, "quantity"), hours: raw(r, "hours") };
+    const line: Line = { row: i + 1, name: get(r, "name"), code: get(r, "code"), role: get(r, "role"), workType: get(r, "workType"), operation: get(r, "operation"), option: get(r, "option"), chakki: get(r, "chakki"), category: get(r, "category"), size: get(r, "size"), quantity: raw(r, "quantity"), hours: raw(r, "hours") };
     if (!line.name && !line.code && !line.operation) continue;
+    // An assistant's row belongs to the worker's entry above it, whatever its other cells say
+    if (isAssistant(line.role) && drafts.length) {
+      drafts[drafts.length - 1]!.lines.push(line);
+      continue;
+    }
     const dept = get(r, "department");
     const last = drafts[drafts.length - 1];
     const startsNew = !last || (entryNo ? entryNo !== last.entryNo : (!!dateText && dateText !== text(last.date)) || (!!dept && norm(dept) !== norm(last.department)));
@@ -261,6 +270,9 @@ async function plan(buf: Buffer, file: string) {
     if (!dept) problems.push(d.department ? `Department "${d.department}" is not Welding, Colour, Fitting or Spares` : "Department is missing");
 
     const list: WorkInput["rows"] = [];
+    // The worker's row the next assistant rows belong to (null when it had a problem)
+    let owner: WorkInput["rows"][number] | null = null;
+    let ownerOk = false;
     for (const l of d.lines) {
       // "Ramesh (EMP-012)": the code is written when two employees share the name
       const code = l.code || (/\(([^()]+)\)\s*$/.exec(l.name)?.[1]?.trim() ?? "");
@@ -270,6 +282,18 @@ async function plan(buf: Buffer, file: string) {
       const p = found ?? (named?.length === 1 ? named[0] : named ? undefined : people.find((x) => x._id === oldName.get(nameKey(plain))));
       const quantity = toNum(l.quantity);
       const hours = typeof l.hours === "number" ? l.hours : parseHours(text(l.hours as never)); // 4.25 or 4:15
+      const at = `Row ${l.row}: `;
+      const notFound = `${at}employee "${l.name || l.code}" not found${named && named.length > 1 ? ` (two employees have this name: write the code after it, e.g. ${plain} (${named[0]!.empCode}))` : ""}`;
+      if (isAssistant(l.role)) {
+        out.work.push(`  + assistant ${p?.name ?? (l.name || l.code)}: ${hours ?? 0}h`);
+        if (!p) problems.push(notFound);
+        else if (hours === null || !Number.isFinite(hours) || hours <= 0) problems.push(`${at}enter the hours ${p.name} helped`);
+        else if (!owner) problems.push(`${at}an Assistant row must come right under the worker they helped`);
+        else if (ownerOk) owner.helpers.push({ employeeId: p._id, hours: Math.round(hours * 100) / 100 });
+        continue;
+      }
+      owner = null;
+      ownerOk = false;
       const workType: WorkType | null = !l.workType || norm(l.workType) === "normal" ? "normal" : norm(l.workType) === "theka" ? "theka" : null;
       // "16JT" in Size with no Category also works
       const joined = !l.category ? /^(\d+)\s*([a-z]+)$/i.exec(l.size) : null;
@@ -282,15 +306,18 @@ async function plan(buf: Buffer, file: string) {
         size: dept && noSize(dept, operation) ? null : String(joined ? joined[1] : l.size).trim(),
       };
       out.work.push(`${p?.name ?? (l.name || l.code)}: ${[r.operation, r.spareItem, r.chakkiPart, r.size && `${r.size} ${r.category}`].filter(Boolean).join(" · ")} × ${quantity ?? 0}, ${hours ?? 0}h${workType === "theka" ? " (Theka)" : ""}`);
-      const at = `Row ${l.row}: `;
-      if (!p) problems.push(`${at}employee "${l.name || l.code}" not found${named && named.length > 1 ? ` (two employees have this name: write the code after it, e.g. ${plain} (${named[0]!.empCode}))` : ""}`);
+      if (!p) problems.push(notFound);
       else if (!workType) problems.push(`${at}Work type must be Normal or Theka`);
       else if (quantity === null || !Number.isFinite(quantity) || quantity < 0) problems.push(`${at}enter the quantity`);
       else if (hours === null || !Number.isFinite(hours) || hours <= 0) problems.push(`${at}enter the hours ${p.name} worked`);
       else if (dept) {
         const wrong = workProblem(dept, r);
         if (wrong) problems.push(at + wrong);
-        else list.push({ employeeId: p._id, ...r, workType, quantity: Math.round(quantity * 100) / 100, hours: Math.round(hours * 100) / 100 });
+        else {
+          owner = { employeeId: p._id, ...r, workType, quantity: Math.round(quantity * 100) / 100, hours: Math.round(hours * 100) / 100, helpers: [] };
+          ownerOk = true;
+          list.push(owner);
+        }
       }
     }
     if (problems.length) {
