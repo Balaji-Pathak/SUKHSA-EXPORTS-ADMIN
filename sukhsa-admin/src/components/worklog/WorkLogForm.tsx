@@ -10,7 +10,7 @@ import { toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
 import { monthLabel, todayIST } from "@/lib/dates";
 import {
-  CHAKKI_PARTS,
+  chakkiPartsFor,
   DEPARTMENTS,
   DEPT_LABEL,
   MAX_HOURS_A_DAY,
@@ -27,6 +27,7 @@ import {
   r2,
   sizesFor,
   spareOptions,
+  hasOption,
   type Department,
   type WorkType,
 } from "@/lib/work-log";
@@ -131,9 +132,11 @@ export function WorkLogForm({
       (month === todayIST().slice(0, 7) ? todayIST() : `${month}-01`),
   );
   const [dept, setDept] = useState<Department>(entry?.department ?? "welding");
-  const [rows, setRows] = useState<Row[]>(() =>
-    entry?.rows.length
-      ? entry.rows.map((r) => {
+  // One sheet per department: switching department keeps every sheet as filled. Save saves all of them.
+  const [sheets, setSheets] = useState<Record<Department, Row[]>>(() => {
+    const s = Object.fromEntries(DEPARTMENTS.map((d) => [d, [blank(), blank(), blank()]])) as Record<Department, Row[]>;
+    if (entry?.rows.length)
+      s[entry.department] = entry.rows.map((r) => {
           const p = byId.get(r.employeeId);
           return blank({
             employeeId: r.employeeId,
@@ -147,9 +150,12 @@ export function WorkLogForm({
             qty: String(r.quantity),
             hours: String(r.hours),
           });
-        })
-      : [blank(), blank(), blank()],
-  );
+        });
+    return s;
+  });
+  const rows = sheets[dept];
+  const setRows = (f: (rs: Row[]) => Row[]) =>
+    setSheets((s) => ({ ...s, [dept]: f(s[dept]) }));
   const [note, setNote] = useState(entry?.note ?? "");
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -158,16 +164,19 @@ export function WorkLogForm({
   const chakki = hasChakki(dept);
   const spares = dept === "spares";
 
-  /** What is wrong with a row (null = fine or not started). */
-  const problem = (r: Row): string | null => {
+  /** What is wrong with a row of a department (null = fine or not started). */
+  const problemIn = (d: Department, r: Row): string | null => {
+    const ops = OPERATIONS[d];
+    const chakki = hasChakki(d);
+    const spares = d === "spares";
     if (isBlank(r)) return null;
     if (!r.employeeId)
       return r.who.trim()
         ? "Pick the employee from the list"
         : "Choose the employee";
     if (!ops.includes(r.operation))
-      return `Choose the ${OP_LABEL[dept].toLowerCase()}`;
-    if (spares) {
+      return `Choose the ${OP_LABEL[d].toLowerCase()}`;
+    if (spares && hasOption(r.operation)) {
       const opts = spareOptions(r.operation);
       if (!r.spareItem.trim())
         return opts.length
@@ -176,9 +185,9 @@ export function WorkLogForm({
       if (opts.length && !opts.includes(r.spareItem))
         return `Choose the ${r.operation} option`;
     }
-    if (chakki && !CHAKKI_PARTS.includes(r.chakkiPart))
+    if (chakki && !chakkiPartsFor(d).includes(r.chakkiPart))
       return "Choose the Chakki part";
-    if (!noSize(dept, r.operation)) {
+    if (!noSize(d, r.operation)) {
       if (!WORK_CATEGORIES.includes(r.category)) return "Choose the category";
       if (!sizesFor(r.category).includes(r.size)) return "Choose the size";
     }
@@ -191,11 +200,17 @@ export function WorkLogForm({
     if (h > MAX_HOURS_A_DAY) return `At most ${MAX_HOURS_A_DAY} hours`;
     return null;
   };
+  const problem = (r: Row) => problemIn(dept, r);
 
-  const filled = rows.filter((r) => !isBlank(r));
-  const wrong = filled.filter((r) => problem(r));
-  const ok = filled.filter((r) => !problem(r));
-  // Hours of each employee over all their rows
+  // Every department that has rows filled in (what Save will save)
+  const parts = DEPARTMENTS.map((d) => {
+    const f = sheets[d].filter((r) => !isBlank(r));
+    return { d, ok: f.filter((r) => !problemIn(d, r)), wrong: f.filter((r) => problemIn(d, r)) };
+  }).filter((x) => x.ok.length || x.wrong.length);
+  const ok = parts.flatMap((x) => x.ok);
+  const wrongParts = parts.filter((x) => x.wrong.length);
+  const wrongCount = wrongParts.reduce((n, x) => n + x.wrong.length, 0);
+  // Hours of each employee over all their rows, in every department
   const hoursBy = new Map<string, number>();
   for (const r of ok)
     hoursBy.set(
@@ -210,10 +225,7 @@ export function WorkLogForm({
   const costOf = (r: Row) => rowCost(hoursOf(r) ?? 0, rateOf(r.employeeId));
   const totalCost = ok.reduce((s, r) => s + costOf(r), 0);
   const valid =
-    !!date &&
-    filled.length > 0 &&
-    wrong.length === 0 &&
-    overworked.length === 0;
+    !!date && ok.length > 0 && wrongCount === 0 && overworked.length === 0;
 
   const setRow = (key: number, patch: Partial<Row>) => {
     setError(null);
@@ -254,18 +266,11 @@ export function WorkLogForm({
       }),
     ]);
 
-  /** Switching department keeps the employees, category, size, quantity and hours; the operation is chosen again. */
+  /** Switching department shows that department's sheet; the others stay as filled. (Editing: one department only.) */
   const changeDept = (d: Department) => {
-    if (d === dept) return;
+    if (d === dept || entry) return;
+    setError(null);
     setDept(d);
-    setRows((rs) =>
-      rs.map((r) => ({
-        ...r,
-        operation: OPERATIONS[d].includes(r.operation) ? r.operation : "",
-        spareItem: d === "spares" ? r.spareItem : "",
-        chakkiPart: hasChakki(d) ? r.chakkiPart : "",
-      })),
-    );
   };
 
   const back = `${basePath}?month=${date.slice(0, 7) || month}`;
@@ -273,32 +278,33 @@ export function WorkLogForm({
     start(async () => {
       setError(null);
       try {
-        const body = {
+        const entries = parts.map(({ d, ok: list }) => ({
           date,
-          department: dept,
-          rows: ok.map((r) => ({
+          department: d,
+          rows: list.map((r) => ({
             employeeId: r.employeeId,
             operation: r.operation,
-            spareItem: spares ? r.spareItem.trim() : null,
-            chakkiPart: chakki ? r.chakkiPart : null,
-            category: noSize(dept, r.operation) ? null : r.category,
-            size: noSize(dept, r.operation) ? null : r.size,
+            spareItem: d === "spares" ? r.spareItem.trim() : null,
+            chakkiPart: hasChakki(d) ? r.chakkiPart : null,
+            category: noSize(d, r.operation) ? null : r.category,
+            size: noSize(d, r.operation) ? null : r.size,
             workType: r.workType,
             quantity: Number(r.qty),
             hours: hoursOf(r),
           })),
           note: note.trim() || null,
-        };
-        await api(entry ? `/api/v1/work-log/${entry.id}` : "/api/v1/work-log", {
-          method: entry ? "PUT" : "POST",
-          body,
-        });
+        }));
+        if (entry)
+          await api(`/api/v1/work-log/${entry.id}`, { method: "PUT", body: entries[0] });
+        else await api("/api/v1/work-log", { method: "POST", body: { entries } });
         toast(
-          `${entry ? "Updated" : "Saved"}: ${DEPT_LABEL[dept]} · ${ok.length} row${ok.length === 1 ? "" : "s"} · ${num(totalQty)} pcs · ${num(totalHours)}h · ${rupees(totalCost)}`,
+          `${entry ? "Updated" : "Saved"}: ${parts.map((x) => `${DEPT_LABEL[x.d]} ${x.ok.length} row${x.ok.length === 1 ? "" : "s"}`).join(", ")} · qty ${num(totalQty)} · ${num(totalHours)}h · ${rupees(totalCost)}`,
         );
         if (again) {
-          // Next entry: keep the date and department, start a fresh sheet
-          setRows([blank(), blank(), blank()]);
+          // Next entry: keep the date and department, start fresh sheets
+          setSheets(
+            Object.fromEntries(DEPARTMENTS.map((d) => [d, [blank(), blank(), blank()]])) as Record<Department, Row[]>,
+          );
           setNote("");
           router.refresh();
         } else {
@@ -324,8 +330,9 @@ export function WorkLogForm({
             {entry ? "Edit work" : "Add Work"}
           </h1>
           <p className="mt-1 text-sm text-ink-soft">
-            Choose the date and the department, then fill one row for each kind
-            of work. One employee can have many rows.
+            {entry
+              ? "Change the rows of this entry. One employee can have many rows."
+              : "Choose the date, then fill each department's rows. Switching department keeps what you filled; Save saves every department at once."}
           </p>
         </div>
       </div>
@@ -356,10 +363,27 @@ export function WorkLogForm({
                 type="button"
                 role="radio"
                 aria-checked={dept === d}
+                disabled={!!entry && d !== dept}
+                title={entry && d !== dept ? "To record work in another department, use Add Work" : undefined}
                 onClick={() => changeDept(d)}
-                className={`rounded-xl border px-3 py-2.5 text-left transition ${dept === d ? "border-brand bg-brand text-on-brand shadow-sm" : "border-line bg-surface hover:border-brand/40"}`}
+                className={`rounded-xl border px-3 py-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-40 ${dept === d ? "border-brand bg-brand text-on-brand shadow-sm" : "border-line bg-surface hover:border-brand/40"}`}
               >
-                <span className="block text-sm font-bold">{DEPT_LABEL[d]}</span>
+                <span className="flex items-center justify-between gap-2 text-sm font-bold">
+                  {DEPT_LABEL[d]}
+                  {(() => {
+                    const x = parts.find((y) => y.d === d);
+                    if (!x) return null;
+                    const n = x.ok.length + x.wrong.length;
+                    return (
+                      <span
+                        className={`rounded-full px-1.5 text-[11px] font-bold tabular-nums ${x.wrong.length ? "bg-red-500 text-white" : dept === d ? "bg-on-brand/20 text-on-brand" : "bg-brand-soft text-brand"}`}
+                        title={x.wrong.length ? `${x.wrong.length} row${x.wrong.length === 1 ? "" : "s"} to fix` : `${n} row${n === 1 ? "" : "s"} filled`}
+                      >
+                        {n}
+                      </span>
+                    );
+                  })()}
+                </span>
                 <span
                   className={`block text-[11px] ${dept === d ? "text-on-brand/80" : "text-ink-faint"}`}
                 >
@@ -453,7 +477,9 @@ export function WorkLogForm({
                       </td>
                       {spares && (
                         <td className="px-2 py-1.5">
-                          {r.operation && !opts.length ? (
+                          {r.operation && !hasOption(r.operation) ? (
+                            <span className="block px-2 py-2 text-xs text-ink-faint">No option</span>
+                          ) : r.operation && !opts.length ? (
                             <input
                               value={r.spareItem}
                               onChange={(e) =>
@@ -497,7 +523,7 @@ export function WorkLogForm({
                             aria-label={`Chakki part of row ${i + 1}`}
                           >
                             <option value="">Choose…</option>
-                            {CHAKKI_PARTS.map((o) => (
+                            {chakkiPartsFor(dept).map((o) => (
                               <option key={o} value={o}>
                                 {o}
                               </option>
@@ -556,7 +582,7 @@ export function WorkLogForm({
                           onChange={(e) =>
                             setRow(r.key, { qty: e.target.value })
                           }
-                          placeholder="pcs"
+                          placeholder="0"
                           className={`${cell} text-right tabular-nums`}
                           aria-label={`Quantity of row ${i + 1}`}
                         />
@@ -673,7 +699,9 @@ export function WorkLogForm({
       <div className="bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand/30 md:sticky bg-surface/95 px-4 py-3 shadow-soft backdrop-blur">
         <div className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-1 text-sm">
           <div>
-            <div className="text-xs text-ink-faint">Rows</div>
+            <div className="text-xs text-ink-faint">
+              Rows{parts.length > 1 ? ` · ${parts.length} departments` : ""}
+            </div>
             <div className="font-semibold tabular-nums text-ink">
               {ok.length}
             </div>
@@ -681,7 +709,7 @@ export function WorkLogForm({
           <div>
             <div className="text-xs text-ink-faint">Quantity</div>
             <div className="font-semibold tabular-nums text-ink">
-              {num(totalQty)} pcs
+              {num(totalQty)}
             </div>
           </div>
           <div>
@@ -710,9 +738,10 @@ export function WorkLogForm({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {wrong.length > 0 && (
+          {wrongCount > 0 && (
             <span className="text-xs font-semibold text-red-600">
-              Fix {wrong.length} row{wrong.length === 1 ? "" : "s"} first
+              Fix {wrongCount} row{wrongCount === 1 ? "" : "s"} first
+              {wrongParts.some((x) => x.d !== dept) && ` (in ${wrongParts.map((x) => DEPT_LABEL[x.d]).join(", ")})`}
             </span>
           )}
           <Link href={back} className={btn.secondary}>

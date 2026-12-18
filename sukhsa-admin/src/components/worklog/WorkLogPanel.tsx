@@ -238,7 +238,6 @@ export function WorkLogPanel({
           tone="sky"
           label="Quantity done"
           value={num(totalQty)}
-          unit="pcs"
           hint={`${monthLabel(month)}${month === currentMonthIST() ? " till date" : ""}`}
         />
         <StatTile
@@ -362,7 +361,7 @@ export function WorkLogPanel({
                         </Badge>
                       </div>
                       <div className="text-right text-xs tabular-nums text-ink-soft">
-                        {num(s.qty)} pcs · {num(s.hours)}h ·{" "}
+                        Qty {num(s.qty)} · {num(s.hours)}h ·{" "}
                         <b className="text-ink">{rupees(s.cost)}</b>
                       </div>
                     </div>
@@ -377,7 +376,7 @@ export function WorkLogPanel({
                             <ThekaTag r={r} />
                           </span>
                           <span className="shrink-0 tabular-nums text-ink-soft">
-                            {num(r.quantity)} pcs · {num(r.hours)}h ·{" "}
+                            Qty {num(r.quantity)} · {num(r.hours)}h ·{" "}
                             {rupees(r.cost)}
                           </span>
                         </li>
@@ -453,7 +452,7 @@ export function WorkLogPanel({
                                   <ThekaTag r={r} />
                                 </span>
                                 <span className="tabular-nums text-ink-soft">
-                                  {num(r.quantity)} pcs · {num(r.hours)}h ·{" "}
+                                  Qty {num(r.quantity)} · {num(r.hours)}h ·{" "}
                                   {rupees(r.cost)}
                                 </span>
                               </li>

@@ -5,7 +5,7 @@ import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, INDEXES, type Employee, type WorkLog, type WorkRow } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { DATE_RE, todayIST } from "@/lib/dates";
-import { DEPARTMENTS, DEPT_LABEL, MAX_HOURS_A_DAY, WORK_MANAGEMENT, WORK_TYPES, WORK_TYPE_LABEL, hasChakki, noSize, rowCost, workFigures, workProblem } from "@/lib/work-log";
+import { DEPARTMENTS, DEPT_LABEL, MAX_HOURS_A_DAY, WORK_MANAGEMENT, WORK_TYPES, WORK_TYPE_LABEL, hasChakki, hasOption, noSize, rowCost, workFigures, workProblem } from "@/lib/work-log";
 import { diff, logChange } from "./audit";
 
 /**
@@ -74,7 +74,7 @@ async function build(input: WorkInput, before: WorkLog | null) {
     if (!p.active && !savedRate.has(p._id)) throw new ApiError(400, `${at}${p.name} is no longer active`);
     const wrong = workProblem(dept, r);
     if (wrong) throw new ApiError(400, at + wrong);
-    const spareItem = dept === "spares" ? r.spareItem!.trim() : null;
+    const spareItem = dept === "spares" && hasOption(r.operation) ? r.spareItem!.trim() : null;
     const sized = !noSize(dept, r.operation);
     const category = sized ? r.category! : null;
     const size = sized ? r.size! : null;
@@ -145,6 +145,39 @@ export async function createWork(input: WorkInput, actor: Actor) {
   doc._id = (await logs.insertOne(doc)).insertedId;
   await logChange(actor, { action: "worklog.add", entity: "worklog", entityId: String(doc._id), changes: diff(null, auditView(doc)) });
   return doc;
+}
+
+/** Many departments filled on one Add Work page, saved together. */
+export const workEntries = z.object({ entries: z.array(workInput).min(1, "Add at least one row of work").max(DEPARTMENTS.length) });
+
+/**
+ * Save the work of several departments in one go (one entry per department). Everything is checked first, so either
+ * all of it is saved or none of it. One employee's hours over all the departments still can't pass 24.
+ */
+export async function createWorkMany(inputs: WorkInput[], actor: Actor) {
+  assertEnabled();
+  if (new Set(inputs.map((i) => i.department)).size !== inputs.length) throw new ApiError(400, "Each department can come only once");
+  if (new Set(inputs.map((i) => i.date)).size > 1) throw new ApiError(400, "All the work must be for the same date");
+  const built = [];
+  for (const input of inputs) {
+    try {
+      built.push(await build(input, null));
+    } catch (e) {
+      if (e instanceof ApiError && inputs.length > 1) throw new ApiError(e.status, `${DEPT_LABEL[input.department]} · ${e.message}`);
+      throw e;
+    }
+  }
+  const hours = new Map<string, { name: string; h: number }>();
+  for (const r of built.flatMap((b) => b.rows)) hours.set(r.employeeId, { name: r.name, h: (hours.get(r.employeeId)?.h ?? 0) + r.hours });
+  for (const { name, h } of hours.values()) if (h > MAX_HOURS_A_DAY) throw new ApiError(400, `${name} has ${h} hours in total over all departments. One day has at most ${MAX_HOURS_A_DAY}.`);
+
+  const { logs } = await cols();
+  const now = new Date();
+  const docs: WorkLog[] = built.map((b) => ({ ...b, createdBy: actor.email, createdByName: actor.name || actor.email, createdAt: now, updatedAt: now }));
+  const res = await logs.insertMany(docs);
+  docs.forEach((d, i) => (d._id = res.insertedIds[i]));
+  for (const d of docs) await logChange(actor, { action: "worklog.add", entity: "worklog", entityId: String(d._id), changes: diff(null, auditView(d)) });
+  return docs;
 }
 
 export async function updateWork(id: string, input: WorkInput, actor: Actor) {

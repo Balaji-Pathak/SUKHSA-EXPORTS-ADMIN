@@ -4,7 +4,7 @@ import { COLLECTIONS, type Employee, type WorkLog } from "@/lib/schema";
 import { ApiError, type Actor } from "@/lib/api/errors";
 import { COMPANY } from "@/lib/company";
 import { monthLabel } from "@/lib/dates";
-import { CHAKKI_PARTS, DEPARTMENTS, DEPT_LABEL, OPERATIONS, WORK_TYPE_LABEL, hasChakki, noSize, parseHours, r2, spareOptions, workProblem, type Department, type WorkType } from "@/lib/work-log";
+import { DEPARTMENTS, DEPT_LABEL, OPERATIONS, WORK_TYPE_LABEL, chakkiPartsFor, hasChakki, hasOption, noSize, parseHours, r2, spareOptions, workProblem, type Department, type WorkType } from "@/lib/work-log";
 import { assertEnabled, costOf, createWork, listWork, totalCostOf, workInput, type WorkInput } from "@/lib/services/work-log";
 import { parseDate, readGrids, text, type Grid } from "./import";
 import type { Cell, Column, SheetTab, Workbook } from "./layout";
@@ -276,8 +276,8 @@ async function plan(buf: Buffer, file: string) {
       const operation = dept ? pick(OPERATIONS[dept], l.operation) : l.operation;
       const r = {
         operation,
-        spareItem: dept === "spares" ? pick(spareOptions(operation), l.option) : null,
-        chakkiPart: dept && hasChakki(dept) ? pick(CHAKKI_PARTS, l.chakki) : null,
+        spareItem: dept === "spares" && hasOption(operation) ? pick(spareOptions(operation), l.option) : null,
+        chakkiPart: dept && hasChakki(dept) ? pick(chakkiPartsFor(dept), l.chakki) : null,
         category: dept && noSize(dept, operation) ? null : (joined ? joined[2]! : l.category).toUpperCase().trim(),
         size: dept && noSize(dept, operation) ? null : String(joined ? joined[1] : l.size).trim(),
       };

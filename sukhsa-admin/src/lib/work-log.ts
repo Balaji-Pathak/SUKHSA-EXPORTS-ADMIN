@@ -5,9 +5,10 @@
  *   on a category + size, with the quantity and hours. The same employee can have many rows (many kinds of work on one day).
  *     Welding: the operation (Tacking, Line, ...)
  *     Colour:  the colour (the order form's colours) + the Chakki part
- *     Fitting: the operation (Kachhi / Complete Fitting) + the Chakki part
+ *     Fitting: the operation (Kachhi / Complete Fitting / Grinding) + the Chakki part
  *     Spares:  the spare part + its option, as on the order form ("Other" is typed in);
- *              Loading / Unloading (Salt or Chakki) have no category or size
+ *              Loading / Unloading (Salt, Chakki or Spares) have no category or size;
+ *              Handi Kasae and Panni Lagana have no option
  *   Every row is Normal or Theka work.
  *   Cost of a row = hours x the employee's hourly rate, rounded off to whole rupees (4h 15m x ₹85.70 = 364.23 -> ₹364).
  *   The rate is saved on each row, so a later pay change never alters saved work.
@@ -26,13 +27,16 @@ export const OP_LABEL: Record<Department, string> = { welding: "Operation", colo
 export const OPERATIONS: Record<Department, string[]> = {
   welding: ["Tacking", "Line", "Center", "Faaba Lagana", "Bush", "Ring", "Mooh", "Thala-Ring Welding"],
   colour: fieldOf("color").options,
-  fitting: ["Kachhi Fitting", "Complete Fitting"],
-  spares: [...SPARE_PARTS.map((p) => p.label), "Loading", "Unloading", "Other"],
+  fitting: ["Kachhi Fitting", "Complete Fitting", "Grinding"],
+  spares: [...SPARE_PARTS.map((p) => p.label), "Handi Kasae", "Panni Lagana", "Loading", "Unloading", "Other"],
 };
 
-/** Spares Loading / Unloading (not the Chakki part Load / Unload): Salt or Chakki, with no category or size. */
+/** Spares Loading / Unloading (not the Chakki part Load / Unload): Salt, Chakki or Spares, with no category or size. */
 export const LOADING_WORK = ["Loading", "Unloading"];
-export const LOADING_OPTIONS = ["Salt", "Chakki"];
+export const LOADING_OPTIONS = ["Salt", "Chakki", "Spares"];
+/** Spares work with nothing to choose in the Option column. */
+export const NO_OPTION_WORK = ["Handi Kasae", "Panni Lagana"];
+export const hasOption = (part: string) => !NO_OPTION_WORK.includes(part);
 /** This row has no category or size. */
 export const noSize = (d: Department, operation: string) => d === "spares" && LOADING_WORK.includes(operation);
 
@@ -43,7 +47,9 @@ export const WORK_TYPE_LABEL: Record<WorkType, string> = { normal: "Normal", the
 /** Spares: the options of a spare part (as on the order form). Empty = typed in ("Other"). */
 export const spareOptions = (part: string) => (part === "Other" ? [] : LOADING_WORK.includes(part) ? LOADING_OPTIONS : (SPARE_PARTS.find((p) => p.label === part)?.options ?? []));
 
-export const CHAKKI_PARTS = ["Chakki", "Hopper", "Handle", "Garari", "Jaam", "Runner", "Tappa", "Pulley", "Ready", "Kasai", "Load", "Unload"];
+export const CHAKKI_PARTS = ["Chakki", "Hopper", "Handle", "Garari", "Jaam", "Runner", "Tappa", "Pulley", "Ready", "Kasai", "Load", "Unload", "Gata"];
+/** Chakki parts of a department: Fitting also has Patti. */
+export const chakkiPartsFor = (d: Department) => (d === "fitting" ? [...CHAKKI_PARTS, "Patti"] : CHAKKI_PARTS);
 /** Colour and Fitting rows also name the Chakki part. */
 export const hasChakki = (d: Department) => d === "colour" || d === "fitting";
 
@@ -97,13 +103,13 @@ export const MAX_HOURS_A_DAY = 24;
 /** What is wrong with the work part of a row (null = fine). Used by the server and the sheet import. */
 export function workProblem(d: Department, r: { operation: string; spareItem?: string | null; chakkiPart?: string | null; category?: string | null; size?: string | null }): string | null {
   if (!OPERATIONS[d].includes(r.operation)) return `choose the ${OP_LABEL[d].toLowerCase()} from the ${DEPT_LABEL[d]} list`;
-  if (d === "spares") {
+  if (d === "spares" && hasOption(r.operation)) {
     const opts = spareOptions(r.operation);
     const item = r.spareItem?.trim() ?? "";
     if (!item) return opts.length ? `choose the ${r.operation} option` : "type which spare part";
     if (opts.length && !opts.includes(item)) return `choose a ${r.operation} option from the list (${opts.slice(0, 4).join(", ")}${opts.length > 4 ? ", …" : ""})`;
   }
-  if (hasChakki(d) && !CHAKKI_PARTS.includes(r.chakkiPart ?? "")) return "choose the Chakki part";
+  if (hasChakki(d) && !chakkiPartsFor(d).includes(r.chakkiPart ?? "")) return "choose the Chakki part";
   if (!noSize(d, r.operation)) {
     if (!WORK_CATEGORIES.includes(r.category ?? "")) return "choose the category (JT or BT)";
     if (!sizesFor(r.category!).includes(r.size ?? "")) return r.size ? `${r.category} has no size ${r.size}` : "choose the size";
