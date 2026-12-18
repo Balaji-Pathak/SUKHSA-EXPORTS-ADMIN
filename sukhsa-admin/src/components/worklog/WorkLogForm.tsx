@@ -372,7 +372,7 @@ export function WorkLogForm({
             href={back}
             className="inline-flex items-center gap-1.5 text-sm font-medium text-ink-soft hover:text-brand"
           >
-            <ArrowLeft className="size-4" /> Work Management
+            <ArrowLeft className="size-4" /> Daily Production
           </Link>
           <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">
             {entry ? "Edit work" : "Add Work"}

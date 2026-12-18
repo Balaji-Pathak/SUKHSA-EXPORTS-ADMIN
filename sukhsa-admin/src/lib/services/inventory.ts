@@ -109,7 +109,7 @@ export const movementView = (m: StockMovement) => ({
   reason: m.reason ?? null,
   remarks: m.remarks ?? null,
   date: m.date ?? null,
-  dispatch: m.kind === "out" ? (m.dispatch ?? null) : null,
+  dispatch: m.kind !== "rejected" ? (m.dispatch ?? null) : null,
   orderNo: m.order?.orderNo ?? null,
   at: m.at.toISOString(),
   by: m.by.name || m.by.email.replace(/^guard:/, ""),
@@ -468,7 +468,7 @@ const qtyField = z.coerce
 const productField = z.string({ error: "Choose a product" }).min(1, "Choose a product");
 const IN_OUT = ["in", "out"] as const;
 const typed = z.string().max(200, "Too long").nullable().optional();
-/** OUT needs the vehicle and the driver's mobile; ID proof and the rest are optional (see lib/inventory/dispatch). */
+/** IN and OUT need the vehicle and the driver's mobile (Inward / Dispatch details); ID proof and the rest are optional (see lib/inventory/dispatch). */
 export const dispatchField = z
   .object({ vehicleNo: typed, driverMobile: typed, driverName: typed, idType: typed, idNumber: typed, sentTo: typed }, { error: "Enter the vehicle number and the driver's mobile number" })
   .transform((d, ctx) => {
@@ -479,7 +479,7 @@ export const dispatchField = z
 export const movementInput = z.discriminatedUnion(
   "kind",
   [
-    z.object({ kind: z.literal("in"), productId: productField, qty: qtyField }),
+    z.object({ kind: z.literal("in"), productId: productField, qty: qtyField, dispatch: dispatchField }),
     z.object({ kind: z.literal("out"), productId: productField, qty: qtyField, dispatch: dispatchField }),
     z.object({
       kind: z.literal("rejected"),
@@ -505,7 +505,7 @@ const bulkItems = z
   .max(MAX_BULK, `At most ${MAX_BULK} products at a time`);
 export const bulkMovementInput = z.discriminatedUnion(
   "kind",
-  [z.object({ kind: z.literal("in"), items: bulkItems }), z.object({ kind: z.literal("out"), items: bulkItems, dispatch: dispatchField })],
+  [z.object({ kind: z.literal("in"), items: bulkItems, dispatch: dispatchField }), z.object({ kind: z.literal("out"), items: bulkItems, dispatch: dispatchField })],
   { error: "Choose IN or OUT" },
 );
 export const movementPatch = z.object({ kind: z.enum(IN_OUT).optional(), qty: qtyField.optional() });
@@ -567,7 +567,7 @@ export async function recordMovement(input: z.infer<typeof movementInput>, actor
     kind: input.kind,
     qty,
     ...(input.kind === "rejected" ? { direction: input.direction, reason: input.reason, remarks: input.remarks || null, date: input.date } : {}),
-    ...(input.kind === "out" ? { dispatch: input.dispatch } : {}),
+    ...(input.kind !== "rejected" ? { dispatch: input.dispatch } : {}),
     at: new Date(),
     by: { ...person(actor), role: actor.role },
   };
@@ -602,7 +602,7 @@ export async function recordMovements(input: z.infer<typeof bulkMovementInput>, 
     if (!p) throw notFound("Product");
     if (!p.tracksStock) throw new ApiError(400, `${p.name} is in "${p.categoryName}", which keeps no stock.`);
     if (!p.active) throw new ApiError(400, `${p.name} is inactive. Activate it to record stock.`);
-    return { productId: p._id!, productCode: p.code, productName: p.name, uom: p.uom ?? "", kind: input.kind, qty: roundQty(it.qty), ...(input.kind === "out" ? { dispatch: input.dispatch } : {}), at, by };
+    return { productId: p._id!, productCode: p.code, productName: p.name, uom: p.uom ?? "", kind: input.kind, qty: roundQty(it.qty), dispatch: input.dispatch, at, by };
   });
   await inTransaction(async (session) => {
     for (const d of docs) {

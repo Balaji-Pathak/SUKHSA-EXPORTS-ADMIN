@@ -31,6 +31,8 @@ export const COLLECTIONS = {
   stockMovements: "stock_movements",
   productionCosts: "production_costs",
   workLogs: "work_logs",
+  tools: "tools",
+  toolIssues: "tool_issues",
 } as const;
 
 // ---------- Products & Inventory (rules and fixed lists: src/lib/inventory/catalog.ts) ----------
@@ -201,6 +203,14 @@ export interface OrderDispatch {
   dispatch: import("@/lib/inventory/dispatch").Dispatch;
   lines: { itemId: string; name: string; qty: number; undone?: { at: Date; by: { id: string; email: string; name?: string | null } } }[];
 }
+/** A staff member on an order: their name (or email), email and role when they acted. */
+export interface OrderPerson {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+}
+
 export interface Order {
   _id?: import("mongodb").ObjectId;
   /** "ORD-0001" */
@@ -216,6 +226,13 @@ export interface Order {
   /** "form" = the public order link; "panel" = entered by staff. */
   source: "form" | "panel";
   submittedBy: string | null;
+  /** Who entered it in the panel (null: the vendor link, or an old order: see submittedBy). Shown as "Prepared by" on the PDF. */
+  preparedBy?: OrderPerson | null;
+  /**
+   * Orders an Admin or the CEO enter are approved at once. Orders a Supervisor (or a vendor, through the link) enters wait
+   * for an Admin or the CEO to approve them; they still work as normal meanwhile. Old orders have none (nothing to approve).
+   */
+  approval?: { status: "pending" | "approved"; by: OrderPerson | null; at: Date | null } | null;
   /** Hashed IP of a public submission (spam limit), never the IP itself. */
   ipHash?: string | null;
   createdAt: Date;
@@ -290,7 +307,7 @@ export interface AuditEntry {
   at: Date;
   actor: { id: string; email: string; role: string };
   action: string; // e.g. "employee.update"
-  entity: "employee" | "attendance" | "theka" | "tea" | "advance" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock" | "production" | "worklog";
+  entity: "employee" | "attendance" | "theka" | "tea" | "advance" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock" | "production" | "worklog" | "tool";
   entityId: string;
   reason?: string;
   changes?: Record<string, { from: unknown; to: unknown }>;
@@ -498,6 +515,43 @@ export interface ProductionTheka {
  * Entries saved before several products were allowed hold one product in the old top-level fields instead of
  * `items`; read them with productionItems().
  */
+/** Store › Tools & Equipment: one kind of tool the factory owns (e.g. "Grinder 4 inch", 3 pieces). */
+export interface Tool {
+  _id?: import("mongodb").ObjectId;
+  name: string;
+  /** Upper-case name with single spaces: unique */
+  nameKey: string;
+  /** Optional short code painted on the tool, e.g. "GR-01" ("" when none) */
+  code: string;
+  /** Pieces the factory has now (lost pieces are taken off when returned as lost) */
+  totalQty: number;
+  note: string | null;
+  active: boolean;
+  createdBy: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** A tool given to an employee, and its return. Open (out with the employee) while `returned` is null. */
+export interface ToolIssue {
+  _id?: import("mongodb").ObjectId;
+  toolId: string;
+  toolName: string;
+  employeeId: string;
+  empCode: string;
+  employeeName: string;
+  qty: number;
+  /** "YYYY-MM-DD" (India time) */
+  date: string;
+  /** What work it is for, e.g. "Welding 16 JT frames" */
+  purpose: string;
+  note: string | null;
+  issuedBy: string;
+  returned: { date: string; condition: "ok" | "damaged" | "lost"; note: string | null; by: string; at: Date } | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 /** One row of work on a Work Management entry (Sukhsa): one employee, one operation. */
 export interface WorkRow {
   employeeId: string;
@@ -893,6 +947,12 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
   [COLLECTIONS.productionCosts]: [
     [{ month: 1, date: -1 }, { name: "month_date" }],
     [{ "workers.employeeId": 1 }, { name: "worker" }],
+  ],
+  [COLLECTIONS.tools]: [[{ nameKey: 1 }, { unique: true, name: "name_unique" }]],
+  [COLLECTIONS.toolIssues]: [
+    [{ returned: 1, date: -1 }, { name: "open_first" }],
+    [{ toolId: 1, date: -1 }, { name: "by_tool" }],
+    [{ employeeId: 1, date: -1 }, { name: "by_employee" }],
   ],
   [COLLECTIONS.workLogs]: [
     [{ month: 1, date: -1 }, { name: "month_date" }],

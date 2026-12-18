@@ -157,7 +157,7 @@ export default async function MovementsPage({ searchParams }: { searchParams: Pr
                     </td>
                     <td className={table.td}>
                       <EntryBadge m={m} />
-                      <DispatchNote d={m.dispatch} orderNo={m.orderNo} />
+                      <DispatchNote d={m.dispatch} orderNo={m.orderNo} inward={m.kind === "in"} />
                       {(m.cancelled || m.reason) && (
                         <div className="mt-0.5 max-w-56 truncate text-xs text-ink-faint" title={m.cancelled ? `Cancelled ${when(m.cancelled.at)} by ${m.cancelled.by}${m.cancelled.reason ? `: ${m.cancelled.reason}` : ""}` : (m.remarks ?? undefined)}>
                           {m.cancelled ? `by ${m.cancelled.by}${m.cancelled.reason ? `: ${m.cancelled.reason}` : ""}` : m.reason}

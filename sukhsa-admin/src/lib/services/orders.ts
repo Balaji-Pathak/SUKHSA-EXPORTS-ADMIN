@@ -3,13 +3,17 @@ import { createHash, randomBytes } from "node:crypto";
 import { ObjectId } from "mongodb";
 import { z } from "zod";
 import { getDb } from "@/lib/mongodb";
-import { COLLECTIONS, INDEXES, type Order, type OrderItem } from "@/lib/schema";
+import { COLLECTIONS, INDEXES, type Order, type OrderItem, type OrderPerson } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { DATE_RE, todayIST } from "@/lib/dates";
 import { CHOICE_FIELDS, GLASS_OPTIONS, MAX_PRODUCTS, MAX_SPARES, NA, NA_FIELDS, QTY_MAX, SPARE_OTHER, SPARE_PARTS, VARIANT_CODES, isBT, sparesText, type ChoiceKey } from "@/lib/orders/fields";
 import { logChange } from "./audit";
 import { checkAgainstModel } from "./product-models";
-import { notifyRoles } from "./notifications";
+import { notifyRoles, notifyUser } from "./notifications";
+import { APPROVER_ROLES, ROLE_LABEL, preparedLabel } from "@/lib/orders/approval";
+
+/** The staff member as saved on an order (name, or their email when they have no name). */
+const personOf = (a: Actor): OrderPerson => ({ id: a.id, name: a.name?.trim() || a.email, email: a.email, role: a.role });
 import { itemSent, productName } from "@/lib/orders/order-stats";
 import { STONE_ORDERS } from "@/lib/orders/stone";
 import { stoneItems, stoneOrderInput, type StoneOrderInput } from "./stone-orders";
@@ -139,6 +143,9 @@ export async function createOrder(input: OrderInput, by: Actor | null, ipHash: s
   }
   const now = new Date();
   const items: OrderItem[] = (await buildItems(input, [])).map((p) => ({ id: randomBytes(4).toString("hex"), ...p, delivered: false, deliveredAt: null }));
+  // Admin / CEO orders are approved by whoever entered them; Supervisor and vendor-link orders wait for approval.
+  const me = by ? personOf(by) : null;
+  const selfApproved = !!by && APPROVER_ROLES.includes(by.role);
   const doc: Order = {
     orderNo: await nextOrderNo(),
     address: input.address,
@@ -147,6 +154,8 @@ export async function createOrder(input: OrderInput, by: Actor | null, ipHash: s
     nextDelivery: nextDelivery(items),
     source: by ? "panel" : "form",
     submittedBy: by?.email ?? null,
+    preparedBy: me,
+    approval: selfApproved ? { status: "approved", by: me, at: now } : { status: "pending", by: null, at: null },
     ipHash,
     createdAt: now,
     updatedAt: now,
@@ -162,16 +171,12 @@ export async function createOrder(input: OrderInput, by: Actor | null, ipHash: s
     changes: { address: { from: null, to: doc.address }, products: { from: null, to: items.length }, "total qty": { from: null, to: items.reduce((s, i) => s + i.quantity, 0) } },
   });
   const qty = items.reduce((s, i) => s + i.quantity, 0);
-  await notifyRoles(
-    ["super_admin", "admin", "supervisor"],
-    {
-      kind: "order.new",
-      title: `New order ${doc.orderNo} · ${doc.address}`,
-      body: `${items.length} product${items.length === 1 ? "" : "s"} · ${qty} pcs · first delivery ${doc.nextDelivery}${doc.email ? ` · ${doc.email}` : ""}`,
-      link: `/orders/${doc.orderNo}`,
-    },
-    by,
-  );
+  const body = `${items.length} product${items.length === 1 ? "" : "s"} · ${qty} pcs · first delivery ${doc.nextDelivery}${doc.email ? ` · ${doc.email}` : ""}`;
+  const link = `/orders/${doc.orderNo}`;
+  // Waiting for approval: Admins and the CEO get "approve this" instead of "new order" (never guards or supervisors).
+  if (!selfApproved)
+    await notifyRoles(["super_admin", "admin"], { kind: "order.approval", title: `Order ${doc.orderNo} is waiting for your approval`, body: `Prepared by ${preparedLabel(doc)} · ${doc.address} · ${body}`, link }, by);
+  await notifyRoles(selfApproved ? ["super_admin", "admin", "supervisor"] : ["supervisor"], { kind: "order.new", title: `New order ${doc.orderNo} · ${doc.address}`, body, link }, by);
   return doc;
 }
 
@@ -317,6 +322,24 @@ export async function updateOrder(orderId: string, input: OrderInput, itemIds: (
   return { ...o, ...set };
 }
 
+/** Admin / CEO approve an order a Supervisor (or a vendor) entered. The one who prepared it is told. */
+export async function approveOrder(orderId: string, actor: Actor) {
+  if (!APPROVER_ROLES.includes(actor.role)) throw new ApiError(403, "Only Admin or the CEO can approve orders");
+  const c = await col();
+  const o = await c.findOne({ _id: oid(orderId) });
+  if (!o) throw notFound("Order");
+  if (o.approval?.status !== "pending") throw new ApiError(409, `${o.orderNo} is already approved`);
+  const me = personOf(actor);
+  const approval = { status: "approved" as const, by: me, at: new Date() };
+  await c.updateOne({ _id: o._id }, { $set: { approval } });
+  await logChange(actor, { action: "order.approve", entity: "order", entityId: o.orderNo, changes: { approval: { from: "waiting", to: `approved by ${me.name}` } } });
+  if (o.preparedBy) await notifyUser(o.preparedBy.id, { kind: "order.approved", title: `Order ${o.orderNo} approved`, body: `Approved by ${me.name} (${ROLE_LABEL[actor.role] ?? actor.role}) · ${o.address}`, link: `/orders/${o.orderNo}` }, actor);
+  return { ...o, approval };
+}
+
+/** How many orders wait for an Admin or the CEO to approve them. */
+export const countWaitingApproval = async () => (await col()).countDocuments({ "approval.status": "pending" });
+
 /** Admin / CEO: remove an order (a mistaken or duplicate submission). Kept in the activity log. */
 export async function deleteOrder(orderId: string, actor: Actor) {
   if (actor.role !== "admin" && actor.role !== "super_admin") throw new ApiError(403, "Only Admin or the CEO can delete orders");
@@ -341,7 +364,7 @@ export interface OrderFilter {
    * "partial" = started but not finished: some products delivered or some pieces sent;
    * "due" = partly sent, the rest still due; "done" = everything delivered
    */
-  status?: "open" | "untouched" | "partial" | "due" | "done";
+  status?: "open" | "untouched" | "partial" | "due" | "done" | "approval";
 }
 
 /** Orders, newest first. */
@@ -354,6 +377,7 @@ export async function listOrders(f: OrderFilter = {}) {
   if (f.status === "partial") q.$and = [{ $or: started }];
   if (f.status === "due") q["items.sent"] = { $gt: 0 };
   if (f.status === "done") q.nextDelivery = null;
+  if (f.status === "approval") q["approval.status"] = "pending";
   if (f.q?.trim()) {
     const rx = new RegExp(f.q.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
     q.$or = [{ orderNo: rx }, { address: rx }, { email: rx }, { "items.brand": rx }, { "items.size": rx }, { "items.productName": rx }];
@@ -385,6 +409,8 @@ export function orderView(o: Order) {
     email: o.email,
     source: o.source,
     submittedBy: o.submittedBy,
+    preparedBy: o.preparedBy ? { name: o.preparedBy.name, role: o.preparedBy.role } : null,
+    approval: o.approval ? { status: o.approval.status, by: o.approval.by ? { name: o.approval.by.name, role: o.approval.by.role } : null, at: o.approval.at ? o.approval.at.toISOString() : null } : null,
     createdAt: o.createdAt.toISOString(),
     nextDelivery: o.nextDelivery,
     items: o.items.map((i) => ({ ...i, deliveredAt: i.deliveredAt ? i.deliveredAt.toISOString() : null })),

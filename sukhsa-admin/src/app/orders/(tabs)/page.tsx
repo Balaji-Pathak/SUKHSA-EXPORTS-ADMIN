@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { Package, Search } from "lucide-react";
-import { listOrders } from "@/lib/services/orders";
+import { countWaitingApproval, listOrders } from "@/lib/services/orders";
 import { todayIST } from "@/lib/dates";
 import { Card, EmptyState, field } from "@/components/ui/ui";
 import { OrderCard } from "@/components/orders/OrderUi";
@@ -13,9 +13,9 @@ export const dynamic = "force-dynamic";
 /** All orders, newest first, one card each. Clicking an order opens its details. (Header, cards and tabs: ../(tabs)/layout.tsx) */
 export default async function OrdersPage({ searchParams }: { searchParams: Promise<{ q?: string; status?: string }> }) {
   const sp = await searchParams;
-  const status = sp.status === "done" ? "done" : sp.status === "due" ? "due" : sp.status === "partial" ? "partial" : sp.status === "all" ? undefined : "open";
+  const status = sp.status === "done" ? "done" : sp.status === "due" ? "due" : sp.status === "partial" ? "partial" : sp.status === "approval" ? "approval" : sp.status === "all" ? undefined : "open";
   // "Open" tab: orders with nothing delivered yet (partly delivered ones have their own tab)
-  const orders = await listOrders({ q: sp.q, status: status === "open" ? "untouched" : status });
+  const [orders, waiting] = await Promise.all([listOrders({ q: sp.q, status: status === "open" ? "untouched" : status }), countWaitingApproval()]);
   const today = todayIST();
   const href = (s: string) => `/orders?${new URLSearchParams(Object.entries({ q: sp.q, status: s }).filter(([, v]) => v) as [string, string][])}`;
   const chip = (on: boolean) =>
@@ -36,13 +36,18 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
           <Link href={href("due")} className={chip(status === "due")}>Due</Link>
           <Link href={href("done")} className={chip(status === "done")}>Delivered</Link>
           <Link href={href("all")} className={chip(sp.status === "all")}>All</Link>
+          {(waiting > 0 || status === "approval") && (
+            <Link href={href("approval")} className={`${chip(status === "approval")} ${status === "approval" ? "" : "border-amber-500/50! text-amber-600!"}`}>
+              Waiting for approval · {waiting}
+            </Link>
+          )}
         </div>
       </div>
 
       {orders.length === 0 ? (
         <Card>
-          <EmptyState icon={Package} title={sp.q ? "No orders match the search" : status === "open" ? "No open orders" : status === "partial" ? "No partially delivered orders" : status === "due" ? "No due orders" : "No orders yet"}>
-            {status === "partial" ? "An order shows here when some of its products are delivered and others are not yet." : status === "due" ? "An order shows here when part of it was sent and the rest is still to go." :"Send vendors the order form link (Copy vendor link), or enter an order with New order."}
+          <EmptyState icon={Package} title={sp.q ? "No orders match the search" : status === "open" ? "No open orders" : status === "partial" ? "No partially delivered orders" : status === "approval" ? "No orders waiting for approval" : status === "due" ? "No due orders" : "No orders yet"}>
+            {status === "approval" ? "Orders a Supervisor enters wait here until an Admin or the CEO approves them." : status === "partial" ? "An order shows here when some of its products are delivered and others are not yet." : status === "due" ? "An order shows here when part of it was sent and the rest is still to go." :"Send vendors the order form link (Copy vendor link), or enter an order with New order."}
           </EmptyState>
         </Card>
       ) : (

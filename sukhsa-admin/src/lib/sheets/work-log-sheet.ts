@@ -91,7 +91,7 @@ export async function workLogWorkbook(month: string | null, template = false): P
       ]
     : [`${COMPANY.name} · WORK MANAGEMENT ${monthLabel(month!).toUpperCase()}`, "One row per work; assistants on the rows under it (Role: Assistant) · Cost = hours × hourly rate, rounded off · Total cost = worker + assistants · Cost per piece = Total cost ÷ Quantity", `${entries.length} entries`];
   const tab: SheetTab = {
-    name: template ? "Work Management" : `Work ${month}`,
+    name: template ? "Daily Production" : `Work ${month}`,
     title,
     columns: WORK_COLUMNS,
     rows,

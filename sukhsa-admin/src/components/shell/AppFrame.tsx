@@ -5,6 +5,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { Suspense, use, useEffect, useState, type ReactNode } from "react";
 import {
   ArrowDownToLine,
+  Drill,
+  Store,
   ArrowLeftRight,
   BadgeCheck,
   Boxes,
@@ -81,7 +83,7 @@ function navFor(role: AppRole): Section[] {
       { href: "/admin/work", label: "Work allotment", short: "Work", icon: ClipboardCheck },
       { href: "/admin/theka", label: "Theka work", short: "Theka", icon: Hammer },
       ...(COMPANY.productionCost ? [{ href: "/admin/production-cost", label: "Production cost", short: "Cost", icon: Calculator }] : []),
-      ...(COMPANY.workManagement ? [{ href: "/admin/work-management", label: "Work Management", short: "Work Mgmt", icon: Wrench }] : []),
+      ...(COMPANY.workManagement ? [{ href: "/admin/work-management", label: "Daily Production", short: "Daily Prod.", icon: Wrench }] : []),
     ],
   };
   const orders: Item = { href: "/orders", label: "Orders", icon: Package, badge: "orders" };
@@ -102,6 +104,16 @@ function navFor(role: AppRole): Section[] {
       { href: "/inventory/no-movement", label: "No Movement – 60 Days", short: "No move", icon: Hourglass },
     ],
   };
+  // Store: stock in / out (the same page as in Products & Inventory) and the factory's tools.
+  const store: Group = {
+    id: "store",
+    label: "Store",
+    icon: Store,
+    items: [
+      { href: "/store/record", label: "Record Stock", short: "Record", icon: ArrowDownToLine },
+      { href: "/store/tools", label: "Tools & Equipment", short: "Tools", icon: Drill },
+    ],
+  };
   const system = (items: Item[]): Group => ({ id: "system", label: "System", icon: Settings, items });
   const guards: Item = { href: "/admin/guards", label: "Guards", icon: ShieldCheck };
   const activity: Item = { href: "/admin/activity", label: "Activity log", short: "Activity", icon: History };
@@ -114,13 +126,13 @@ function navFor(role: AppRole): Section[] {
           { href: "/ceo/approvals", label: "Approvals", icon: BadgeCheck, badge: "approvals" },
         ],
       },
-      { title: "Operations", items: [hr, production, orders, inventory] },
+      { title: "Operations", items: [hr, production, orders, inventory, store] },
       { items: [system([{ href: "/ceo/users", label: "Users & roles", short: "Users", icon: UserCog }, guards, activity])] },
     ];
   if (role === "admin")
     return [
       { items: [{ href: "/admin", label: "Overview", icon: LayoutDashboard, exact: true }] },
-      { title: "Operations", items: [hr, production, orders, inventory] },
+      { title: "Operations", items: [hr, production, orders, inventory, store] },
       { items: [system([guards, activity])] },
     ];
   // Supervisor: the same order and group names as Admin, with only their pages.
@@ -139,6 +151,7 @@ function navFor(role: AppRole): Section[] {
         },
         orders,
         { ...inventory, items: pick(["/inventory/products", "/inventory/record", "/inventory/stock", "/inventory/movements", "/inventory/rejected"]) },
+        store,
       ],
     },
   ];

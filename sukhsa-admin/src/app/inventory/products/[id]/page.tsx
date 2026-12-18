@@ -162,7 +162,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
                   {moves.rows.map((m) => (
                     <tr key={m._id} className={table.row}>
                       <td className={table.td}>{when(m.at)}</td>
-                      <td className={table.td}><EntryBadge m={m} /><DispatchNote d={m.dispatch} orderNo={m.orderNo} />{m.reason && <div className="mt-0.5 text-xs text-ink-faint">{m.reason}</div>}</td>
+                      <td className={table.td}><EntryBadge m={m} /><DispatchNote d={m.dispatch} orderNo={m.orderNo} inward={m.kind === "in"} />{m.reason && <div className="mt-0.5 text-xs text-ink-faint">{m.reason}</div>}</td>
                       <td className={`${table.num} ${m.cancelled ? "line-through opacity-60" : ""}`}>{fmtQty(m.qty)}</td>
                       <td className={table.num}><StockChange m={m} /></td>
                       <td className={table.td}>{m.by}</td>

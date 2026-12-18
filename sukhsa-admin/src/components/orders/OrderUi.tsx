@@ -1,10 +1,11 @@
 import Link from "next/link";
-import { AlarmClock, CalendarCheck2, CalendarClock, CheckCheck, CheckCircle2, ChevronRight, Clock, Package } from "lucide-react";
+import { AlarmClock, BadgeCheck, CalendarCheck2, CalendarClock, CheckCheck, CheckCircle2, ChevronRight, Clock, Package } from "lucide-react";
 import type { Order } from "@/lib/schema";
 import { Badge } from "@/components/ui/ui";
 import { daysBetween, ddmmyyyy, dueState } from "@/lib/orders/fields";
 import { isDueOrder, isPartialOrder, itemLeft, itemSent, pendingPcs } from "@/lib/orders/order-stats";
 import { orderView } from "@/lib/services/orders";
+import { waitingApproval } from "@/lib/orders/approval";
 import { MarkOrderDelivered, PreviewOrderPdf } from "./OrderActions";
 
 /** Pieces still due on partly sent products (closed by "Mark fully delivered"). */
@@ -34,6 +35,7 @@ export function OrderStatus({ o, today }: { o: Order; today: string }) {
       {o.nextDelivery ? <DueBadge expected={o.nextDelivery} today={today} /> : <DueBadge expected={today} today={today} delivered />}
       {isPartialOrder(o) && <Badge tone="green"><CheckCheck className="size-3" /> Partially delivered{done > 0 ? ` · ${done} of ${o.items.length}` : ""}</Badge>}
       {isDueOrder(o) && <Badge tone="amber">{pendingPcs([o]).toLocaleString("en-IN")} still to send</Badge>}
+      {waitingApproval(o) && <Badge tone="amber"><BadgeCheck className="size-3" /> Waiting for approval</Badge>}
     </span>
   );
 }

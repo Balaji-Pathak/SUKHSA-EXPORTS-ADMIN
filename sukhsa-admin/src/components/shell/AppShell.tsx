@@ -29,7 +29,7 @@ async function loadBadges(role: AppRole) {
     // The menu badges, counted in parallel (one round trip instead of two in a row).
     const db = await getDb();
     const runs = db.collection<PayrollRun>(COLLECTIONS.payrollRuns);
-    const [payroll, orders, lowStock] = await Promise.all([
+    const [payroll, orders, lowStock, waitingOrders] = await Promise.all([
       user.role === "super_admin"
         ? runs.countDocuments({ status: "submitted" })
         : user.role === "admin"
@@ -40,10 +40,13 @@ async function loadBadges(role: AppRole) {
       db.collection<Order>(COLLECTIONS.orders).countDocuments({ nextDelivery: { $lt: todayIST() } }),
       // Products below their critical stock level (the same number as Needs attention on the overview).
       db.collection<Product>(COLLECTIONS.products).countDocuments(CRITICAL),
+      // Orders a Supervisor entered, waiting for an Admin or the CEO to approve them.
+      user.role === "supervisor" ? Promise.resolve(0) : db.collection<Order>(COLLECTIONS.orders).countDocuments({ "approval.status": "pending" }),
     ]);
-    if (user.role === "super_admin") badges.approvals = payroll;
+    if (user.role === "super_admin") badges.approvals = payroll + waitingOrders;
     if (user.role === "admin") badges.payroll = payroll;
-    badges.orders = orders;
+    // Admin has no Approvals page: their Orders badge also counts orders waiting for approval.
+    badges.orders = orders + (user.role === "admin" ? waitingOrders : 0);
     badges.lowStock = lowStock;
   }
   return badges;

@@ -246,7 +246,7 @@ export function WorkLogPanel({
       <div className="mb-2 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">
-            Work Management
+            Daily Production
           </h1>
           <p className="mt-1 text-sm text-ink-soft">
             Daily work in Welding, Colour, Fitting and Spares: who did what, how

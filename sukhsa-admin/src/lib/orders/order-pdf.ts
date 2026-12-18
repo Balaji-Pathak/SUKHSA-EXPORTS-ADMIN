@@ -5,7 +5,7 @@
  *   2. Order details: address, email, how it came in, products, total quantity, next delivery, status
  *   3. Products at a glance: one row per product (model, size, qty, brand, color, delivery, status) + total
  *   4. Product specifications: a block per product with every spec, special requirements and the note
- *   5. Sign-off: Prepared by / Checked by / Approved by
+ *   5. Sign-off: Prepared by / Approved by (with the names, when known)
  * Every page: footer with the order no., when it was generated, and "Page x of y".
  * File name: "<address>_<order date DD-MM-YYYY>.pdf", e.g. "Ganganagar_03-12-2026.pdf".
  */
@@ -13,6 +13,7 @@ import { jsPDF } from "jspdf";
 import { autoTable, type RowInput } from "jspdf-autotable";
 import { SPARE_OTHER, SPARE_PARTS, ddmmyyyy, variantLabel, type Spare } from "./fields";
 import { todayIST } from "@/lib/dates";
+import { personLabel, preparedLabel } from "./approval";
 
 export interface PdfOrderItem {
   size: string;
@@ -49,6 +50,8 @@ export interface PdfOrder {
   email: string;
   source: "form" | "panel";
   submittedBy: string | null;
+  preparedBy?: { name: string; role: string } | null;
+  approval?: { status: "pending" | "approved"; by: { name: string; role: string } | null; at: string | null } | null;
   createdAt: string;
   nextDelivery: string | null;
   items: PdfOrderItem[];
@@ -159,7 +162,7 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
     body: [
       [label("Name & Address"), { content: t(o.address), colSpan: 3 }],
       [label("Order no."), o.orderNo, label("Order date"), orderDate(o.createdAt).replace(/-/g, "/")],
-      [label("Email"), t(o.email) || "Not given", label("Received via"), o.source === "form" ? "Vendor order form" : `Entered by ${t(o.submittedBy)}`],
+      [label("Email"), t(o.email) || "Not given", label("Received via"), o.source === "form" ? "Vendor order form" : `Entered by ${t(preparedLabel(o))}`],
       [label("Products"), String(o.items.length), label("Total quantity"), `${qty.toLocaleString("en-IN")} pcs`],
       [label("Next delivery"), o.nextDelivery ? ddmmyyyy(o.nextDelivery) : "-", label("Status"), status],
     ] as RowInput[],
@@ -317,16 +320,25 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
     doc.addPage();
     y = 30;
   }
-  const colW = (W - 2 * M - 16) / 3;
-  ["Prepared by", "Checked by", "Approved by"].forEach((s, c) => {
-    const x = M + c * (colW + 8);
+  // The names sit just above the signature line; "Approved by" stays empty until an Admin or the CEO approves.
+  const colW = (W - 2 * M - 24) / 2;
+  const approved = o.approval?.status === "approved" ? personLabel(o.approval.by) : "";
+  const approvedOn = o.approval?.status === "approved" && o.approval.at ? new Date(o.approval.at).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric" }) : "";
+  ([["Prepared by", preparedLabel(o), ""], ["Approved by", approved, approvedOn]] as const).forEach(([s, who, on], c) => {
+    const x = M + c * (colW + 24);
+    if (who) {
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(9.5);
+      doc.setTextColor(...INK);
+      doc.text(t(who), x, y - 2, { maxWidth: colW });
+    }
     doc.setDrawColor(...FAINT);
     doc.setLineWidth(0.3);
     doc.line(x, y, x + colW, y);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8.5);
     doc.setTextColor(...SOFT);
-    doc.text(s, x, y + 4.5);
+    doc.text(on ? `${s} · ${on}` : s, x, y + 4.5);
   });
 
   // ---- Footer on every page

@@ -33,7 +33,7 @@ const SHEET_NAME: Record<SyncKind, string> = {
   "payroll-summary": "summarized payroll",
   theka: "Theka",
   "production-cost": "production",
-  "work-log": "Work Management",
+  "work-log": "Daily Production",
 };
 
 /** Create / update a month sheet in Google (a pop-up says when it is done), and a button to open it. */

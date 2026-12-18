@@ -16,10 +16,10 @@ export function EntryBadge({ m }: { m: { kind: MovementKind; direction?: StockDi
   return <Badge tone={m.kind === "in" ? "green" : m.kind === "out" ? "red" : "amber"}>{movementLabel(m)}</Badge>;
 }
 
-/** Vehicle and driver of an OUT entry, with the optional details under them. */
-export function DispatchNote({ d, orderNo }: { d: Dispatch | null; orderNo?: string | null }) {
+/** Vehicle and driver of an OUT (or IN) entry, with the optional details under them. */
+export function DispatchNote({ d, orderNo, inward = false }: { d: Dispatch | null; orderNo?: string | null; inward?: boolean }) {
   if (!d) return null;
-  const lines = [orderNo && `Order ${orderNo}`, [d.driverName, d.driverMobile].filter(Boolean).join(" · "), d.sentTo && `To ${d.sentTo}`, idProofText(d)].filter((x): x is string => !!x);
+  const lines = [orderNo && `Order ${orderNo}`, [d.driverName, d.driverMobile].filter(Boolean).join(" · "), d.sentTo && `${inward ? "From" : "To"} ${d.sentTo}`, idProofText(d)].filter((x): x is string => !!x);
   return (
     <div className="mt-1 max-w-60 text-xs text-ink-faint">
       <span className="font-semibold text-ink-soft">{d.vehicleNo}</span>

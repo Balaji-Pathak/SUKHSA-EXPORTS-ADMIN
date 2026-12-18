@@ -1,9 +1,10 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { ArrowLeft, CalendarDays, Cog, Hash, Mail, MapPin, Package, Pencil, StickyNote, Truck, UserRound, Wrench } from "lucide-react";
+import { ArrowLeft, BadgeCheck, CalendarDays, Cog, Hash, Mail, MapPin, Package, Pencil, StickyNote, Truck, UserRound, Wrench } from "lucide-react";
 import { auth } from "@/auth";
 import { getOrder, orderView } from "@/lib/services/orders";
+import { personLabel, preparedLabel, waitingApproval } from "@/lib/orders/approval";
 import { todayIST } from "@/lib/dates";
 import { orderDescription, spareLabel, variantLabel } from "@/lib/orders/fields";
 import type { OrderItem } from "@/lib/schema";
@@ -12,7 +13,7 @@ import { idProofText } from "@/lib/inventory/dispatch";
 import { pageTitle } from "@/lib/company";
 import { Badge, Card, btn } from "@/components/ui/ui";
 import { DueBadge, OrderStatus, fmtDate, fmtDay, pendingDue } from "@/components/orders/OrderUi";
-import { CopyOrderText, DeleteOrderButton, DeliveredToggle, ExportOrderPdf, MarkOrderDelivered, PreviewOrderPdf, SaveItemAsModel, UndoDispatchButton } from "@/components/orders/OrderActions";
+import { ApproveOrder, CopyOrderText, DeleteOrderButton, DeliveredToggle, ExportOrderPdf, MarkOrderDelivered, PreviewOrderPdf, SaveItemAsModel, UndoDispatchButton } from "@/components/orders/OrderActions";
 
 export const dynamic = "force-dynamic";
 
@@ -59,7 +60,18 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
     { icon: Mail, label: "Email", value: o.email ? <a href={`mailto:${o.email}`} className="text-brand hover:underline">{o.email}</a> : <span className="font-normal text-ink-faint">Not given</span> },
     { icon: CalendarDays, label: "Order date", value: fmtDay(o.createdAt) },
     { icon: Hash, label: "Products", value: `${o.items.length} · ${qty.toLocaleString("en-IN")} pcs in total` },
-    { icon: UserRound, label: "Received via", value: o.source === "form" ? "Vendor order form" : `Entered by ${o.submittedBy}` },
+    { icon: UserRound, label: o.source === "form" ? "Received via" : "Prepared by", value: preparedLabel(o) },
+    ...(o.approval
+      ? [{
+          icon: BadgeCheck,
+          label: "Approved by",
+          value: o.approval.status === "approved" ? (
+            <>{personLabel(o.approval.by)}{o.approval.at && <span className="block text-xs font-normal text-ink-faint">{fmtDay(o.approval.at)}</span>}</>
+          ) : (
+            <span className="font-semibold text-amber-600">Waiting for an Admin or the CEO</span>
+          ),
+        }]
+      : []),
   ];
 
   return (
@@ -82,6 +94,7 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1">
+          {canDelete && waitingApproval(o) && <ApproveOrder orderId={String(o._id)} orderNo={o.orderNo} preparedBy={preparedLabel(o)} />}
           {o.nextDelivery && <MarkOrderDelivered orderId={String(o._id)} orderNo={o.orderNo} pending={o.items.length - delivered} due={pendingDue(o)} />}
           {/* Everyone who can open orders (CEO, Admin, Supervisor) can edit them; guards never reach /orders */}
           <Link href={`/orders/${o.orderNo}/edit`} className={`${btn.secondary} whitespace-nowrap`}>

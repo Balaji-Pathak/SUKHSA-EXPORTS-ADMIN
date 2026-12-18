@@ -17,7 +17,7 @@ import { diff, logChange } from "./audit";
 const MAX_ROWS = 100;
 
 export function assertEnabled() {
-  if (!WORK_MANAGEMENT) throw new ApiError(404, "Work Management is not used in this company");
+  if (!WORK_MANAGEMENT) throw new ApiError(404, "Daily Production is not used in this company");
 }
 
 let ready: Promise<unknown> | null = null;

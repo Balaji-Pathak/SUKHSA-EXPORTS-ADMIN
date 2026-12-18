@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * POST /api/v1/inventory/movements/bulk  (guards too)
- *   { kind: "in", items: [{ productId, qty }, …] }
+ *   { kind: "in", items: [{ productId, qty }, …], dispatch: {…} }  (Inward details, the same as OUT)
  *   { kind: "out", items: […], dispatch: { vehicleNo, driverMobile, driverName?, idType?, idNumber?, sentTo? } }
  * All or nothing: if one product can't take it, nothing is saved.
  */

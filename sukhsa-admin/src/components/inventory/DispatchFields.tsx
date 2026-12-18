@@ -4,8 +4,11 @@ import { Truck } from "lucide-react";
 import { field } from "@/components/ui/ui";
 import { ID_PROOFS, readDispatch, type DispatchForm } from "@/lib/inventory/dispatch";
 
-/** Vehicle and driver of an OUT entry. `showErrors`: also point out empty required boxes (after Save was pressed). */
-export function DispatchFields({ value, onChange, showErrors }: { value: DispatchForm; onChange: (d: DispatchForm) => void; showErrors: boolean }) {
+/**
+ * Vehicle and driver of an OUT entry ("Dispatch details") or an IN entry ("Inward details": the same boxes, the party is
+ * who it came from). `showErrors`: also point out empty required boxes (after Save was pressed).
+ */
+export function DispatchFields({ value, onChange, showErrors, inward = false }: { value: DispatchForm; onChange: (d: DispatchForm) => void; showErrors: boolean; inward?: boolean }) {
   const { errors } = readDispatch(value);
   const set = (k: keyof DispatchForm, v: string) => onChange({ ...value, [k]: v });
 
@@ -25,9 +28,9 @@ export function DispatchFields({ value, onChange, showErrors }: { value: Dispatc
   const aadhaar = value.idType === "Aadhaar";
 
   return (
-    <section className="rounded-2xl border border-line bg-surface-2/40 p-4" aria-label="Dispatch details">
+    <section className="rounded-2xl border border-line bg-surface-2/40 p-4" aria-label={inward ? "Inward details" : "Dispatch details"}>
       <h2 className="mb-3 flex items-center gap-2 text-sm font-bold text-ink">
-        <Truck className="size-4 text-red-600" /> Dispatch details
+        <Truck className={`size-4 ${inward ? "-scale-x-100 text-brand" : "text-red-600"}`} /> {inward ? "Inward details" : "Dispatch details"}
       </h2>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {box("vehicleNo", "Vehicle number", { placeholder: "RJ14 GB 1234", maxLength: 20, autoCapitalize: "characters", className: `${field.input} uppercase placeholder:normal-case ${showErrors && errors.vehicleNo ? "border-red-500!" : ""}` }, true)}
@@ -48,7 +51,7 @@ export function DispatchFields({ value, onChange, showErrors }: { value: Dispatc
           {typeErr && <span className="mt-1 block text-xs font-semibold text-red-600">{typeErr}</span>}
         </label>
         {value.idType && box("idNumber", aadhaar ? "Last 4 digits of Aadhaar" : value.idType === "Other" ? "ID name and number" : `${value.idType} number`, aadhaar ? { placeholder: "1234", inputMode: "numeric", maxLength: 4 } : value.idType === "Other" ? { placeholder: "e.g. PAN ABCDE1234F", maxLength: 40 } : { maxLength: 25 }, true)}
-        {box("sentTo", "Sent to (Party name)", { maxLength: 100 })}
+        {box("sentTo", inward ? "Received from (Party name)" : "Sent to (Party name)", { maxLength: 100 })}
       </div>
     </section>
   );

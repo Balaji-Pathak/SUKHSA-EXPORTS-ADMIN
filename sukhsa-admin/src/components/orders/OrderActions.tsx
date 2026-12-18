@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { BookmarkPlus, Check, CheckCheck, ClipboardCopy, ExternalLink, Eye, FileDown, Link2, Loader2, Trash2, Undo2 } from "lucide-react";
+import { BadgeCheck, BookmarkPlus, Check, CheckCheck, ClipboardCopy, ExternalLink, Eye, FileDown, Link2, Loader2, Trash2, Undo2 } from "lucide-react";
 import { btn } from "@/components/ui/ui";
 import { Modal } from "@/components/ui/Modal";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
@@ -88,6 +88,34 @@ export function MarkOrderDelivered({ orderId, orderNo, pending: left, due = 0, c
   ) : (
     <button type="button" disabled={pending} onClick={() => void mark()} className={`${btn.secondary} whitespace-nowrap`}>
       <CheckCheck className="size-4" /> {pending ? "Saving…" : "Mark fully delivered"}
+    </button>
+  );
+}
+
+/** Admin / CEO: approve an order a Supervisor (or a vendor) entered. Their name goes on the PDF as "Approved by". */
+export function ApproveOrder({ orderId, orderNo, preparedBy, compact = false }: { orderId: string; orderNo: string; preparedBy: string; compact?: boolean }) {
+  const router = useRouter();
+  const [pending, run] = useTransition();
+  const approve = async () => {
+    const ok = await confirmDialog({
+      title: `Approve ${orderNo}?`,
+      message: `Prepared by ${preparedBy}. Your name goes on the order PDF as "Approved by", and ${preparedBy.replace(/ \(.*\)$/, "")} is told it's approved.`,
+      confirmLabel: "Approve order",
+    });
+    if (!ok) return;
+    run(async () => {
+      try {
+        await api(`/api/v1/orders/${orderId}/approve`, { method: "POST" });
+        toast(`${orderNo} approved`);
+        router.refresh();
+      } catch (e) {
+        toast((e as Error).message, "error");
+      }
+    });
+  };
+  return (
+    <button type="button" disabled={pending} onClick={() => void approve()} className={`${compact ? btn.secondary : btn.primary} whitespace-nowrap`}>
+      {pending ? <Loader2 className="size-4 animate-spin" /> : <BadgeCheck className="size-4" />} {pending ? "Approving…" : "Approve"}
     </button>
   );
 }

@@ -102,8 +102,9 @@ export function BulkStockEntry({ products, initialQuery = "", big = false, canOr
 
   const save = async () => {
     if (!entered.length || wrong.length) return;
-    const trip = kind === "out" ? getTrip() : null;
-    if (kind === "out" && !trip) return;
+    // IN and OUT both need the vehicle and the driver (Inward / Dispatch details).
+    const trip = getTrip();
+    if (!trip) return;
     const label = movementLabel({ kind });
     const ok = await confirmDialog({
       title: `Save ${label} for ${entered.length} product${entered.length === 1 ? "" : "s"}?`,
@@ -118,7 +119,7 @@ export function BulkStockEntry({ products, initialQuery = "", big = false, canOr
     setError(null);
     start(async () => {
       try {
-        const r = await api<{ saved: number; totalQty: number }>("/api/v1/inventory/movements/bulk", { body: { kind, items: entered.map((p) => ({ productId: p._id, qty: Number(qty[p._id]) })), ...(trip ? { dispatch: trip } : {}) } });
+        const r = await api<{ saved: number; totalQty: number }>("/api/v1/inventory/movements/bulk", { body: { kind, items: entered.map((p) => ({ productId: p._id, qty: Number(qty[p._id]) })), dispatch: trip } });
         toast(`${label} saved for ${r.saved} product${r.saved === 1 ? "" : "s"} · ${fmtQty(r.totalQty)}`);
         setQty({});
         setDispatch(EMPTY_DISPATCH);
@@ -139,7 +140,7 @@ export function BulkStockEntry({ products, initialQuery = "", big = false, canOr
         <p className="mt-2 text-xs text-ink-faint">{KIND_HELP[kind]}</p>
       </div>
 
-      {out && <DispatchFields value={dispatch} onChange={setDispatch} showErrors={showMissing} />}
+      <DispatchFields value={dispatch} onChange={setDispatch} showErrors={showMissing} inward={!out} />
 
       {out && fromOrder ? (
         <div className="overflow-x-clip">

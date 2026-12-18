@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { pageTitle } from "@/lib/company";
 import { WorkLogPage } from "@/components/worklog/WorkLogPage";
 
-export const metadata: Metadata = { title: pageTitle("Work Management") };
+export const metadata: Metadata = { title: pageTitle("Daily Production") };
 export const dynamic = "force-dynamic";
 
 /** Work Management (Sukhsa only): daily work per department, employee, quantity and hours. */
