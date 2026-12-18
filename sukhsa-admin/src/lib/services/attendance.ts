@@ -3,7 +3,7 @@ import { setTheka } from "./employees";
 import { z } from "zod";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type AttendanceRecord, type Employee } from "@/lib/schema";
-import { calculateDay, FULL_DAY_MINUTES, PayrollInputError } from "@/lib/payroll";
+import { calculateDay, FULL_DAY_MINUTES, isSundayDate, PayrollInputError } from "@/lib/payroll";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { DATE_RE, MONTH_RE, TIME_RE } from "@/lib/dates";
 import { diff, logChange } from "./audit";
@@ -16,7 +16,7 @@ export const attendanceQuery = z.object({
   month: z.string().regex(MONTH_RE, "use YYYY-MM").optional(),
   date: z.string().regex(DATE_RE, "use YYYY-MM-DD").optional(),
   employeeId: z.string().optional(),
-  status: z.enum(["open", "on_duty", "completed", "short_shift", "overtime"]).optional(),
+  status: z.enum(["open", "on_duty", "completed", "short_shift", "overtime", "sunday"]).optional(),
 });
 
 const timeOrNull = z.union([z.string().regex(TIME_RE, "use HH:MM"), z.literal(""), z.null()]).transform((v) => v || null);
@@ -56,6 +56,12 @@ export function compute(e: Pick<Employee, "breakMinutes">, date: string, inTime:
 
 // ---------- reads ----------
 
+/** "2026-12" -> ["2026-12-06", "2026-12-13", …] */
+const sundaysOf = (month: string) => {
+  const days = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0)).getUTCDate();
+  return Array.from({ length: days }, (_, i) => `${month}-${String(i + 1).padStart(2, "0")}`).filter(isSundayDate);
+};
+
 /** `onlyEmployeeIds` limits results to a team (used for supervisors). */
 export async function listAttendance(q: z.infer<typeof attendanceQuery>, onlyEmployeeIds?: string[]) {
   const db = await getDb();
@@ -66,8 +72,10 @@ export async function listAttendance(q: z.infer<typeof attendanceQuery>, onlyEmp
   if (onlyEmployeeIds) filter.employeeId = q.employeeId ? (onlyEmployeeIds.includes(q.employeeId) ? q.employeeId : "__none__") : { $in: onlyEmployeeIds };
   // "open" = any shift without an Out time (Gate Desk "on_duty" or a manual entry).
   if (q.status === "open") filter.outTime = null;
-  // "overtime" = worked more than 8 hours (Net), any day; the overtime is Net − 8h
-  else if (q.status === "overtime") filter["calc.netMinutes"] = { $gt: FULL_DAY_MINUTES };
+  // "overtime" = a weekday with more than 8 hours worked (Net − 8h), or any Sunday work (all of it is over time)
+  else if (q.status === "overtime") filter.$or = [{ "calc.netMinutes": { $gt: FULL_DAY_MINUTES } }, { "calc.isSunday": true, "calc.netMinutes": { $gt: 0 } }];
+  // "sunday" = every record on a Sunday, shifts still open included (picked by date, not by the worked-out figures)
+  else if (q.status === "sunday") filter.$and = [q.month ? { date: { $in: sundaysOf(q.month) } } : { "calc.isSunday": true }];
   else if (q.status) filter.status = q.status;
   if (!q.month && !q.date && !q.employeeId && !q.status) throw new ApiError(400, "Give a month, a date, an employeeId or a status");
   return db
