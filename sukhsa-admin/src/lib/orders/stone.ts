@@ -9,7 +9,7 @@ import { COMPANY } from "@/lib/company";
 export const STONE_ORDERS = !!COMPANY.stoneOrders;
 
 export const STONE_BRANDS = ["Grind Max", "Sarvottam", "Rupak", "Sukhsa", "Rasika", "Suhani"];
-export const STONE_COLORS = ["Blue", "White", "Grey", "Dark Blue", "Half", "Satin Blue", "Olive Blue", "Oxford Blue", "Mint Green", "Phirozi"];
+export const STONE_COLORS = ["Blue", "White", "Grey", "Dark Blue", "Half", "Satin Blue", "Olive Blue", "Oxford Blue", "Mint Green", "Phirozi", "Yellow"];
 export const STONE_PACKING = ["Loose", "Carton", "Top Cover"];
 
 /** Inventory categories that are not stones (never offered in orders). Compared without case. */
