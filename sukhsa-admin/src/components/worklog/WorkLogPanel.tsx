@@ -451,9 +451,8 @@ export function WorkLogPanel({
                   <tr>
                     <th className={table.th}>Date</th>
                     <th className={table.th}>Department</th>
-                    <th className={table.th}>
-                      Employee · work · size · quantity · hours · cost · per piece
-                    </th>
+                    <th className={table.th}>Employee</th>
+                    <th className={table.th}>Work</th>
                     <th className={table.thNum}>Quantity</th>
                     <th className={table.thNum}>Hours</th>
                     <th
@@ -468,82 +467,113 @@ export function WorkLogPanel({
                     <th className={table.th} />
                   </tr>
                 </thead>
-                <tbody>
-                  {shown.map((e) => {
-                    const s = sumRows(e.rows);
-                    return (
-                      <tr key={e.id} className={`${table.row} align-top`}>
-                        <td className={`${table.td} whitespace-nowrap`}>
-                          {dayLabel(e.date)}
-                        </td>
-                        <td className={table.td}>
-                          <Badge tone={DEPT_TONE[e.department]}>
-                            {DEPT_LABEL[e.department]}
-                          </Badge>
-                        </td>
-                        <td className={table.td}>
-                          <ul className="space-y-1 text-xs">
-                            {e.rows.map((r, i) => (
-                              <li
-                                key={i}
-                                className="grid grid-cols-[minmax(0,1fr)_auto] gap-3"
+                {/* One body per entry: a line per work, then the entry's total when it has more than one */}
+                {shown.map((e) => {
+                  const s = sumRows(e.rows);
+                  const many = e.rows.length > 1;
+                  const lines = e.rows.length + (many ? 1 : 0);
+                  const pc = (cost: number, qty: number) => {
+                    const v = perPiece(cost, qty);
+                    return v === null ? "—" : `₹${num(v)}`;
+                  };
+                  const cell = "whitespace-nowrap px-4 py-2.5";
+                  const n = `${cell} text-right tabular-nums`;
+                  return (
+                    <tbody
+                      key={e.id}
+                      className="border-b border-line align-top transition hover:bg-surface-2/40"
+                    >
+                      {e.rows.map((r, i) => (
+                        <tr key={i}>
+                          {i === 0 && (
+                            <>
+                              <td
+                                rowSpan={lines}
+                                className={`${cell} font-medium text-ink`}
                               >
-                                <span className="min-w-0">
-                                  <span className="font-semibold text-ink">
-                                    {r.name}
-                                  </span>
-                                  <span className="text-ink-soft">
-                                    {" "}
-                                    · {rowLabel(r)}
-                                  </span>
-                                  <ThekaTag r={r} />
-                                  <HelperLines r={r} />
-                                </span>
-                                <span className="text-right tabular-nums text-ink-soft">
-                                  Qty {num(r.quantity)} · {num(rowHours(r))}h ·{" "}
-                                  {rupees(rowTotal(r))}
-                                  {pcText(rowTotal(r), r.quantity) && <span className="ml-1.5 font-semibold text-brand">{pcText(rowTotal(r), r.quantity)}</span>}
-                                </span>
-                              </li>
-                            ))}
-                          </ul>
-                          {e.note && (
-                            <div className="mt-1 text-xs text-ink-faint">
-                              {e.note}
-                            </div>
+                                {dayLabel(e.date)}
+                              </td>
+                              <td rowSpan={lines} className={cell}>
+                                <Badge tone={DEPT_TONE[e.department]}>
+                                  {DEPT_LABEL[e.department]}
+                                </Badge>
+                              </td>
+                            </>
                           )}
-                        </td>
-                        <td className={`${table.num} font-semibold text-ink`}>
-                          {num(s.qty)}
-                        </td>
-                        <td className={`${table.num} font-semibold text-ink`}>
-                          {num(s.hours)}h
-                        </td>
-                        <td className={`${table.num} font-bold text-ink`}>
-                          {rupees(s.cost)}
-                        </td>
-                        <td className={`${table.num} font-semibold text-brand`}>
-                          {perPiece(s.cost, s.qty) === null ? "—" : `₹${num(perPiece(s.cost, s.qty)!)}`}
-                        </td>
-                        <td className={`${table.td} text-right`}>
-                          <span className="inline-flex items-center gap-1">
-                            <Link
-                              href={`${basePath}/${e.id}`}
-                              className={btn.ghost}
-                              aria-label="Edit"
+                          <td className={cell}>
+                            <span className="font-semibold text-ink">
+                              {r.name}
+                            </span>
+                            {r.helpers.map((h) => (
+                              <span
+                                key={h.employeeId}
+                                className="mt-0.5 block text-xs text-ink-faint"
+                                title="Assistant: hours and cost are included in this line"
+                              >
+                                + {h.name} · {num(h.hours)}h · {rupees(h.cost)}
+                              </span>
+                            ))}
+                          </td>
+                          <td className="min-w-[200px] px-4 py-2.5 text-ink-soft">
+                            {rowLabel(r)}
+                            <ThekaTag r={r} />
+                            {e.note && i === e.rows.length - 1 && (
+                              <span className="mt-0.5 block text-xs text-ink-faint">
+                                Note: {e.note}
+                              </span>
+                            )}
+                          </td>
+                          <td className={`${n} text-ink`}>{num(r.quantity)}</td>
+                          <td className={`${n} text-ink`}>
+                            {num(rowHours(r))}h
+                          </td>
+                          <td className={`${n} font-semibold text-ink`}>
+                            {rupees(rowTotal(r))}
+                          </td>
+                          <td className={`${n} font-semibold text-brand`}>
+                            {pc(rowTotal(r), r.quantity)}
+                          </td>
+                          {i === 0 && (
+                            <td
+                              rowSpan={lines}
+                              className={`${cell} text-right`}
                             >
-                              <Pencil className="size-3.5" /> Edit
-                            </Link>
-                            <DeleteEntry e={e} />
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
+                              <span className="inline-flex items-center gap-1">
+                                <Link
+                                  href={`${basePath}/${e.id}`}
+                                  className={btn.ghost}
+                                  aria-label="Edit"
+                                >
+                                  <Pencil className="size-3.5" /> Edit
+                                </Link>
+                                <DeleteEntry e={e} />
+                              </span>
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                      {many && (
+                        <tr className="bg-surface-2/50 font-bold text-ink">
+                          <td
+                            colSpan={2}
+                            className={`${cell} text-xs font-semibold uppercase tracking-wider text-ink-faint`}
+                          >
+                            Total
+                          </td>
+                          <td className={n}>{num(s.qty)}</td>
+                          <td className={n}>{num(s.hours)}h</td>
+                          <td className={n}>{rupees(s.cost)}</td>
+                          <td className={`${n} text-brand`}>
+                            {pc(s.cost, s.qty)}
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  );
+                })}
                 <tfoot>
                   <tr className="bg-brand-soft/60">
-                    <td className={table.tdStrong} colSpan={3}>
+                    <td className={table.tdStrong} colSpan={4}>
                       TOTAL · {shown.length} entr
                       {shown.length === 1 ? "y" : "ies"} · {people} employee
                       {people === 1 ? "" : "s"}
