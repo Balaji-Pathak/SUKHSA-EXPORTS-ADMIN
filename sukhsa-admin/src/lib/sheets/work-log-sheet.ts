@@ -3,8 +3,8 @@ import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type Employee, type WorkLog } from "@/lib/schema";
 import { ApiError, type Actor } from "@/lib/api/errors";
 import { COMPANY } from "@/lib/company";
-import { monthLabel } from "@/lib/dates";
-import { DEPARTMENTS, DEPT_LABEL, OPERATIONS, WORK_TYPE_LABEL, chakkiPartsFor, hasChakki, hasOption, noSize, parseHours, perPiece, r2, spareOptions, workProblem, type Department, type WorkType } from "@/lib/work-log";
+import { daysInMonth, monthLabel } from "@/lib/dates";
+import { DEPARTMENTS, DEPT_LABEL, OPERATIONS, WORK_TYPE_LABEL, chakkiPartsFor, hasChakki, hasOption, noQty, noSize, parseHours, perPiece, r2, spareOptions, workProblem, type Department, type WorkType } from "@/lib/work-log";
 import { assertEnabled, costOf, createWork, listWork, rowTotalCost, totalCostOf, workInput, type WorkInput } from "@/lib/services/work-log";
 import { parseDate, readGrids, text, type Grid } from "./import";
 import type { Cell, Column, SheetTab, Workbook } from "./layout";
@@ -98,6 +98,101 @@ export async function workLogWorkbook(month: string | null, template = false): P
     footer: entries.length ? [{ cells: ["", "TOTAL", "", "", "", "", "", "", "", "", "", qty, hours, cost, cost, perPiece(cost, qty), ""], style: "total" }] : [],
   };
   return { title: tab.name, tabs: template ? [tab] : [tab, employeesTab(entries, month!)] };
+}
+
+/**
+ * One employee's Daily Production for a month (like their own attendance sheet). Tab 1 "Daily": every day of the
+ * month on its own line: department(s), the work done (as worker, or "Assisted <worker>"), quantity, Normal / Theka
+ * hours, cost and cost per piece; days without work are left empty. Tab 2 "Work details": one row per work.
+ * Quantity counts only work done as the worker; an assistant's cost is their own hours x their rate.
+ */
+export async function employeeWorkLogWorkbook(month: string, employeeId: string): Promise<Workbook> {
+  assertEnabled();
+  const entries = (await listWork({ month })).reverse(); // oldest first
+  const emp = await (await getDb()).collection<Employee>(COLLECTIONS.employees).findOne({ _id: employeeId }, { projection: { name: 1, empCode: 1 } });
+  type Job = { date: string; dept: Department; role: "Worker" | "Assistant"; of: string | null; theka: boolean; work: string[]; qty: number | null; hours: number; cost: number };
+  const jobs: Job[] = [];
+  let name = emp?.name ?? "";
+  let code = emp?.empCode ?? "";
+  for (const e of entries)
+    for (const r of e.rows) {
+      const work = [r.operation, r.spareItem ?? "", r.chakkiPart ?? "", r.size ? `${r.size} ${r.category}` : ""];
+      const theka = r.workType === "theka";
+      if (r.employeeId === employeeId) {
+        ({ name, empCode: code } = r);
+        jobs.push({ date: e.date, dept: e.department, role: "Worker", of: null, theka, work, qty: noQty(e.department, r.operation) ? null : r.quantity, hours: r.hours, cost: costOf(r) });
+      }
+      for (const h of r.helpers ?? [])
+        if (h.employeeId === employeeId) {
+          ({ name, empCode: code } = h);
+          jobs.push({ date: e.date, dept: e.department, role: "Assistant", of: r.name, theka, work, qty: null, hours: h.hours, cost: h.cost });
+        }
+    }
+  if (!name) throw new ApiError(404, "Employee not found");
+  const label = (j: Job) => `${j.role === "Assistant" ? `Assisted ${j.of}: ` : ""}${j.work.filter(Boolean).join(" · ")}${j.qty != null ? ` × ${j.qty}` : ""}${j.theka ? " (Theka)" : ""}`;
+  const days = daysInMonth(month);
+  const daily: Cell[][] = [];
+  const t = { qty: 0, normal: 0, theka: 0, cost: 0, days: 0 };
+  for (let d = 1; d <= days; d++) {
+    const date = `${month}-${String(d).padStart(2, "0")}`;
+    const weekday = new Date(`${date}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "short", timeZone: "UTC" });
+    const js = jobs.filter((j) => j.date === date);
+    if (!js.length) {
+      daily.push([date, weekday, "", "", null, null, null, null, null, null]);
+      continue;
+    }
+    const qty = r2(js.reduce((s, j) => s + (j.qty ?? 0), 0));
+    const normal = r2(js.filter((j) => !j.theka).reduce((s, j) => s + j.hours, 0));
+    const theka = r2(js.filter((j) => j.theka).reduce((s, j) => s + j.hours, 0));
+    const cost = js.reduce((s, j) => s + j.cost, 0);
+    t.qty = r2(t.qty + qty);
+    t.normal = r2(t.normal + normal);
+    t.theka = r2(t.theka + theka);
+    t.cost += cost;
+    t.days++;
+    daily.push([date, weekday, [...new Set(js.map((j) => DEPT_LABEL[j.dept]))].join(", "), js.map(label).join("; "), qty || null, normal || null, theka || null, r2(normal + theka), cost, perPiece(cost, qty)]);
+  }
+  const who = `${name} (${code})`;
+  const dailyTab: SheetTab = {
+    name: "Daily",
+    title: [`${COMPANY.name} · DAILY PRODUCTION · ${who.toUpperCase()} · ${monthLabel(month).toUpperCase()}`, "Every day of the month · Work done as the worker, or as an assistant (Assisted …) · Cost = hours × hourly rate, rounded off · Cost per piece = Cost ÷ Quantity", `${t.days} days worked`],
+    columns: [
+      { header: "Date", kind: "text", width: 12 },
+      { header: "Day", kind: "text", width: 6 },
+      { header: "Department", kind: "text", width: 14 },
+      { header: "Work done", kind: "text", width: 60 },
+      { header: "Quantity", kind: "qty", width: 10 },
+      { header: "Normal hours", kind: "hours", width: 12 },
+      { header: "Theka hours", kind: "hours", width: 12 },
+      { header: "Total hours", kind: "hours", width: 12 },
+      { header: "Cost (₹)", kind: "rupees", width: 11 },
+      { header: "Cost per piece (₹)", kind: "money", width: 15 },
+    ],
+    rows: daily,
+    footer: [{ cells: ["TOTAL", "", `${t.days} days`, "", t.qty, t.normal, t.theka, r2(t.normal + t.theka), t.cost, perPiece(t.cost, t.qty)], style: "total" }],
+  };
+  const detailTab: SheetTab = {
+    name: "Work details",
+    title: [`${COMPANY.name} · WORK DETAILS · ${who.toUpperCase()} · ${monthLabel(month).toUpperCase()}`, "One row per work", `${jobs.length} rows`],
+    columns: [
+      { header: "Date", kind: "text", width: 12 },
+      { header: "Department", kind: "text", width: 12 },
+      { header: "Role", kind: "text", width: 10 },
+      { header: "Assisted", kind: "text", width: 22 },
+      { header: "Work type", kind: "text", width: 10 },
+      { header: "Operation", kind: "text", width: 20 },
+      { header: "Option", kind: "text", width: 18 },
+      { header: "Chakki part", kind: "text", width: 12 },
+      { header: "Size", kind: "text", width: 10 },
+      { header: "Quantity", kind: "qty", width: 10 },
+      { header: "Hours", kind: "hours", width: 8 },
+      { header: "Cost (₹)", kind: "rupees", width: 11 },
+      { header: "Cost per piece (₹)", kind: "money", width: 15 },
+    ],
+    rows: jobs.map((j) => [j.date, DEPT_LABEL[j.dept], j.role, j.of ?? "", j.theka ? "Theka" : "Normal", j.work[0]!, j.work[1]!, j.work[2]!, j.work[3]!, j.qty, j.hours, j.cost, j.qty ? perPiece(j.cost, j.qty) : null]),
+    footer: jobs.length ? [{ cells: ["TOTAL", "", "", "", "", "", "", "", "", t.qty, r2(t.normal + t.theka), t.cost, perPiece(t.cost, t.qty)], style: "total" }] : [],
+  };
+  return { title: `Daily Production ${name}`, tabs: [dailyTab, detailTab] };
 }
 
 /** One line per employee: their hours in each department, Normal / Theka hours, quantity and days worked. */
@@ -298,6 +393,8 @@ async function plan(buf: Buffer, file: string) {
       // "16JT" in Size with no Category also works
       const joined = !l.category ? /^(\d+)\s*([a-z]+)$/i.exec(l.size) : null;
       const operation = dept ? pick(OPERATIONS[dept], l.operation) : l.operation;
+      // Spares "Other": hours only, the quantity is 0 whatever the sheet says
+      const qty = dept && noQty(dept, operation) ? 0 : quantity;
       const r = {
         operation,
         spareItem: dept === "spares" && hasOption(operation) ? pick(spareOptions(operation), l.option) : null,
@@ -305,16 +402,16 @@ async function plan(buf: Buffer, file: string) {
         category: dept && noSize(dept, operation) ? null : (joined ? joined[2]! : l.category).toUpperCase().trim(),
         size: dept && noSize(dept, operation) ? null : String(joined ? joined[1] : l.size).trim(),
       };
-      out.work.push(`${p?.name ?? (l.name || l.code)}: ${[r.operation, r.spareItem, r.chakkiPart, r.size && `${r.size} ${r.category}`].filter(Boolean).join(" · ")} × ${quantity ?? 0}, ${hours ?? 0}h${workType === "theka" ? " (Theka)" : ""}`);
+      out.work.push(`${p?.name ?? (l.name || l.code)}: ${[r.operation, r.spareItem, r.chakkiPart, r.size && `${r.size} ${r.category}`].filter(Boolean).join(" · ")} × ${qty ?? 0}, ${hours ?? 0}h${workType === "theka" ? " (Theka)" : ""}`);
       if (!p) problems.push(notFound);
       else if (!workType) problems.push(`${at}Work type must be Normal or Theka`);
-      else if (quantity === null || !Number.isFinite(quantity) || quantity < 0) problems.push(`${at}enter the quantity`);
+      else if (qty === null || !Number.isFinite(qty) || qty < 0) problems.push(`${at}enter the quantity`);
       else if (hours === null || !Number.isFinite(hours) || hours <= 0) problems.push(`${at}enter the hours ${p.name} worked`);
       else if (dept) {
         const wrong = workProblem(dept, r);
         if (wrong) problems.push(at + wrong);
         else {
-          owner = { employeeId: p._id, ...r, workType, quantity: Math.round(quantity * 100) / 100, hours: Math.round(hours * 100) / 100, helpers: [] };
+          owner = { employeeId: p._id, ...r, workType, quantity: Math.round(qty * 100) / 100, hours: Math.round(hours * 100) / 100, helpers: [] };
           ownerOk = true;
           list.push(owner);
         }

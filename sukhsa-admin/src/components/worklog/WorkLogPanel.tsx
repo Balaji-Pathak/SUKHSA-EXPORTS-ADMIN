@@ -367,6 +367,7 @@ export function WorkLogPanel({
               >
                 <Download className="size-4" /> CSV
               </a>
+              <EmployeeSheet month={month} entries={entries} />
               <WorkLogSheetButtons
                 key={month}
                 month={month}
@@ -599,6 +600,48 @@ export function WorkLogPanel({
         )}
       </Card>
     </div>
+  );
+}
+
+/** One employee's day-by-day Daily Production for the month (Excel or CSV), like their attendance sheet. */
+function EmployeeSheet({ month, entries }: { month: string; entries: WorkEntry[] }) {
+  const [open, setOpen] = useState(false);
+  const [id, setId] = useState("");
+  // Everyone who worked this month, as worker or assistant
+  const people = [...new Map(entries.flatMap((e) => e.rows.flatMap((r) => [r, ...r.helpers])).map((p) => [p.employeeId, p])).values()].sort((a, b) => a.name.localeCompare(b.name));
+  const url = (format: string) => `/api/v1/work-log/export?month=${month}&employeeId=${encodeURIComponent(id)}&format=${format}`;
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className={btn.secondary} title="One employee's work, day by day">
+        <Users className="size-4" /> Employee sheet
+      </button>
+      <Modal open={open} onClose={() => setOpen(false)} title="Employee sheet" subtitle={`One employee's Daily Production for ${monthLabel(month)}: every day, the work done, quantity, hours and cost.`}>
+        <div className="space-y-4">
+          <label className="block">
+            <span className={field.label}>Employee</span>
+            <select value={id} onChange={(e) => setId(e.target.value)} className={field.input} data-autofocus>
+              <option value="">Choose…</option>
+              {people.map((p) => (
+                <option key={p.employeeId} value={p.employeeId}>
+                  {p.name} ({p.empCode})
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" onClick={() => setOpen(false)} className={btn.secondary}>
+              Close
+            </button>
+            <a href={id ? url("csv") : undefined} aria-disabled={!id} className={`${btn.secondary} ${id ? "" : "pointer-events-none opacity-50"}`}>
+              <Download className="size-4" /> CSV
+            </a>
+            <a href={id ? url("xlsx") : undefined} aria-disabled={!id} className={`${btn.primary} ${id ? "" : "pointer-events-none opacity-50"}`}>
+              <FileSpreadsheet className="size-4" /> Excel
+            </a>
+          </div>
+        </div>
+      </Modal>
+    </>
   );
 }
 

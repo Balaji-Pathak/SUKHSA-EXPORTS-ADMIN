@@ -20,5 +20,5 @@ export default async function middleware(req: NextRequest, event: NextFetchEvent
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/ceo/:path*", "/admin/:path*", "/supervisor/:path*", "/gate/:path*", "/orders/:path*", "/inventory/:path*"],
+  matcher: ["/dashboard/:path*", "/ceo/:path*", "/admin/:path*", "/supervisor/:path*", "/gate/:path*", "/orders/:path*", "/inventory/:path*", "/purchase/:path*"],
 };

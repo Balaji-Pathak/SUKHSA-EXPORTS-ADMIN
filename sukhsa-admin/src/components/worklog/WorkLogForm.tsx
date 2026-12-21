@@ -21,6 +21,7 @@ import {
   WORK_TYPES,
   WORK_TYPE_LABEL,
   hasChakki,
+  noQty,
   noSize,
   parseHours,
   hoursLabel,
@@ -209,7 +210,7 @@ export function WorkLogForm({
       if (!sizesFor(r.category).includes(r.size)) return "Choose the size";
     }
     const q = Number(r.qty);
-    if (!r.qty.trim() || !Number.isFinite(q) || q < 0)
+    if (!noQty(d, r.operation) && (!r.qty.trim() || !Number.isFinite(q) || q < 0))
       return "Enter the quantity";
     const h = hoursOf(r);
     if (h === null || h <= 0)
@@ -283,6 +284,7 @@ export function WorkLogForm({
     setRow(r.key, {
       operation,
       ...(spares && operation !== r.operation ? { spareItem: "" } : {}),
+      ...(spares && noQty("spares", operation) ? { qty: "" } : {}),
     });
   /** Same employee, new work: copies the row without the quantity, hours and assistants. */
   const copyRow = (r: Row) =>
@@ -336,7 +338,7 @@ export function WorkLogForm({
             category: noSize(d, r.operation) ? null : r.category,
             size: noSize(d, r.operation) ? null : r.size,
             workType: r.workType,
-            quantity: Number(r.qty),
+            quantity: noQty(d, r.operation) ? 0 : Number(r.qty),
             hours: hoursOf(r),
             helpers: helpersOf(r).map((x) => ({ employeeId: x.employeeId, hours: parseHours(x.hours) })),
           })),
@@ -594,7 +596,7 @@ export function WorkLogForm({
                       {!sized ? (
                         <td colSpan={2} className="px-2 py-1.5">
                           <span className="flex h-9 items-center rounded-xl border border-dashed border-line px-3 text-xs text-ink-faint">
-                            No category or size for {r.operation}
+                            {noQty(dept, r.operation) ? "Only hours for Other" : `No category or size for ${r.operation}`}
                           </span>
                         </td>
                       ) : (
@@ -638,12 +640,14 @@ export function WorkLogForm({
                           inputMode="decimal"
                           min={0}
                           step="any"
-                          value={r.qty}
+                          disabled={noQty(dept, r.operation)}
+                          value={noQty(dept, r.operation) ? "" : r.qty}
                           onChange={(e) =>
                             setRow(r.key, { qty: e.target.value })
                           }
-                          placeholder="0"
-                          className={`${cell} text-right tabular-nums`}
+                          placeholder={noQty(dept, r.operation) ? "—" : "0"}
+                          title={noQty(dept, r.operation) ? "Other: only the hours are recorded" : undefined}
+                          className={`${cell} text-right tabular-nums disabled:cursor-not-allowed disabled:opacity-50`}
                           aria-label={`Quantity of row ${i + 1}`}
                         />
                       </td>

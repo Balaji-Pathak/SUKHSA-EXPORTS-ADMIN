@@ -6,6 +6,9 @@ import { Suspense, use, useEffect, useState, type ReactNode } from "react";
 import {
   ArrowDownToLine,
   Drill,
+  FileText,
+  ShoppingBag,
+  Truck,
   Store,
   ArrowLeftRight,
   BadgeCheck,
@@ -114,6 +117,16 @@ function navFor(role: AppRole): Section[] {
       { href: "/store/tools", label: "Tools & Equipment", short: "Tools", icon: Drill },
     ],
   };
+  // Purchase (CEO and Admin): Requests for Quotation to vendors, their quotes, and the vendor list.
+  const purchase: Group = {
+    id: "purchase",
+    label: "Purchase",
+    icon: ShoppingBag,
+    items: [
+      { href: "/purchase/rfq", label: "Requests for Quotation", short: "RFQs", icon: FileText },
+      { href: "/purchase/vendors", label: "Vendors", icon: Truck },
+    ],
+  };
   const system = (items: Item[]): Group => ({ id: "system", label: "System", icon: Settings, items });
   const guards: Item = { href: "/admin/guards", label: "Guards", icon: ShieldCheck };
   const activity: Item = { href: "/admin/activity", label: "Activity log", short: "Activity", icon: History };
@@ -126,13 +139,13 @@ function navFor(role: AppRole): Section[] {
           { href: "/ceo/approvals", label: "Approvals", icon: BadgeCheck, badge: "approvals" },
         ],
       },
-      { title: "Operations", items: [hr, production, orders, inventory, store] },
+      { title: "Operations", items: [hr, production, orders, inventory, store, purchase] },
       { items: [system([{ href: "/ceo/users", label: "Users & roles", short: "Users", icon: UserCog }, guards, activity])] },
     ];
   if (role === "admin")
     return [
       { items: [{ href: "/admin", label: "Overview", icon: LayoutDashboard, exact: true }] },
-      { title: "Operations", items: [hr, production, orders, inventory, store] },
+      { title: "Operations", items: [hr, production, orders, inventory, store, purchase] },
       { items: [system([guards, activity])] },
     ];
   // Supervisor: the same order and group names as Admin, with only their pages.

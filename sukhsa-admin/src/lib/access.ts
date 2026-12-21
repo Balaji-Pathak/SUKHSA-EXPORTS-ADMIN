@@ -31,6 +31,8 @@ export const INVENTORY_MANAGE_ROLES: AppRole[] = ["super_admin", "admin"];
 export const STOCK_EDIT_ROLES: AppRole[] = ["super_admin", "admin", "supervisor"];
 /** Stock IN / OUT / rejected: record new entries only. Guards use the simple form at /gate/stock. */
 export const STOCK_ENTRY_ROLES: AppRole[] = ["super_admin", "admin", "supervisor", "guard"];
+/** Purchase (/purchase): vendors, Requests for Quotation, quotes and the vendor chosen. */
+export const PURCHASE_ROLES: AppRole[] = ["super_admin", "admin"];
 /** Who may use the Gate Desk (supervisors for every worker). */
 export const GATE_ROLES: AppRole[] = ["super_admin", "admin", "supervisor", "guard"];
 

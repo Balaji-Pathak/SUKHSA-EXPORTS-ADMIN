@@ -5,7 +5,7 @@ import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, INDEXES, type Employee, type WorkLog, type WorkRow } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { DATE_RE, todayIST } from "@/lib/dates";
-import { DEPARTMENTS, DEPT_LABEL, MAX_HOURS_A_DAY, WORK_MANAGEMENT, WORK_TYPES, WORK_TYPE_LABEL, MAX_HELPERS, hasChakki, hasOption, noSize, rowCost, workFigures, workProblem } from "@/lib/work-log";
+import { DEPARTMENTS, DEPT_LABEL, MAX_HOURS_A_DAY, WORK_MANAGEMENT, WORK_TYPES, WORK_TYPE_LABEL, MAX_HELPERS, hasChakki, hasOption, noQty, noSize, rowCost, workFigures, workProblem } from "@/lib/work-log";
 import { diff, logChange } from "./audit";
 
 /**
@@ -107,7 +107,7 @@ async function build(input: WorkInput, before: WorkLog | null) {
       category,
       size,
       workType: r.workType,
-      quantity: r.quantity,
+      quantity: noQty(dept, r.operation) ? 0 : r.quantity,
       hours: r.hours,
       hourlyRate: savedRate.get(p._id) ?? p.hourlyRate ?? 0,
       helpers,

@@ -33,6 +33,8 @@ export const COLLECTIONS = {
   workLogs: "work_logs",
   tools: "tools",
   toolIssues: "tool_issues",
+  vendors: "vendors",
+  rfqs: "rfqs",
 } as const;
 
 // ---------- Products & Inventory (rules and fixed lists: src/lib/inventory/catalog.ts) ----------
@@ -307,7 +309,7 @@ export interface AuditEntry {
   at: Date;
   actor: { id: string; email: string; role: string };
   action: string; // e.g. "employee.update"
-  entity: "employee" | "attendance" | "theka" | "tea" | "advance" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock" | "production" | "worklog" | "tool";
+  entity: "employee" | "attendance" | "theka" | "tea" | "advance" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock" | "production" | "worklog" | "tool" | "vendor" | "rfq";
   entityId: string;
   reason?: string;
   changes?: Record<string, { from: unknown; to: unknown }>;
@@ -528,6 +530,106 @@ export interface Tool {
   note: string | null;
   active: boolean;
   createdBy: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// ---------- Purchase (CEO and Admin): vendors and Requests for Quotation (rules: src/lib/purchase/rfq.ts) ----------
+
+/** A supplier the factory buys from. Its WhatsApp number is where RFQs are shared. */
+export interface Vendor {
+  _id?: import("mongodb").ObjectId;
+  /** "VEN-0001": short, unique, never reused */
+  code: string;
+  name: string;
+  /** Upper-case name with single spaces: unique */
+  nameKey: string;
+  contactPerson: string | null;
+  /** WhatsApp / mobile number with the country code, digits only: "919876543210" */
+  phone: string;
+  email: string | null;
+  gstin: string | null;
+  address: string | null;
+  city: string | null;
+  /** What they supply, e.g. "Paint, thinner" */
+  supplies: string | null;
+  note: string | null;
+  active: boolean;
+  createdBy: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** One line of an RFQ: an inventory product, or an item typed in (productId null). */
+export interface RfqItem {
+  /** Short id, unique within the RFQ (quotes keep their rates by it) */
+  id: string;
+  productId: string | null;
+  productCode: string | null;
+  name: string;
+  /** Unit, e.g. "PCS", "KGS" */
+  uom: string;
+  quantity: number;
+  /** Specification / make / grade the vendor must quote for */
+  spec: string | null;
+}
+
+/** A vendor's reply, entered by us from their WhatsApp message or PDF. Rates are ₹ per unit, before GST. */
+export interface RfqQuote {
+  /** item id -> rate (null = the vendor didn't quote that item) */
+  rates: Record<string, number | null>;
+  /** GST % added on the rates and freight (0 when the rates already include it) */
+  gstPercent: number;
+  /** Freight / delivery charges in ₹ (0 = free delivery) */
+  freight: number;
+  /** Days from our order to delivery */
+  deliveryDays: number | null;
+  /** "YYYY-MM-DD" the quote is valid till */
+  validTill: string | null;
+  paymentTerms: string | null;
+  note: string | null;
+  /** "YYYY-MM-DD" the quote came in */
+  receivedOn: string;
+  enteredBy: string;
+  enteredAt: Date;
+}
+
+export interface RfqVendor {
+  vendorId: string;
+  /** Copies from the vendor when added (kept in step on rename) */
+  name: string;
+  phone: string;
+  /** Last time the RFQ was shared with this vendor, and how many times */
+  sentAt: Date | null;
+  sentBy: string | null;
+  sentCount: number;
+  quote: RfqQuote | null;
+}
+
+/**
+ * A Request for Quotation: the items wanted, the vendors asked, their quotes and the vendor chosen.
+ *   open -> awarded (one vendor chosen; can be undone) or cancelled (with a reason).
+ */
+export interface Rfq {
+  _id?: import("mongodb").ObjectId;
+  /** "RFQ-0001": from a counter, never reused */
+  rfqNo: string;
+  subject: string | null;
+  /** "YYYY-MM-DD" RFQ date, quotes wanted by, and the goods wanted by */
+  date: string;
+  dueDate: string;
+  deliveryBy: string | null;
+  deliveryPlace: string;
+  /** Our payment terms, printed on the RFQ */
+  paymentTerms: string | null;
+  /** Extra terms / instructions to vendors */
+  terms: string | null;
+  items: RfqItem[];
+  vendors: RfqVendor[];
+  status: "open" | "awarded" | "cancelled";
+  award: { vendorId: string; name: string; total: number; note: string | null; by: string; at: Date } | null;
+  cancelled: { reason: string | null; by: string; at: Date } | null;
+  preparedBy: { id: string; name: string; email: string; role: string };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -949,6 +1051,15 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
     [{ "workers.employeeId": 1 }, { name: "worker" }],
   ],
   [COLLECTIONS.tools]: [[{ nameKey: 1 }, { unique: true, name: "name_unique" }]],
+  [COLLECTIONS.vendors]: [
+    [{ nameKey: 1 }, { unique: true, name: "name_unique" }],
+    [{ code: 1 }, { unique: true, name: "code_unique" }],
+  ],
+  [COLLECTIONS.rfqs]: [
+    [{ rfqNo: 1 }, { unique: true, name: "rfqno_unique" }],
+    [{ status: 1, date: -1 }, { name: "status_date" }],
+    [{ "vendors.vendorId": 1 }, { name: "vendor" }],
+  ],
   [COLLECTIONS.toolIssues]: [
     [{ returned: 1, date: -1 }, { name: "open_first" }],
     [{ toolId: 1, date: -1 }, { name: "by_tool" }],

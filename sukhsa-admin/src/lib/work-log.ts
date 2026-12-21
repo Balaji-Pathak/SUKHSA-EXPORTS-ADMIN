@@ -40,8 +40,12 @@ export const LOADING_OPTIONS = ["Salt", "Chakki", "Spares"];
 /** Spares work with nothing to choose in the Option column. */
 export const NO_OPTION_WORK = ["Handi Kasae", "Panni Lagana"];
 export const hasOption = (part: string) => !NO_OPTION_WORK.includes(part);
+/** Spares "Other": the part is typed in and only the hours are recorded (no category, size or quantity). */
+export const HOURS_ONLY_WORK = ["Other"];
+/** This row has no quantity (saved as 0): only hours. */
+export const noQty = (d: Department, operation: string) => d === "spares" && HOURS_ONLY_WORK.includes(operation);
 /** This row has no category or size. */
-export const noSize = (d: Department, operation: string) => d === "spares" && LOADING_WORK.includes(operation);
+export const noSize = (d: Department, operation: string) => d === "spares" && (LOADING_WORK.includes(operation) || HOURS_ONLY_WORK.includes(operation));
 
 export const WORK_TYPES = ["normal", "theka"] as const;
 export type WorkType = (typeof WORK_TYPES)[number];
