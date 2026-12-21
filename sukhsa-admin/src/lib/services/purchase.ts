@@ -392,6 +392,40 @@ export async function getRfq(rfqNo: string) {
   return rfqs.findOne({ rfqNo: rfqNo.toUpperCase() });
 }
 
+/** A vendor's last price for an item: from their latest quote on an earlier RFQ. */
+export type LastPrice = { rate: number; rfqNo: string; on: string; won: boolean };
+
+/**
+ * For each vendor on this RFQ, their last quoted rate of each item on earlier RFQs (any status), matched by
+ * product, or by the item name when it was typed. vendorId -> item id -> price.
+ */
+export async function lastPrices(r: Rfq): Promise<Record<string, Record<string, LastPrice>>> {
+  const { rfqs } = await cols();
+  const ids = r.vendors.map((v) => v.vendorId);
+  const keyOf = (i: { productId: string | null; name: string }) => (i.productId ? `p:${i.productId}` : `n:${i.name.trim().toLowerCase()}`);
+  const past = await rfqs
+    .find({ _id: { $ne: r._id }, date: { $lte: r.date }, vendors: { $elemMatch: { vendorId: { $in: ids }, quote: { $ne: null } } } })
+    .sort({ date: -1, rfqNo: -1 })
+    .limit(300)
+    .toArray();
+  const out: Record<string, Record<string, LastPrice>> = {};
+  for (const v of r.vendors) {
+    const mine: Record<string, LastPrice> = {};
+    for (const it of r.items) {
+      const k = keyOf(it);
+      for (const p of past) {
+        const pv = p.vendors.find((x) => x.vendorId === v.vendorId && x.quote);
+        const pi = pv && p.items.find((x) => keyOf(x) === k && pv.quote!.rates[x.id] != null);
+        if (!pv || !pi) continue;
+        mine[it.id] = { rate: pv.quote!.rates[pi.id]!, rfqNo: p.rfqNo, on: pv.quote!.receivedOn, won: p.status === "awarded" && p.award?.vendorId === v.vendorId };
+        break;
+      }
+    }
+    out[v.vendorId] = mine;
+  }
+  return out;
+}
+
 export const rfqView = (r: Rfq) => ({
   id: String(r._id), rfqNo: r.rfqNo, subject: r.subject, date: r.date, dueDate: r.dueDate, deliveryBy: r.deliveryBy, deliveryPlace: r.deliveryPlace,
   paymentTerms: r.paymentTerms, terms: r.terms, items: r.items, status: r.status, stage: rfqStage(r),

@@ -11,13 +11,27 @@ import { api } from "@/lib/client/api";
 import { pdfLogo } from "@/lib/client/pdf-logo";
 import { GST_RATES, STAGE_LABEL, STAGE_TONE, dateLabel, lowestRates, money, phoneLabel, quoteFigures, rankQuotes, rfqMessage, rfqPdfName } from "@/lib/purchase/rfq";
 import type { PdfCompany } from "@/lib/purchase/rfq-pdf";
-import type { RfqView, VendorView } from "@/lib/services/purchase";
+import type { LastPrice, RfqView, VendorView } from "@/lib/services/purchase";
 
 type RV = RfqView["vendors"][number];
 
 const ago = (iso: string) => new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "numeric", minute: "2-digit" });
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
 const num = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 3 });
+type Last = Record<string, Record<string, LastPrice>>;
+
+/** "Last ₹120 · RFQ-0003 · 12 Nov", and how far the new rate is from it (red when dearer, green when cheaper). */
+function LastPriceNote({ last, rate, full }: { last?: LastPrice; rate: number | null | undefined; full?: boolean }) {
+  if (!last) return full ? <span className="mt-1 block text-[11px] text-ink-faint">No earlier quote</span> : null;
+  const pct = rate != null && last.rate > 0 ? Math.round(((rate - last.rate) / last.rate) * 1000) / 10 : null;
+  return (
+    <span className="mt-1 block text-[11px] text-ink-faint" title={`${last.rfqNo} · quoted ${dateLabel(last.on)}${last.won ? " · we bought from them" : ""}`}>
+      Last {money(last.rate)}
+      {full && ` · ${last.rfqNo} · ${dateLabel(last.on)}`}
+      {pct != null && pct !== 0 && <span className={`ml-1 font-semibold ${pct > 0 ? "text-red-600" : "text-emerald-600"}`}>{pct > 0 ? "▲" : "▼"} {Math.abs(pct)}%</span>}
+    </span>
+  );
+}
 
 /**
  * One RFQ. Vendors: share the RFQ with each on WhatsApp (phone: the share sheet sends the PDF itself; computer: the
@@ -25,7 +39,7 @@ const num = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 3 
  * Comparison: every quote side by side, the lowest rate of each item marked, totals ranked L1, L2, … and
  * "Choose" to pick the vendor.
  */
-export function RfqDetail({ rfq, vendors, today, company, sender }: { rfq: RfqView; vendors: VendorView[]; today: string; company: PdfCompany; sender: string | null }) {
+export function RfqDetail({ rfq, vendors, last, today, company, sender }: { rfq: RfqView; vendors: VendorView[]; last: Last; today: string; company: PdfCompany; sender: string | null }) {
   const router = useRouter();
   const [pending, run] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
@@ -378,6 +392,7 @@ export function RfqDetail({ rfq, vendors, today, company, sender }: { rfq: RfqVi
                             <>
                               <span className={`block font-semibold ${low ? "text-brand" : "text-ink"}`}>{money(rate)}</span>
                               <span className="text-xs text-ink-faint">{money(Math.round(rate * it.quantity * 100) / 100)}</span>
+                              <LastPriceNote last={last[v.vendorId]?.[it.id]} rate={rate} />
                             </>
                           )}
                         </td>
@@ -476,7 +491,7 @@ export function RfqDetail({ rfq, vendors, today, company, sender }: { rfq: RfqVi
       )}
 
       <Modal open={!!quoting} onClose={() => setQuoting(null)} title={quoting ? `Quote from ${quoting.name}` : ""} subtitle="Enter the rates from the vendor's reply. Leave an item empty if they didn't quote it." size="xl">
-        {quoting && <QuoteForm rfq={rfq} v={quoting} today={today} onDone={() => setQuoting(null)} />}
+        {quoting && <QuoteForm rfq={rfq} v={quoting} last={last[quoting.vendorId] ?? {}} today={today} onDone={() => setQuoting(null)} />}
       </Modal>
       <Modal open={!!awarding} onClose={() => setAwarding(null)} title={awarding ? `Choose ${awarding.name}?` : ""} subtitle="The RFQ is closed with this vendor. You can undo it later.">
         {awarding && <AwardForm rfq={rfq} v={awarding} rank={rank.get(awarding.vendorId) ?? null} onDone={() => setAwarding(null)} />}
@@ -503,7 +518,7 @@ export function RfqDetail({ rfq, vendors, today, company, sender }: { rfq: RfqVi
   );
 }
 
-function QuoteForm({ rfq, v, today, onDone }: { rfq: RfqView; v: RV; today: string; onDone: () => void }) {
+function QuoteForm({ rfq, v, last, today, onDone }: { rfq: RfqView; v: RV; last: Record<string, LastPrice>; today: string; onDone: () => void }) {
   const router = useRouter();
   const [pending, run] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -571,6 +586,9 @@ function QuoteForm({ rfq, v, today, onDone }: { rfq: RfqView; v: RV; today: stri
                       className={`${field.input} ml-auto max-w-40 text-right tabular-nums`}
                       data-autofocus={i === 0 ? true : undefined}
                     />
+                    <span className="block text-right">
+                      <LastPriceNote last={last[it.id]} rate={r} full />
+                    </span>
                   </td>
                   <td className={`${table.num} font-semibold`}>{r == null ? "—" : money(Math.round(r * it.quantity * 100) / 100)}</td>
                 </tr>

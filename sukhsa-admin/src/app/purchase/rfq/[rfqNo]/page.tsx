@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { requireRole } from "@/lib/session";
 import { PURCHASE_ROLES } from "@/lib/access";
-import { getRfq, listVendors, rfqView, vendorView } from "@/lib/services/purchase";
+import { getRfq, lastPrices, listVendors, rfqView, vendorView } from "@/lib/services/purchase";
 import { RfqDetail } from "@/components/purchase/RfqDetail";
 import { todayIST } from "@/lib/dates";
 import { COMPANY, pageTitle } from "@/lib/company";
@@ -18,12 +18,13 @@ export default async function RfqPage({ params }: { params: Promise<{ rfqNo: str
   const user = await requireRole(PURCHASE_ROLES);
   const r = await getRfq((await params).rfqNo);
   if (!r) notFound();
-  const vendors = await listVendors({ includeInactive: true });
+  const [vendors, last] = await Promise.all([listVendors({ includeInactive: true }), lastPrices(r)]);
   const ids = new Set(r.vendors.map((v) => v.vendorId));
   return (
     <RfqDetail
       rfq={rfqView(r)}
       vendors={vendors.filter((v) => ids.has(String(v._id))).map(vendorView)}
+      last={last}
       today={todayIST()}
       company={{ name: COMPANY.name, address: COMPANY.slip?.address ?? [] }}
       sender={user.name ?? null}
