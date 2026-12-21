@@ -54,7 +54,7 @@ export const WORK_TYPE_LABEL: Record<WorkType, string> = { normal: "Normal", the
 /** Spares: the options of a spare part (as on the order form). Empty = typed in ("Other"). */
 export const spareOptions = (part: string) => (part === "Other" ? [] : LOADING_WORK.includes(part) ? LOADING_OPTIONS : (SPARE_PARTS.find((p) => p.label === part)?.options ?? []));
 
-export const CHAKKI_PARTS = ["Chakki", "Hopper", "Handle", "Garari", "Jaam", "Runner", "Tappa", "Pulley", "Ready", "Kasai", "Load", "Unload", "Gata"];
+export const CHAKKI_PARTS = ["Chakki", "Hopper", "Handle", "Handi", "Garari", "Jaam", "Runner", "Tappa", "Pulley", "Ready", "Kasai", "Load", "Unload", "Gata"];
 /**
  * Chakki parts of a department. Colour: the list above. Fitting: Hopper, Ready and Kasai are two jobs instead
  * ("Hopper Kasae", "Hopper Ready"), plus Patti.
