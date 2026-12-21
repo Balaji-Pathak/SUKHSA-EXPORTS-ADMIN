@@ -139,6 +139,8 @@ export type ProductOption = Awaited<ReturnType<typeof productOptions>>[number];
 // ---------- RFQs ----------
 
 const day = (msg: string) => z.string({ message: msg }).regex(DATE_RE, msg);
+/** An optional date: an empty box (sent as "") means not given. */
+const optDay = (msg: string) => z.preprocess((v) => (v === "" || v === undefined ? null : v), z.string().regex(DATE_RE, msg).nullable());
 const itemInput = z.object({
   id: z.string().max(20).optional(),
   productId: z.string().nullable().optional().transform((s) => s || null),
@@ -152,7 +154,7 @@ export const rfqInput = z
     subject: text(120),
     date: day("Choose the RFQ date"),
     dueDate: day("Choose the date quotes are wanted by"),
-    deliveryBy: z.string().regex(DATE_RE).nullable().optional().transform((s) => s || null),
+    deliveryBy: optDay("Choose a valid “Goods wanted by” date"),
     deliveryPlace: z.string({ message: "Write where the goods are to be delivered" }).trim().min(3, "Write where the goods are to be delivered").max(300),
     paymentTerms: text(200),
     terms: text(1500, "Terms are too long"),
@@ -276,7 +278,7 @@ export const quoteInput = z.object({
   gstPercent: z.coerce.number({ message: "Choose the GST %" }).min(0).max(40, "GST % looks wrong"),
   freight: money("freight").default(0),
   deliveryDays: z.coerce.number().int("Delivery days must be a whole number").min(0).max(365).nullable().optional().transform((n) => n ?? null),
-  validTill: z.string().regex(DATE_RE).nullable().optional().transform((s) => s || null),
+  validTill: optDay("Choose a valid “Valid till” date"),
   paymentTerms: text(200),
   note: text(500, "Note is too long"),
   receivedOn: day("Choose the date the quote came in").refine((d) => d <= todayIST(), "The date can't be in the future"),
