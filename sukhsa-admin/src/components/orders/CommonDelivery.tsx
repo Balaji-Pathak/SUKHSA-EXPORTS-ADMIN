@@ -50,13 +50,14 @@ export function CommonDelivery({ same, date, min, error, onSame, onDate }: { sam
           <p className="mt-1 rounded-xl border border-dashed border-line px-3 py-2 text-sm text-ink-soft">Each product has its own date below</p>
         )}
       </div>
-      <label className="flex cursor-pointer items-start gap-2.5 self-center text-sm sm:pt-5">
-        <input type="checkbox" checked={same} onChange={(e) => onSame(e.target.checked)} className="mt-0.5 size-4 accent-[var(--brand)]" />
-        <span>
-          <span className="font-semibold text-ink">Same date for all products</span>
+      {/* a div, not a label: forms make every label "display: block", which would undo the flex row */}
+      <div className="flex items-start gap-3 self-center sm:pt-5">
+        <input id="same-date-all" type="checkbox" checked={same} onChange={(e) => onSame(e.target.checked)} className="m-0 mt-0.5 size-4 shrink-0 cursor-pointer accent-[var(--brand)]" />
+        <label htmlFor="same-date-all" className="cursor-pointer">
+          <span className="block text-sm font-semibold leading-5 text-ink">Same date for all products</span>
           <span className="block text-xs text-ink-faint">Untick to give a product its own date</span>
-        </span>
-      </label>
+        </label>
+      </div>
     </div>
   );
 }
