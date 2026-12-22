@@ -16,6 +16,7 @@ import {
   CalendarCheck,
   ChevronDown,
   ClipboardCheck,
+  FileCheck2,
   Building2,
   DoorOpen,
   Factory,
@@ -124,6 +125,7 @@ function navFor(role: AppRole): Section[] {
     icon: ShoppingBag,
     items: [
       { href: "/purchase/rfq", label: "Requests for Quotation", short: "RFQs", icon: FileText },
+      { href: "/purchase/orders", label: "Purchase Orders", short: "POs", icon: FileCheck2 },
       { href: "/purchase/vendors", label: "Vendors", icon: Truck },
     ],
   };

@@ -35,6 +35,7 @@ export const COLLECTIONS = {
   toolIssues: "tool_issues",
   vendors: "vendors",
   rfqs: "rfqs",
+  purchaseOrders: "purchase_orders",
 } as const;
 
 // ---------- Products & Inventory (rules and fixed lists: src/lib/inventory/catalog.ts) ----------
@@ -309,7 +310,7 @@ export interface AuditEntry {
   at: Date;
   actor: { id: string; email: string; role: string };
   action: string; // e.g. "employee.update"
-  entity: "employee" | "attendance" | "theka" | "tea" | "advance" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock" | "production" | "worklog" | "tool" | "vendor" | "rfq";
+  entity: "employee" | "attendance" | "theka" | "tea" | "advance" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock" | "production" | "worklog" | "tool" | "vendor" | "rfq" | "po";
   entityId: string;
   reason?: string;
   changes?: Record<string, { from: unknown; to: unknown }>;
@@ -628,6 +629,52 @@ export interface Rfq {
   vendors: RfqVendor[];
   status: "open" | "awarded" | "cancelled";
   award: { vendorId: string; name: string; total: number; note: string | null; by: string; at: Date } | null;
+  cancelled: { reason: string | null; by: string; at: Date } | null;
+  preparedBy: { id: string; name: string; email: string; role: string };
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** A line of a Purchase Order: the RFQ item with the agreed rate (₹ per unit, before GST). */
+export interface PoItem {
+  id: string;
+  productId: string | null;
+  productCode: string | null;
+  name: string;
+  uom: string;
+  quantity: number;
+  rate: number;
+  spec: string | null;
+}
+
+/**
+ * A Purchase Order to the vendor chosen on an RFQ (rules: src/lib/purchase/po.ts). One active (issued) PO per RFQ.
+ *   issued -> cancelled (with a reason)
+ */
+export interface PurchaseOrder {
+  _id?: import("mongodb").ObjectId;
+  /** "PO-0001": from a counter, never reused */
+  poNo: string;
+  rfqId: string;
+  rfqNo: string;
+  /** The vendor's details when the PO was made (printed on the PO) */
+  vendor: { vendorId: string; code: string | null; name: string; contactPerson: string | null; phone: string; email: string | null; gstin: string | null; address: string | null; city: string | null };
+  /** "YYYY-MM-DD" PO date and the goods wanted by */
+  date: string;
+  deliveryBy: string | null;
+  deliveryPlace: string;
+  paymentTerms: string | null;
+  terms: string | null;
+  items: PoItem[];
+  gstPercent: number;
+  freight: number;
+  subtotal: number;
+  gst: number;
+  total: number;
+  status: "issued" | "cancelled";
+  sentAt: Date | null;
+  sentBy: string | null;
+  sentCount: number;
   cancelled: { reason: string | null; by: string; at: Date } | null;
   preparedBy: { id: string; name: string; email: string; role: string };
   createdAt: Date;
@@ -1059,6 +1106,13 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
     [{ rfqNo: 1 }, { unique: true, name: "rfqno_unique" }],
     [{ status: 1, date: -1 }, { name: "status_date" }],
     [{ "vendors.vendorId": 1 }, { name: "vendor" }],
+  ],
+  [COLLECTIONS.purchaseOrders]: [
+    [{ poNo: 1 }, { unique: true, name: "pono_unique" }],
+    // One issued PO per RFQ
+    [{ rfqId: 1 }, { unique: true, name: "one_issued_per_rfq", partialFilterExpression: { status: "issued" } }],
+    [{ status: 1, date: -1 }, { name: "status_date" }],
+    [{ "vendor.vendorId": 1, date: -1 }, { name: "vendor" }],
   ],
   [COLLECTIONS.toolIssues]: [
     [{ returned: 1, date: -1 }, { name: "open_first" }],

@@ -40,17 +40,17 @@ export interface PdfCompany {
   address: string[];
 }
 
-const BRAND: [number, number, number] = [15, 107, 92];
-const BRAND_SOFT: [number, number, number] = [220, 239, 233];
-const INK: [number, number, number] = [15, 27, 45];
-const SOFT: [number, number, number] = [74, 85, 104];
-const FAINT: [number, number, number] = [138, 147, 163];
-const LINE: [number, number, number] = [227, 224, 216];
-const ROW: [number, number, number] = [248, 247, 243];
-const M = 14;
+export const BRAND: [number, number, number] = [15, 107, 92];
+export const BRAND_SOFT: [number, number, number] = [220, 239, 233];
+export const INK: [number, number, number] = [15, 27, 45];
+export const SOFT: [number, number, number] = [74, 85, 104];
+export const FAINT: [number, number, number] = [138, 147, 163];
+export const LINE: [number, number, number] = [227, 224, 216];
+export const ROW: [number, number, number] = [248, 247, 243];
+export const M = 14;
 
 /** The built-in PDF fonts cover Latin text only: curly quotes and dashes become plain ones; anything else unknown becomes "?". */
-const t = (s: string | null | undefined) =>
+export const t = (s: string | null | undefined) =>
   (s ?? "")
     .replace(/[‘’]/g, "'")
     .replace(/[“”″]/g, '"')
@@ -58,7 +58,7 @@ const t = (s: string | null | undefined) =>
     .replace(/…/g, "...")
     .replace(/₹/g, "Rs.")
     .replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]/g, "?");
-const qty = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 3 });
+export const qty = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 3 });
 
 export function buildRfqPdf(r: PdfRfq, vendor: PdfVendor | null, company: PdfCompany, logo?: PdfLogo | null) {
   const doc = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });

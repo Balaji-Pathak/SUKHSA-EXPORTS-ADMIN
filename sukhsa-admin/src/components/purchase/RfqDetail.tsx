@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Ban, CalendarClock, CheckCircle2, Eye, FileDown, Loader2, MessageCircle, Pencil, Trash2, Trophy, Undo2, ExternalLink, ClipboardList } from "lucide-react";
+import { Ban, CalendarClock, CheckCircle2, Eye, FileCheck2, FileDown, Loader2, MessageCircle, Pencil, Trash2, Trophy, Undo2, ExternalLink, ClipboardList } from "lucide-react";
 import { Badge, Card, PageHeader, btn, field, table } from "@/components/ui/ui";
 import { FormError, Modal } from "@/components/ui/Modal";
 import { confirmDialog, promptDialog, toast } from "@/components/ui/dialogs";
@@ -52,7 +52,7 @@ function LastPriceNote({ last, rate, full }: { last?: LastPrice; rate: number | 
  * Comparison: every quote side by side, the lowest rate of each item marked, totals ranked L1, L2, … and
  * "Choose" to pick the vendor.
  */
-export function RfqDetail({ rfq, vendors, last, today, company, sender }: { rfq: RfqView; vendors: VendorView[]; last: Last; today: string; company: PdfCompany; sender: string | null }) {
+export function RfqDetail({ rfq, vendors, last, po, today, company, sender }: { rfq: RfqView; vendors: VendorView[]; last: Last; po: { poNo: string; total: number } | null; today: string; company: PdfCompany; sender: string | null }) {
   const router = useRouter();
   const [pending, run] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
@@ -202,9 +202,20 @@ export function RfqDetail({ rfq, vendors, last, today, company, sender }: { rfq:
             <b>{rfq.award.name}</b> chosen for {money(rfq.award.total)} by {rfq.award.by} on {ago(rfq.award.at)}
             {rfq.award.note && <span className="block text-ink-soft">Why: {rfq.award.note}</span>}
           </div>
-          <button type="button" onClick={() => void undoAward()} disabled={pending} className={btn.ghost}>
-            <Undo2 className="size-3.5" /> Undo
-          </button>
+          {po ? (
+            <Link href={`/purchase/orders/${po.poNo}`} className={btn.primary}>
+              <FileCheck2 className="size-4" /> {po.poNo} · {money(po.total)}
+            </Link>
+          ) : (
+            <>
+              <button type="button" onClick={() => void undoAward()} disabled={pending} className={btn.ghost}>
+                <Undo2 className="size-3.5" /> Undo
+              </button>
+              <Link href={`/purchase/orders/new?rfq=${rfq.rfqNo}`} className={btn.primary}>
+                <FileCheck2 className="size-4" /> Create purchase order
+              </Link>
+            </>
+          )}
         </div>
       )}
       {rfq.cancelled && (
