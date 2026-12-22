@@ -45,7 +45,7 @@ export function RfqDetail({ rfq, vendors, last, today, company, sender }: { rfq:
   const [busy, setBusy] = useState<string | null>(null);
   const [quoting, setQuoting] = useState<RV | null>(null);
   const [awarding, setAwarding] = useState<RV | null>(null);
-  const [preview, setPreview] = useState<{ url: string; name: string } | null>(null);
+  const [preview, setPreview] = useState<{ url: string; name: string; v: RV } | null>(null);
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
 
   const open = rfq.status === "open";
@@ -121,11 +121,11 @@ export function RfqDetail({ rfq, vendors, last, today, company, sender }: { rfq:
       setBusy(null);
     }
   };
-  const showPreview = async () => {
-    setBusy("preview");
+  const showPreview = async (v: RV) => {
+    setBusy(`view:${v.vendorId}`);
     try {
-      const { blob, name } = await makePdf(rfq.vendors[0] ?? null);
-      setPreview({ url: URL.createObjectURL(blob), name });
+      const { blob, name } = await makePdf(v);
+      setPreview({ url: URL.createObjectURL(blob), name, v });
     } catch (e) {
       toast(`Could not make the PDF: ${(e as Error).message}`, "error");
     } finally {
@@ -168,9 +168,6 @@ export function RfqDetail({ rfq, vendors, last, today, company, sender }: { rfq:
             <Link href="/purchase/rfq" className={btn.secondary}>
               All RFQs
             </Link>
-            <button type="button" onClick={() => void showPreview()} disabled={!!busy} className={btn.secondary}>
-              {busy === "preview" ? <Loader2 className="size-4 animate-spin" /> : <Eye className="size-4" />} Preview PDF
-            </button>
             {open && (
               <Link href={`/purchase/rfq/${rfq.rfqNo}/edit`} className={btn.primary}>
                 <Pencil className="size-4" /> Edit
@@ -322,6 +319,9 @@ export function RfqDetail({ rfq, vendors, last, today, company, sender }: { rfq:
                         {v.sentCount ? "Share again" : "Share on WhatsApp"}
                       </button>
                     )}
+                    <button type="button" onClick={() => void showPreview(v)} disabled={!!busy} className={btn.ghost} title={`See ${v.name}'s copy of the RFQ`}>
+                      {busy === `view:${v.vendorId}` ? <Loader2 className="size-3.5 animate-spin" /> : <Eye className="size-3.5" />} Preview
+                    </button>
                     <button type="button" onClick={() => void download(v)} disabled={!!busy} className={btn.ghost} title={`Download ${v.name}'s copy of the RFQ`}>
                       {busy === `pdf:${v.vendorId}` ? <Loader2 className="size-3.5 animate-spin" /> : <FileDown className="size-3.5" />} PDF
                     </button>
@@ -496,7 +496,7 @@ export function RfqDetail({ rfq, vendors, last, today, company, sender }: { rfq:
       <Modal open={!!awarding} onClose={() => setAwarding(null)} title={awarding ? `Choose ${awarding.name}?` : ""} subtitle="The RFQ is closed with this vendor. You can undo it later.">
         {awarding && <AwardForm rfq={rfq} v={awarding} rank={rank.get(awarding.vendorId) ?? null} onDone={() => setAwarding(null)} />}
       </Modal>
-      <Modal open={!!preview} onClose={() => setPreview(null)} title={`${rfq.rfqNo} · PDF preview`} subtitle={preview ? `${preview.name} (each vendor gets their own copy)` : undefined} size="xl">
+      <Modal open={!!preview} onClose={() => setPreview(null)} title={preview ? `${rfq.rfqNo} · ${preview.v.name}'s copy` : ""} subtitle={preview?.name} size="xl">
         {preview && (
           <div className="flex flex-col">
             <iframe src={`${preview.url}#view=FitH`} title={`PDF preview of ${rfq.rfqNo}`} className="h-[72dvh] w-full border-0 bg-surface-2" />
@@ -504,8 +504,8 @@ export function RfqDetail({ rfq, vendors, last, today, company, sender }: { rfq:
               <a href={preview.url} target="_blank" rel="noopener" className={`${btn.ghost} mr-auto`}>
                 <ExternalLink className="size-3.5" /> Open in new tab
               </a>
-              <button type="button" onClick={() => void download(null)} className={btn.secondary}>
-                <FileDown className="size-4" /> Download copy without vendor
+              <button type="button" onClick={() => void download(preview.v)} disabled={!!busy} className={btn.secondary}>
+                <FileDown className="size-4" /> Download
               </button>
               <button type="button" onClick={() => setPreview(null)} className={btn.primary}>
                 Close
