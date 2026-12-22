@@ -9,6 +9,7 @@ import { CHOICE_FIELDS, GLASS_OPTIONS, NA, NA_FIELDS, codeOfModel, editableInOrd
 import { todayIST } from "@/lib/dates";
 import { cameFromApp } from "@/lib/client/nav-history";
 import { SparesPicker } from "./SparesPicker";
+import { CommonDelivery, SharedDateNote, checkSharedDate, itemDateError, sharedDate, withDate } from "./CommonDelivery";
 import type { Spare } from "@/lib/orders/fields";
 
 /** A saved product model (same shape as modelView() on the server). */
@@ -181,6 +182,10 @@ export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: Ord
   const [website, setWebsite] = useState(""); // hidden spam trap
   // (keys: 0 for the first product, so the server-rendered HTML and the browser match; negative for the rest)
   const [items, setItems] = useState<Draft[]>(() => (edit ? edit.items.map((it, i) => draftOf(it, i === 0 ? 0 : -i)) : [emptyProduct("model", 0)]));
+  // One delivery date for every product ("Same date for all products"); editing: on when the open products share a date
+  const savedShared = edit ? sharedDate(edit.items) : "";
+  const [same, setSame] = useState(savedShared !== null);
+  const [common, setCommon] = useState(savedShared ?? "");
   const [errors, setErrors] = useState<Errors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -322,9 +327,26 @@ export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: Ord
     );
     clearErr(i, ["modelId", "size", "plate", "variant", ...MODEL_SPEC_KEYS]);
   };
+  /** The shared date: every product that isn't delivered gets it. */
+  const dropDateErrors = () => setErrors((e) => Object.fromEntries(Object.entries(e).filter(([k]) => k !== "commonDate" && !/^items\.\d+\.expectedDelivery$/.test(k))));
+  const setSharedDate = (d: string) => {
+    setFormError(null);
+    setCommon(d);
+    setItems((list) => withDate(list, d));
+    dropDateErrors();
+  };
+  /** Ticked: every product takes one date (the one already picked, else the first product's). Unticked: each keeps that date and can change it. */
+  const toggleSame = (on: boolean) => {
+    setSame(on);
+    if (on) setSharedDate(common || items.find((p) => !p.delivered)?.expectedDelivery || "");
+    else dropDateErrors();
+  };
   const add = (copyOf?: number) => {
     if (items.length >= MAX_PRODUCTS) return toast(`At most ${MAX_PRODUCTS} products in one order`, "error");
-    setItems((list) => [...list, copyOf === undefined ? emptyProduct(models.length ? "model" : "new") : { ...list[copyOf], key: nextKey++, itemId: undefined, savedDate: undefined, delivered: false }]);
+    setItems((list) => {
+      const p = copyOf === undefined ? emptyProduct(models.length ? "model" : "new") : { ...list[copyOf], key: nextKey++, itemId: undefined, savedDate: undefined, delivered: false };
+      return [...list, same ? { ...p, expectedDelivery: common } : p];
+    });
     setTimeout(() => listEnd.current?.scrollIntoView({ behavior: "smooth", block: "end" }), 50);
   };
   const remove = async (i: number) => {
@@ -369,6 +391,12 @@ export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: Ord
     if (address.trim().length < 2) e.address = "Enter the name and address";
     if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) e.email = "Enter a valid email address";
     items.forEach((p, i) => Object.assign(e, checkProduct(p, i, today)));
+    if (same) {
+      // one date for all: check it once, at the top
+      for (const k of Object.keys(e)) if (/^items\.\d+\.expectedDelivery$/.test(k)) delete e[k];
+      const d = items.some((p) => !p.delivered) ? checkSharedDate(common, today, savedShared ?? "") : undefined;
+      if (d) e.commonDate = d;
+    }
     setErrors(e);
     if (Object.keys(e).length) {
       setFormError("Please fix the highlighted fields.");
@@ -431,6 +459,8 @@ export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: Ord
             opened.current = contentOf(address, email, fresh); // the kept name/address and email aren't "unsaved changes"
             setDone(null);
             setItems(fresh);
+            setSame(true);
+            setCommon("");
             setErrors({});
           }}
           className={`${btn.secondary} mt-5`}
@@ -461,6 +491,7 @@ export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: Ord
             <input type="email" value={email} onChange={(e) => { setEmail(e.target.value); setFormError(null); setErrors((x) => ({ ...x, email: "" })); }} maxLength={120} placeholder="name@example.com" autoComplete="email" className={`${field.input} ${err("email") ? "border-red-400" : ""}`} aria-invalid={!!err("email")} />
             <Err msg={err("email")} />
           </label>
+          <CommonDelivery same={same} date={common} min={savedShared && savedShared < today ? savedShared : today} error={same ? err("commonDate") ?? itemDateError(errors) : undefined} onSame={toggleSame} onDate={setSharedDate} />
           {/* Spam trap: hidden from people, bots fill it */}
           <input type="text" name="website" value={website} onChange={(e) => setWebsite(e.target.value)} tabIndex={-1} autoComplete="off" className="hidden" aria-hidden="true" />
         </div>
@@ -487,12 +518,12 @@ export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: Ord
               <textarea value={p.note} onChange={(e) => setItem(i, "note", e.target.value)} rows={2} maxLength={500} placeholder="Anything special about this product" className={field.input} />
             </label>
             <div>
-              <label className="block">
+              {same && !p.delivered ? <SharedDateNote date={common} /> : <label className="block">
                 <span className={field.label}>Expected delivery date {req}</span>
                 <input type="date" min={p.savedDate && p.savedDate < today ? p.savedDate : today} value={p.expectedDelivery} onChange={(e) => setItem(i, "expectedDelivery", e.target.value)} className={`${field.input} ${err(`items.${i}.expectedDelivery`) ? "border-red-400" : ""}`} aria-invalid={!!err(`items.${i}.expectedDelivery`)} />
                 {p.expectedDelivery && !err(`items.${i}.expectedDelivery`) && <span className={field.hint}>{ddmmyyyy(p.expectedDelivery)}</span>}
                 <Err msg={err(`items.${i}.expectedDelivery`)} />
-              </label>
+              </label>}
               {mode === "panel" && p.mode === "new" && (
                 <button type="button" disabled={saving === i} onClick={() => void saveAsModel(i)} className={`${btn.secondary} mt-2 w-full px-3 py-2 text-xs`} title="Save Size, Plate, Variant and specifications for future orders (not Quantity, Color or Brand)">
                   <BookmarkPlus className="size-3.5" /> {saving === i ? "Saving…" : "Save as Model"}

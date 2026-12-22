@@ -9,6 +9,7 @@ import { MAX_PRODUCTS, QTY_MAX, ddmmyyyy } from "@/lib/orders/fields";
 import { STONE_BRANDS, STONE_COLORS, STONE_PACKING, pairId, stoneParts, type StoneOption } from "@/lib/orders/stone";
 import { todayIST } from "@/lib/dates";
 import { cameFromApp } from "@/lib/client/nav-history";
+import { CommonDelivery, SharedDateNote, checkSharedDate, itemDateError, sharedDate, withDate } from "./CommonDelivery";
 
 /** A saved stone order, as the edit form receives it. */
 export interface StoneOrderToEdit {
@@ -171,6 +172,10 @@ export function StoneOrderForm({ mode, catalog, edit }: { mode: "public" | "pane
         })
       : [emptyLine(0)],
   );
+  // One delivery date for every product ("Same date for all products"); editing: on when the open products share a date
+  const savedShared = edit ? sharedDate(edit.items) : "";
+  const [same, setSame] = useState(savedShared !== null);
+  const [common, setCommon] = useState(savedShared ?? "");
   const [errors, setErrors] = useState<Errors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -248,9 +253,26 @@ export function StoneOrderForm({ mode, catalog, edit }: { mode: "public" | "pane
     update(i, { size, productId: same?.id ?? "" }, ["size", "productId"]);
   };
 
+  /** The shared date: every product that isn't delivered gets it. */
+  const dropDateErrors = () => setErrors((e) => Object.fromEntries(Object.entries(e).filter(([k]) => k !== "commonDate" && !/^items\.\d+\.expectedDelivery$/.test(k))));
+  const setSharedDate = (d: string) => {
+    setFormError(null);
+    setCommon(d);
+    setItems((all) => withDate(all, d));
+    dropDateErrors();
+  };
+  /** Ticked: every product takes one date (the one already picked, else the first product's). Unticked: each keeps that date and can change it. */
+  const toggleSame = (on: boolean) => {
+    setSame(on);
+    if (on) setSharedDate(common || items.find((p) => !p.delivered)?.expectedDelivery || "");
+    else dropDateErrors();
+  };
   const add = (copyOf?: number) => {
     if (items.length >= MAX_PRODUCTS) return toast(`At most ${MAX_PRODUCTS} products in one order`, "error");
-    setItems((all) => [...all, copyOf === undefined ? emptyLine() : { ...all[copyOf]!, key: nextKey++, itemId: undefined, savedDate: undefined, delivered: false }]);
+    setItems((all) => {
+      const p = copyOf === undefined ? emptyLine() : { ...all[copyOf]!, key: nextKey++, itemId: undefined, savedDate: undefined, delivered: false };
+      return [...all, same ? { ...p, expectedDelivery: common } : p];
+    });
     setTimeout(() => listEnd.current?.scrollIntoView({ behavior: "smooth", block: "end" }), 50);
   };
   const remove = async (i: number) => {
@@ -267,6 +289,12 @@ export function StoneOrderForm({ mode, catalog, edit }: { mode: "public" | "pane
     if (address.trim().length < 2) e.address = "Enter the name and address";
     if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) e.email = "Enter a valid email address";
     items.forEach((p, i) => Object.assign(e, checkLine(p, i, today)));
+    if (same) {
+      // one date for all: check it once, at the top
+      for (const k of Object.keys(e)) if (/^items\.\d+\.expectedDelivery$/.test(k)) delete e[k];
+      const d = items.some((p) => !p.delivered) ? checkSharedDate(common, today, savedShared ?? "") : undefined;
+      if (d) e.commonDate = d;
+    }
     setErrors(e);
     if (Object.keys(e).length) {
       setFormError("Please fix the highlighted fields.");
@@ -330,6 +358,8 @@ export function StoneOrderForm({ mode, catalog, edit }: { mode: "public" | "pane
             opened.current = contentOf(address, email, fresh);
             setDone(null);
             setItems(fresh);
+            setSame(true);
+            setCommon("");
             setErrors({});
           }}
           className={`${btn.secondary} mt-5`}
@@ -359,6 +389,7 @@ export function StoneOrderForm({ mode, catalog, edit }: { mode: "public" | "pane
             <input type="email" value={email} onChange={(e) => { setEmail(e.target.value); setFormError(null); setErrors((x) => ({ ...x, email: "" })); }} maxLength={120} placeholder="name@example.com" autoComplete="email" className={`${field.input} ${err("email") ? "border-red-400" : ""}`} aria-invalid={!!err("email")} />
             <Err msg={err("email")} />
           </label>
+          <CommonDelivery same={same} date={common} min={savedShared && savedShared < today ? savedShared : today} error={same ? err("commonDate") ?? itemDateError(errors) : undefined} onSame={toggleSame} onDate={setSharedDate} />
           <input type="text" name="website" value={website} onChange={(e) => setWebsite(e.target.value)} tabIndex={-1} autoComplete="off" className="hidden" aria-hidden="true" />
         </div>
       </section>
@@ -433,12 +464,12 @@ export function StoneOrderForm({ mode, catalog, edit }: { mode: "public" | "pane
                   <textarea value={p.note} onChange={(e) => update(i, { note: e.target.value }, ["note"])} rows={2} maxLength={500} placeholder="Anything special about this product" className={field.input} />
                   <Err msg={err(k("note"))} />
                 </label>
-                <label className="block">
+                {same && !p.delivered ? <SharedDateNote date={common} /> : <label className="block">
                   <span className={field.label}>Expected delivery date {req}</span>
                   <input type="date" min={p.savedDate && p.savedDate < today ? p.savedDate : today} value={p.expectedDelivery} onChange={(e) => update(i, { expectedDelivery: e.target.value }, ["expectedDelivery"])} className={`${field.input} ${err(k("expectedDelivery")) ? "border-red-400" : ""}`} aria-invalid={!!err(k("expectedDelivery"))} />
                   {p.expectedDelivery && !err(k("expectedDelivery")) && <span className={field.hint}>{ddmmyyyy(p.expectedDelivery)}</span>}
                   <Err msg={err(k("expectedDelivery"))} />
-                </label>
+                </label>}
               </div>
             </div>
           </section>
