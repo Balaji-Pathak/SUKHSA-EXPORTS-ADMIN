@@ -20,15 +20,28 @@ const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.p
 const num = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 3 });
 type Last = Record<string, Record<string, LastPrice>>;
 
-/** "Last ₹120 · RFQ-0003 · 12 Nov", and how far the new rate is from it (red when dearer, green when cheaper). */
+const monthLabel = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { month: "short", year: "numeric" });
+
+/**
+ * The vendor's last price of the item and the change now: "Dec 2026: ₹25 · ▲ ₹5 (20%)" (red when dearer, green
+ * when cheaper), or "No price history" when they never quoted it before.
+ */
 function LastPriceNote({ last, rate, full }: { last?: LastPrice; rate: number | null | undefined; full?: boolean }) {
-  if (!last) return full ? <span className="mt-1 block text-[11px] text-ink-faint">No earlier quote</span> : null;
-  const pct = rate != null && last.rate > 0 ? Math.round(((rate - last.rate) / last.rate) * 1000) / 10 : null;
+  if (!last) return <span className="mt-1 block text-xs italic text-ink-faint">No price history</span>;
+  const d = rate == null ? null : Math.round((rate - last.rate) * 100) / 100;
+  const pct = d != null && last.rate > 0 ? Math.round((d / last.rate) * 1000) / 10 : null;
   return (
-    <span className="mt-1 block text-[11px] text-ink-faint" title={`${last.rfqNo} · quoted ${dateLabel(last.on)}${last.won ? " · we bought from them" : ""}`}>
-      Last {money(last.rate)}
-      {full && ` · ${last.rfqNo} · ${dateLabel(last.on)}`}
-      {pct != null && pct !== 0 && <span className={`ml-1 font-semibold ${pct > 0 ? "text-red-600" : "text-emerald-600"}`}>{pct > 0 ? "▲" : "▼"} {Math.abs(pct)}%</span>}
+    <span className="mt-1 block text-xs text-ink-faint" title={`Quoted ${money(last.rate)} on ${dateLabel(last.on)} (${last.rfqNo})${last.won ? " · we bought from them" : ""}`}>
+      {monthLabel(last.on)}: {money(last.rate)}
+      {full && ` · ${last.rfqNo}`}
+      {d != null &&
+        (d === 0 ? (
+          <span className="ml-1 font-semibold text-ink-soft">· same</span>
+        ) : (
+          <span className={`ml-1 font-semibold ${d > 0 ? "text-red-500" : "text-emerald-500"}`}>
+            · {d > 0 ? "▲" : "▼"} {money(Math.abs(d))} ({Math.abs(pct ?? 0)}%)
+          </span>
+        ))}
     </span>
   );
 }
@@ -53,6 +66,11 @@ export function RfqDetail({ rfq, vendors, last, today, company, sender }: { rfq:
   const rank = rankQuotes(rfq.items, rfq.vendors);
   const lows = lowestRates(rfq.items, rfq.vendors);
   const quoted = rfq.vendors.filter((v) => v.quote);
+  const ranked = quoted
+    .filter((v) => rank.has(v.vendorId))
+    .map((v) => ({ v, total: quoteFigures(rfq.items, v.quote!).total }))
+    .sort((a, b) => a.total - b.total);
+  const [best, next] = ranked;
   const left = daysBetween(today, rfq.dueDate);
 
   const makePdf = async (v: RV | null) => {
@@ -345,7 +363,7 @@ export function RfqDetail({ rfq, vendors, last, today, company, sender }: { rfq:
             <Trophy className="size-4 text-accent" /> Compare quotes
           </span>
           <span className="text-xs text-ink-soft">
-            <span className="mr-1 inline-block size-2.5 rounded-sm bg-brand/25 align-middle" /> lowest rate of each item (with GST) · L1 = lowest total
+            <span className="font-semibold text-brand">Green rate</span> = lowest for that item · L1 = lowest total
           </span>
         </div>
         {!quoted.length ? (
@@ -354,131 +372,119 @@ export function RfqDetail({ rfq, vendors, last, today, company, sender }: { rfq:
             When vendors reply, use <b>Enter quote</b> next to their name. Their quotes are compared here.
           </div>
         ) : (
-          <div className={table.wrap}>
-            <table className="w-full min-w-[720px] text-left text-sm">
-              <thead>
-                <tr>
-                  <th className={`${table.th}`}>Item</th>
-                  <th className={table.thNum}>Qty</th>
-                  {quoted.map((v) => {
-                    const r = rank.get(v.vendorId);
-                    return (
-                      <th key={v.vendorId} className={`${table.thNum} min-w-40 normal-case tracking-normal`}>
-                        <span className="block text-sm font-bold text-ink">{v.name}</span>
-                        <span className="text-[11px] font-semibold">{r ? `L${r}` : "Part quote"} · rate / amount</span>
-                      </th>
-                    );
-                  })}
-                </tr>
-              </thead>
-              <tbody>
-                {rfq.items.map((it) => (
-                  <tr key={it.id}>
-                    <td className={`${table.td} whitespace-normal`}>
-                      <span className="font-semibold text-ink">{it.name}</span>
-                      {it.spec && <span className="block text-xs">{it.spec}</span>}
-                    </td>
-                    <td className={table.num}>
-                      {num(it.quantity)} <span className="text-xs text-ink-faint">{it.uom}</span>
-                    </td>
+          <>
+            {best && (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line bg-brand/5 px-5 py-3 text-sm text-ink-soft">
+                <Trophy className="size-4 text-brand" />
+                <span>
+                  <b className="text-ink">{best.v.name}</b> is lowest at <b className="text-brand">{money(best.total)}</b>
+                  {next && (
+                    <>
+                      {" "}
+                      — {money(Math.round((next.total - best.total) * 100) / 100)} ({Math.round(((next.total - best.total) / next.total) * 1000) / 10}%) less than {next.v.name}
+                    </>
+                  )}
+                </span>
+              </div>
+            )}
+            <div className={table.wrap}>
+              <table className="w-full min-w-[640px] text-left text-sm">
+                <thead>
+                  <tr>
+                    <th className={`${table.th} align-bottom`}>Item</th>
                     {quoted.map((v) => {
-                      const rate = v.quote!.rates[it.id];
-                      const low = lows.get(it.id)?.vendorIds.includes(v.vendorId);
+                      const r = rank.get(v.vendorId);
                       return (
-                        <td key={v.vendorId} className={`${table.num} ${low ? "bg-brand/10" : ""}`}>
-                          {rate == null ? (
-                            <span className="text-xs text-ink-faint">Not quoted</span>
-                          ) : (
-                            <>
-                              <span className={`block font-semibold ${low ? "text-brand" : "text-ink"}`}>{money(rate)}</span>
-                              <span className="text-xs text-ink-faint">{money(Math.round(rate * it.quantity * 100) / 100)}</span>
-                              <LastPriceNote last={last[v.vendorId]?.[it.id]} rate={rate} />
-                            </>
-                          )}
+                        <th key={v.vendorId} className={`${table.thNum} min-w-44 align-bottom normal-case tracking-normal ${r === 1 ? "bg-brand/10" : ""}`}>
+                          <span className="flex items-center justify-end gap-1.5 text-sm font-bold text-ink">
+                            {v.name}
+                            <Badge tone={r === 1 ? "green" : "gray"}>{r ? `L${r}` : "Part"}</Badge>
+                          </span>
+                        </th>
+                      );
+                    })}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rfq.items.map((it) => (
+                    <tr key={it.id}>
+                      <td className={`${table.td} whitespace-normal`}>
+                        <span className="font-semibold text-ink">{it.name}</span>
+                        <span className="block text-xs text-ink-faint">
+                          {num(it.quantity)} {it.uom}
+                          {it.spec && ` · ${it.spec}`}
+                        </span>
+                      </td>
+                      {quoted.map((v) => {
+                        const rate = v.quote!.rates[it.id];
+                        const low = lows.get(it.id)?.vendorIds.includes(v.vendorId);
+                        return (
+                          <td key={v.vendorId} className={`${table.num} ${rank.get(v.vendorId) === 1 ? "bg-brand/5" : ""}`}>
+                            {rate == null ? (
+                              <span className="text-xs text-ink-faint">Not quoted</span>
+                            ) : (
+                              <>
+                                <span className={`font-semibold ${low ? "text-brand" : "text-ink"}`}>{money(rate)}</span>
+                                <span className="text-xs text-ink-faint"> /{it.uom} = {money(Math.round(rate * it.quantity * 100) / 100)}</span>
+                                <LastPriceNote last={last[v.vendorId]?.[it.id]} rate={rate} />
+                              </>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot className="text-sm">
+                  <tr>
+                    <td className={table.td}>Freight + GST</td>
+                    {quoted.map((v) => {
+                      const f = quoteFigures(rfq.items, v.quote!);
+                      return (
+                        <td key={v.vendorId} className={`${table.num} text-ink-soft ${rank.get(v.vendorId) === 1 ? "bg-brand/5" : ""}`}>
+                          {v.quote!.freight ? money(v.quote!.freight) : "Free"} + {money(f.gst)} <span className="text-xs text-ink-faint">({v.quote!.gstPercent}%)</span>
                         </td>
                       );
                     })}
                   </tr>
-                ))}
-              </tbody>
-              <tfoot className="text-sm">
-                {(
-                  [
-                    ["Items total", (v: RV) => money(quoteFigures(rfq.items, v.quote!).subtotal)],
-                    ["Freight", (v: RV) => (v.quote!.freight ? money(v.quote!.freight) : "Free")],
-                    ["GST", (v: RV) => `${money(quoteFigures(rfq.items, v.quote!).gst)} (${v.quote!.gstPercent}%)`],
-                  ] as const
-                ).map(([label, val]) => (
-                  <tr key={label}>
-                    <td className={`${table.td}`} colSpan={2}>
-                      {label}
-                    </td>
+                  <tr className="bg-brand-soft/50">
+                    <td className={table.tdStrong}>Total</td>
                     {quoted.map((v) => (
-                      <td key={v.vendorId} className={table.num}>
-                        {val(v)}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-                <tr className="bg-brand-soft/50">
-                  <td className={`${table.tdStrong}`} colSpan={2}>
-                    Total
-                  </td>
-                  {quoted.map((v) => {
-                    const r = rank.get(v.vendorId);
-                    return (
-                      <td key={v.vendorId} className={`${table.num} text-base font-extrabold ${r === 1 ? "text-brand" : ""}`}>
+                      <td key={v.vendorId} className={`${table.num} text-base font-extrabold ${rank.get(v.vendorId) === 1 ? "text-brand" : ""}`}>
                         {money(quoteFigures(rfq.items, v.quote!).total)}
                       </td>
-                    );
-                  })}
-                </tr>
-                {(
-                  [
-                    ["Delivery", (v: RV) => (v.quote!.deliveryDays == null ? "—" : `${v.quote!.deliveryDays} day${v.quote!.deliveryDays === 1 ? "" : "s"}`)],
-                    ["Payment terms", (v: RV) => v.quote!.paymentTerms ?? "—"],
-                    ["Valid till", (v: RV) => (v.quote!.validTill ? dateLabel(v.quote!.validTill) : "—")],
-                    ["Quote received", (v: RV) => dateLabel(v.quote!.receivedOn)],
-                  ] as const
-                ).map(([label, val]) => (
-                  <tr key={label}>
-                    <td className={`${table.td}`} colSpan={2}>
-                      {label}
-                    </td>
-                    {quoted.map((v) => (
-                      <td key={v.vendorId} className={`${table.num} whitespace-normal text-ink-soft`}>
-                        {val(v)}
-                      </td>
                     ))}
                   </tr>
-                ))}
-                {quoted.some((v) => v.quote!.note) && (
                   <tr>
-                    <td className={`${table.td}`} colSpan={2}>
-                      Note
-                    </td>
-                    {quoted.map((v) => (
-                      <td key={v.vendorId} className={`${table.num} whitespace-normal text-xs text-ink-soft`}>
-                        {v.quote!.note ?? ""}
-                      </td>
-                    ))}
+                    <td className={table.td}>Terms</td>
+                    {quoted.map((v) => {
+                      const q = v.quote!;
+                      return (
+                        <td key={v.vendorId} className={`${table.num} whitespace-normal text-xs leading-5 text-ink-soft ${rank.get(v.vendorId) === 1 ? "bg-brand/5" : ""}`}>
+                          <span className="block">{q.deliveryDays == null ? "Delivery not given" : `Delivery in ${q.deliveryDays} day${q.deliveryDays === 1 ? "" : "s"}`}</span>
+                          {q.validTill && <span className="block">Valid till {dateLabel(q.validTill)}</span>}
+                          {q.paymentTerms && <span className="block">Payment: {q.paymentTerms}</span>}
+                          {q.note && <span className="block italic">{q.note}</span>}
+                        </td>
+                      );
+                    })}
                   </tr>
-                )}
-                {open && (
-                  <tr>
-                    <td className={`${table.td}`} colSpan={2} />
-                    {quoted.map((v) => (
-                      <td key={v.vendorId} className={`${table.num}`}>
-                        <button type="button" onClick={() => setAwarding(v)} className={rank.get(v.vendorId) === 1 ? `${btn.primary} px-3 py-2 text-xs` : `${btn.secondary} px-3 py-2 text-xs`}>
-                          <CheckCircle2 className="size-3.5" /> Choose
-                        </button>
-                      </td>
-                    ))}
-                  </tr>
-                )}
-              </tfoot>
-            </table>
-          </div>
+                  {open && (
+                    <tr>
+                      <td className={table.td} />
+                      {quoted.map((v) => (
+                        <td key={v.vendorId} className={`${table.num} ${rank.get(v.vendorId) === 1 ? "bg-brand/5" : ""}`}>
+                          <button type="button" onClick={() => setAwarding(v)} className={rank.get(v.vendorId) === 1 ? `${btn.primary} px-3 py-2 text-xs` : `${btn.secondary} px-3 py-2 text-xs`}>
+                            <CheckCircle2 className="size-3.5" /> Choose
+                          </button>
+                        </td>
+                      ))}
+                    </tr>
+                  )}
+                </tfoot>
+              </table>
+            </div>
+          </>
         )}
       </Card>
 
