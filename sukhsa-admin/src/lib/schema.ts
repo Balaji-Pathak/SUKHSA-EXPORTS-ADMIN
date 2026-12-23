@@ -18,6 +18,8 @@ export const COLLECTIONS = {
   workTasks: "work_tasks",
   orders: "orders",
   productModels: "product_models",
+  /** Product Master: order-form choices added on top of the built-in lists */
+  orderOptions: "order_options",
   thekaOperations: "theka_operations",
   thekaEntries: "theka_entries",
   teaExpenses: "tea_expenses",
@@ -133,6 +135,19 @@ export interface StockMovement {
  * Each spec holds its allowed values: one value = fixed; several = picked per order (e.g. Pulley 8" 2-1 H or L).
  * Never holds Quantity, Color or Brand: those are chosen for every order item.
  */
+/** Product Master: one choice added to an order-form list (Plate, Shaft, Pulley, Brand, Variant, …). */
+export interface OrderOption {
+  _id?: import("mongodb").ObjectId;
+  field: string;
+  value: string;
+  /** Upper-case value, unique per field ("3 mm" and "3 MM" are the same choice) */
+  key: string;
+  /** Variants only: the name */
+  label?: string | null;
+  createdBy: string;
+  createdAt: Date;
+}
+
 export interface ProductModel {
   _id?: import("mongodb").ObjectId;
   /** "14JT 3MM E" (unique) */
@@ -310,7 +325,7 @@ export interface AuditEntry {
   at: Date;
   actor: { id: string; email: string; role: string };
   action: string; // e.g. "employee.update"
-  entity: "employee" | "attendance" | "theka" | "tea" | "advance" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock" | "production" | "worklog" | "tool" | "vendor" | "rfq" | "po";
+  entity: "employee" | "attendance" | "theka" | "tea" | "advance" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock" | "production" | "worklog" | "tool" | "vendor" | "rfq" | "po" | "option";
   entityId: string;
   reason?: string;
   changes?: Record<string, { from: unknown; to: unknown }>;
@@ -1047,6 +1062,7 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
     [{ kind: 1, at: -1 }, { name: "kind_recent" }],
     [{ "by.id": 1, at: -1 }, { name: "by_person" }],
   ],
+  [COLLECTIONS.orderOptions]: [[{ field: 1, key: 1 }, { unique: true, name: "field_key_unique" }]],
   [COLLECTIONS.productModels]: [[{ code: 1 }, { unique: true, name: "code_unique" }], [{ size: 1, plate: 1 }, { name: "size_plate" }]],
   [COLLECTIONS.orders]: [
     [{ orderNo: 1 }, { unique: true, name: "orderNo_unique" }],

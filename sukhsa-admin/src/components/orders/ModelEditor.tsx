@@ -7,7 +7,7 @@ import { Modal, FormError } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
-import { GLASS_OPTIONS, MODEL_SPEC_KEYS, VARIANTS, codeOfModel, isBT, isOpenVariant, openSpecs, optionsFor, pulleyAnyInOrder, pulleyPerOrder, singleValueSpec, fieldOf, type ModelSpecKey } from "@/lib/orders/fields";
+import { GLASS_OPTIONS, MODEL_SPEC_KEYS, VARIANTS, applyExtraOptions, codeOfModel, isBT, isOpenVariant, openSpecs, optionsFor, pulleyAnyInOrder, pulleyPerOrder, singleValueSpec, fieldOf, type ExtraOption, type ModelSpecKey } from "@/lib/orders/fields";
 
 export interface ModelData {
   id?: string;
@@ -28,7 +28,9 @@ export function ModelEditorButton({ model }: { model?: ModelData }) {
   const [error, setError] = useState<string | null>(null);
   const [pending, run] = useTransition();
 
-  const show = () => {
+  const show = async () => {
+    // Choices added in Product Master
+    await api<{ options: ExtraOption[] }>("/api/v1/order-options").then((r) => applyExtraOptions(r.options), () => undefined);
     setF(model ? { ...model, specs: { ...model.specs }, note: model.note ?? "" } : blank());
     setError(null);
     setOpen(true);
@@ -67,9 +69,9 @@ export function ModelEditorButton({ model }: { model?: ModelData }) {
   return (
     <>
       {model ? (
-        <button type="button" onClick={show} className={btn.ghost}><Pencil className="size-3.5" /> Edit</button>
+        <button type="button" onClick={() => void show()} className={btn.ghost}><Pencil className="size-3.5" /> Edit</button>
       ) : (
-        <button type="button" onClick={show} className={btn.primary}><Plus className="size-4" /> New model</button>
+        <button type="button" onClick={() => void show()} className={btn.primary}><Plus className="size-4" /> New model</button>
       )}
       <Modal open={open} onClose={() => setOpen(false)} title={model ? `Edit model ${codeOfModel(model)}` : "New product model"} subtitle="Quantity, Color and Brand are chosen in each order, not saved here." size="xl">
         <form onSubmit={(e) => { e.preventDefault(); save(); }} className="max-h-[75dvh] space-y-5 overflow-y-auto px-6 py-5">

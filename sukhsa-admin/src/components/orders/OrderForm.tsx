@@ -5,12 +5,12 @@ import { useRouter } from "next/navigation";
 import { BookmarkPlus, Boxes, CheckCircle2, Copy, Lock, PackagePlus, PencilRuler, Plus, Save, Send, Trash2 } from "lucide-react";
 import { btn, field } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
-import { CHOICE_FIELDS, GLASS_OPTIONS, NA, NA_FIELDS, codeOfModel, editableInOrder, isBT, isOpenVariant, optionsFor, pulleyPerOrder, MAX_PRODUCTS, MODEL_SPEC_KEYS, QTY_MAX, VARIANTS, ddmmyyyy, fieldOf, variantLabel, type ChoiceKey } from "@/lib/orders/fields";
+import { CHOICE_FIELDS, GLASS_OPTIONS, NA, NA_FIELDS, applyExtraOptions, codeOfModel, editableInOrder, isBT, isOpenVariant, optionsFor, pulleyPerOrder, MAX_PRODUCTS, MODEL_SPEC_KEYS, QTY_MAX, VARIANTS, ddmmyyyy, fieldOf, variantLabel, type ChoiceKey } from "@/lib/orders/fields";
 import { todayIST } from "@/lib/dates";
 import { cameFromApp } from "@/lib/client/nav-history";
 import { SparesPicker } from "./SparesPicker";
 import { CommonDelivery, SharedDateNote, checkSharedDate, itemDateError, sharedDate, withDate } from "./CommonDelivery";
-import type { Spare } from "@/lib/orders/fields";
+import type { ExtraOption, Spare } from "@/lib/orders/fields";
 
 /** A saved product model (same shape as modelView() on the server). */
 export interface ModelOption {
@@ -173,7 +173,9 @@ function checkProduct(p: Draft, i: number, today: string): Errors {
  * `mode`: "public" = the vendor link (no sign-in), "panel" = staff entering an order (can also save models).
  * `edit`: staff editing a saved order: everything is filled in, and saving updates that order.
  */
-export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: OrderToEdit }) {
+export function OrderForm({ mode, edit, options }: { mode: "public" | "panel"; edit?: OrderToEdit; options?: ExtraOption[] }) {
+  // Choices added in Product Master, merged into the lists before anything reads them
+  if (options) applyExtraOptions(options);
   const router = useRouter();
   const today = todayIST();
   const [models, setModels] = useState<ModelOption[]>([]);

@@ -19,6 +19,7 @@ import {
   FileCheck2,
   Building2,
   DoorOpen,
+  ListChecks,
   Factory,
   FileSpreadsheet,
   Hammer,
@@ -99,6 +100,8 @@ function navFor(role: AppRole): Section[] {
     icon: Boxes,
     items: [
       { href: "/inventory/products", label: "Products", icon: PackageSearch, also: ["/inventory/import"] },
+      // Order-form choices (Size, Plate, Shaft, Pulley, Brand, …): machine orders only
+      ...(COMPANY.stoneOrders ? [] : [{ href: "/inventory/product-master", label: "Product Master", short: "Master", icon: ListChecks }]),
       { href: "/inventory/categories", label: "Categories", icon: Layers },
       { href: "/inventory/record", label: "Record Stock", short: "Record", icon: ArrowDownToLine },
       { href: "/inventory/stock", label: "Stock Levels", short: "Stock", icon: Warehouse, badge: "lowStock" },
@@ -165,7 +168,7 @@ function navFor(role: AppRole): Section[] {
           ],
         },
         orders,
-        { ...inventory, items: pick(["/inventory/products", "/inventory/record", "/inventory/stock", "/inventory/movements", "/inventory/rejected"]) },
+        { ...inventory, items: pick(["/inventory/products", "/inventory/product-master", "/inventory/record", "/inventory/stock", "/inventory/movements", "/inventory/rejected"]) },
         store,
       ],
     },
@@ -212,8 +215,6 @@ function Collapse({ open, id, children }: { open: boolean; id?: string; children
     </div>
   );
 }
-/** Which menu groups are open, remembered in this browser (per role). */
-const openKey = (role: AppRole) => `menu-open-groups:${role}`;
 
 export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUser; badges?: Promise<Record<string, number>>; children: ReactNode }) {
   const path = usePathname();
@@ -250,33 +251,18 @@ export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUs
   const groups = sections.flatMap((s) => s.items.filter(isGroup));
 
   /**
-   * Open groups: several can be open at once. The group holding the current page is always opened; the rest are
-   * remembered in this browser. (The first render uses only the current page, so server and browser HTML match.)
+   * One group open at a time, so the current page never ends up far down the menu: opening a group closes the others,
+   * and moving to another page opens only the group holding it (then scrolls its link into view).
    */
   const [openGroups, setOpenGroups] = useState<Set<string>>(() => new Set(groups.filter(groupActive).map((g) => g.id)));
   useEffect(() => {
-    let saved: string[] = [];
-    try {
-      saved = JSON.parse(localStorage.getItem(openKey(user.role)) ?? "[]");
-    } catch {}
-    setOpenGroups((cur) => new Set([...cur, ...saved.filter((id) => groups.some((g) => g.id === id))]));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user.role]);
-  useEffect(() => {
     const here = groups.find(groupActive);
-    if (here) setOpenGroups((cur) => (cur.has(here.id) ? cur : new Set([...cur, here.id])));
+    setOpenGroups(new Set(here ? [here.id] : []));
+    const t = setTimeout(() => document.querySelectorAll<HTMLElement>("nav a[aria-current='page']").forEach((a) => a.scrollIntoView({ block: "nearest" })), 450);
+    return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);
-  const toggleGroup = (id: string) =>
-    setOpenGroups((cur) => {
-      const next = new Set(cur);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      try {
-        localStorage.setItem(openKey(user.role), JSON.stringify([...next]));
-      } catch {}
-      return next;
-    });
+  const toggleGroup = (id: string) => setOpenGroups((cur) => (cur.has(id) ? new Set() : new Set([id])));
   const initials = (user.name || user.email || "?")
     .split(/[\s@._-]+/)
     .filter(Boolean)

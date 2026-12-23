@@ -246,3 +246,38 @@ export function dueState(expected: string, today: string, delivered = false): Du
   if (expected === today) return "due_today";
   return daysBetween(today, expected) <= DUE_SOON_DAYS ? "due_soon" : "upcoming";
 }
+
+/**
+ * Product Master: choices added on the Product Master page (saved in the database) on top of the lists above, e.g. a
+ * new plate, shaft, pulley or brand. They are merged into the same arrays (changed in place, so every list that
+ * points at them sees the new values): the order form, product models, spares, Daily Production colours and the
+ * server's checks. Built-in choices always stay. Call it again with the full saved list whenever it may have changed.
+ */
+export type OptionField = ChoiceKey | "variant";
+export interface ExtraOption {
+  field: OptionField;
+  /** The choice as shown (for a variant: its short code, e.g. "M") */
+  value: string;
+  /** Variants only: the name, e.g. "Medium" */
+  label?: string | null;
+}
+const BASE_OPTIONS = Object.fromEntries(CHOICE_FIELDS.map((f) => [f.key, [...f.options]])) as Record<ChoiceKey, string[]>;
+const BASE_VARIANTS = VARIANTS.map((v) => ({ ...v }));
+/** A choice that comes with the app (can't be removed). */
+export const isBuiltInOption = (field: OptionField, value: string) =>
+  field === "variant" ? BASE_VARIANTS.some((v) => v.code.toUpperCase() === value.toUpperCase()) : BASE_OPTIONS[field].some((o) => o.toUpperCase() === value.toUpperCase());
+/** "Not a real choice" values stay at the end of their list (N/A, NONE). */
+const LAST = new Set([NA, "NONE"]);
+export function applyExtraOptions(extra: ExtraOption[] | null | undefined) {
+  const list = extra ?? [];
+  for (const f of CHOICE_FIELDS) {
+    const base = BASE_OPTIONS[f.key];
+    const added = list.filter((x) => x.field === f.key && !base.includes(x.value)).map((x) => x.value);
+    const next = [...base.filter((o) => !LAST.has(o)), ...new Set(added), ...base.filter((o) => LAST.has(o))];
+    f.options.splice(0, f.options.length, ...next);
+  }
+  const variants = [...BASE_VARIANTS, ...list.filter((x) => x.field === "variant" && !BASE_VARIANTS.some((v) => v.code === x.value)).map((x) => ({ code: x.value, label: x.label ? `${x.value} · ${x.label}` : x.value }))];
+  VARIANTS.splice(0, VARIANTS.length, ...variants);
+  VARIANT_CODES.splice(0, VARIANT_CODES.length, ...variants.map((v) => v.code));
+  for (const s of SPARE_PARTS) if (CHOICE_FIELDS.some((f) => f.key === s.key)) s.options.splice(0, s.options.length, ...realOptions(s.key as ChoiceKey));
+}

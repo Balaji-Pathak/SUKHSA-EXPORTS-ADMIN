@@ -104,6 +104,8 @@ export const ACTION_LABEL: Record<string, string> = {
   "model.update": "Edited a product model",
   "model.delete": "Deleted a product model",
   "model.import": "Added models from the product sheet",
+  "option.add": "Added a choice in Product Master",
+  "option.remove": "Removed a choice from Product Master",
 };
 
 export const actionLabel = (a: string) => ACTION_LABEL[a] ?? a;

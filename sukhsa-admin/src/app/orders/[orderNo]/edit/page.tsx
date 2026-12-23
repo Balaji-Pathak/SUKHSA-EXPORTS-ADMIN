@@ -9,6 +9,7 @@ import { OrderForm } from "@/components/orders/OrderForm";
 import { StoneOrderForm } from "@/components/orders/StoneOrderForm";
 import { STONE_ORDERS } from "@/lib/orders/stone";
 import { stoneCatalog } from "@/lib/services/stone-orders";
+import { loadOrderOptions } from "@/lib/services/order-options";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +33,7 @@ export default async function EditOrderPage({ params }: { params: Promise<{ orde
         <StoneOrderForm mode="panel" catalog={await stoneCatalog()} edit={{ id: v.id, orderNo: v.orderNo, address: v.address, email: v.email ?? "", items: v.items }} />
       ) : (
       <OrderForm
+        options={await loadOrderOptions()}
         mode="panel"
         edit={{
           id: v.id,

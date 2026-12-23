@@ -3,44 +3,108 @@
 import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Check, ClipboardList, Package, Plus, Search, Trash2, Truck, UserPlus } from "lucide-react";
+import { BookmarkPlus, Boxes, Check, ClipboardList, Package, PencilRuler, Plus, Search, Trash2, Truck, UserPlus } from "lucide-react";
 import { Card, btn, field } from "@/components/ui/ui";
 import { FormError, Modal } from "@/components/ui/Modal";
 import { api } from "@/lib/client/api";
+import { toast } from "@/components/ui/dialogs";
 import { UOMS } from "@/lib/inventory/catalog";
 import { phoneLabel } from "@/lib/purchase/rfq";
 import type { ProductOption, RfqView, VendorView } from "@/lib/services/purchase";
 import { VendorForm } from "./VendorsPanel";
+import { ItemPicker } from "./ItemPicker";
+import type { CategoryOption } from "@/components/inventory/ProductForm";
 
-type Line = { key: string; id?: string; productId: string | null; text: string; uom: string; quantity: string; spec: string };
+/**
+ * One RFQ item. "existing" = an Inventory product picked from the list (its unit comes with it); "new" = an item filled in
+ * here (name, category, unit), sent as it is or first saved to Inventory with "Save as product".
+ */
+type Line = { key: string; id?: string; mode: "existing" | "new"; productId: string | null; text: string; categoryId: string; uom: string; quantity: string; spec: string };
 
-const productLabel = (p: ProductOption) => `${p.code} · ${p.name}`;
 const loose = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 let n = 0;
 const newKey = () => `l${++n}`;
-const blank = (): Line => ({ key: newKey(), productId: null, text: "", uom: "PCS", quantity: "", spec: "" });
+const blank = (categoryId = ""): Line => ({ key: newKey(), mode: "existing", productId: null, text: "", categoryId, uom: "PCS", quantity: "", spec: "" });
+/** The item search covers Raw Material and Semi-Finished: one of them, or both ("Mix"). */
+type Filter = "raw" | "semi" | "mix";
+const isRaw = (c: string) => /raw/i.test(c);
+const isSemi = (c: string) => /semi/i.test(c);
 
 /**
  * New / edit Request for Quotation, in three parts: the details (dates, delivery, terms), the items (an inventory
  * product picked by code or name, or any item typed in, with unit, quantity and spec) and the vendors to ask.
  */
-export function RfqForm({ rfq, products, vendors, today, defaults }: { rfq: RfqView | null; products: ProductOption[]; vendors: VendorView[]; today: string; defaults: { dueDate: string; deliveryPlace: string } }) {
+export function RfqForm({
+  rfq,
+  products: initialProducts,
+  categories,
+  canCreateProduct,
+  vendors,
+  today,
+  defaults,
+}: {
+  rfq: RfqView | null;
+  products: ProductOption[];
+  /** Inventory categories (for the filter and a new product) */
+  categories: CategoryOption[];
+  /** Admin / CEO: may add a product to Inventory from here */
+  canCreateProduct: boolean;
+  vendors: VendorView[];
+  today: string;
+  defaults: { dueDate: string; deliveryPlace: string };
+}) {
   const router = useRouter();
   const [pending, run] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [lines, setLines] = useState<Line[]>(() =>
-    rfq ? rfq.items.map((i) => ({ key: newKey(), id: i.id, productId: i.productId, text: i.productId && i.productCode ? `${i.productCode} · ${i.name}` : i.name, uom: i.uom, quantity: String(i.quantity), spec: i.spec ?? "" })) : [blank()],
+    rfq
+      ? rfq.items.map((i) => ({ key: newKey(), id: i.id, mode: i.productId ? "existing" : "new", productId: i.productId, text: i.name, categoryId: "", uom: i.uom, quantity: String(i.quantity), spec: i.spec ?? "" }))
+      : [blank()],
   );
   const [picked, setPicked] = useState<string[]>(() => rfq?.vendors.map((v) => v.vendorId) ?? []);
   const [vq, setVq] = useState("");
   const [addingVendor, setAddingVendor] = useState(false);
-  const byLabel = useMemo(() => new Map(products.map((p) => [loose(productLabel(p)), p])), [products]);
+  const [products, setProducts] = useState(initialProducts);
+  // Item search: Raw Material, Semi-Finished, or both (Mix)
+  const [filter, setFilter] = useState<Filter>("mix");
+  const searchable = useMemo(
+    () => products.filter((p) => (filter === "raw" ? isRaw(p.category) : filter === "semi" ? isSemi(p.category) : isRaw(p.category) || isSemi(p.category))),
+    [products, filter],
+  );
+  const counts = { raw: products.filter((p) => isRaw(p.category)).length, semi: products.filter((p) => isSemi(p.category)).length };
+  // A new item's category: Raw Material or Semi-Finished (the filter's, Raw Material for Mix)
+  const itemCategories = categories.filter((c) => c.active && (isRaw(c.name) || isSemi(c.name)));
+  const defaultCategory = (itemCategories.find((c) => (filter === "semi" ? isSemi(c.name) : isRaw(c.name))) ?? itemCategories[0])?._id ?? "";
+  const [saving, setSaving] = useState<string | null>(null);
+  const [lineErrors, setLineErrors] = useState<Record<string, string>>({});
   const quoted = new Set(rfq?.vendors.filter((v) => v.quote).map((v) => v.vendorId));
 
   const setLine = (key: string, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
-  const onItemText = (l: Line, text: string) => {
-    const p = byLabel.get(loose(text));
-    setLine(l.key, p ? { text, productId: p.id, uom: p.uom } : { text, productId: null });
+  const lineError = (key: string, msg: string | null) => setLineErrors((e) => { const n = { ...e }; if (msg) n[key] = msg; else delete n[key]; return n; });
+  const pick = (l: Line, p: ProductOption) => (setLine(l.key, { productId: p.id, text: p.name, uom: p.uom }), lineError(l.key, null));
+  /** Switch an item between "Select existing product" and "Create new product" (quantity and spec stay). */
+  const setMode = (l: Line, mode: Line["mode"]) => {
+    if (l.mode === mode) return;
+    setLine(l.key, mode === "new" ? { mode, productId: null, text: l.productId ? "" : l.text, categoryId: l.categoryId || defaultCategory } : { mode, productId: null, text: "" });
+    lineError(l.key, null);
+  };
+  /** "Save as product": add the new item to Products & Inventory, then the line uses that product. */
+  const saveAsProduct = async (l: Line) => {
+    if (l.text.trim().length < 2) return lineError(l.key, "Enter the item name first");
+    if (!l.categoryId) return lineError(l.key, "Choose the category first");
+    setSaving(l.key);
+    lineError(l.key, null);
+    try {
+      const { product: p } = await api<{ product: { _id: string; code: string; name: string; uom: string | null; categoryName: string } }>("/api/v1/inventory/products", { body: { name: l.text, categoryId: l.categoryId, uom: l.uom } });
+      const opt = { id: p._id, code: p.code, name: p.name, uom: p.uom ?? l.uom, category: p.categoryName } as ProductOption;
+      setProducts((list) => [...list, opt].sort((a, b) => a.name.localeCompare(b.name)));
+      setLine(l.key, { mode: "existing", productId: opt.id, text: opt.name, uom: opt.uom });
+      toast(`${opt.code} · ${opt.name} saved in Products & Inventory`);
+    } catch (e) {
+      lineError(l.key, (e as Error).message);
+    } finally {
+      setSaving(null);
+    }
   };
   const words = loose(vq).split(" ").filter(Boolean);
   // Vendors on the RFQ first, then the rest; removed vendors only when already on it.
@@ -52,6 +116,13 @@ export function RfqForm({ rfq, products, vendors, today, defaults }: { rfq: RfqV
   const submit = (f: FormData) =>
     run(async () => {
       setError(null);
+      // "Select existing product" needs a product picked from the list
+      const unpicked = lines.findIndex((l) => l.mode === "existing" && !l.productId && (l.text.trim() || l.quantity));
+      if (unpicked >= 0) {
+        lineError(lines[unpicked]!.key, "Pick a product from the list, or use Create new product");
+        setError(`Item ${unpicked + 1}: pick a product from the list, or use Create new product.`);
+        return;
+      }
       const items = lines
         .filter((l) => l.text.trim() || l.quantity)
         .map((l) => {
@@ -80,6 +151,7 @@ export function RfqForm({ rfq, products, vendors, today, defaults }: { rfq: RfqV
     });
 
   const opt = <span className="font-normal text-ink-faint">(optional)</span>;
+  const seg = (on: boolean) => `inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${on ? "bg-brand text-on-brand shadow-sm" : "text-ink-soft hover:bg-surface-2 hover:text-ink"}`;
   const req = <span className="text-red-600">*</span>;
   const section = (icon: typeof Package, title: string, hint: string) => {
     const Icon = icon;
@@ -141,58 +213,118 @@ export function RfqForm({ rfq, products, vendors, today, defaults }: { rfq: RfqV
         </Card>
 
         <Card>
-          {section(Package, "Items", "Pick an inventory product by code or name, or type any item that isn't in Inventory.")}
-          <div className="divide-y divide-line">
-            <div className="hidden grid-cols-[2rem_minmax(0,2.2fr)_6.5rem_7rem_minmax(0,1.8fr)_2.25rem] gap-3 bg-surface-2/60 px-5 py-2 text-xs font-semibold uppercase tracking-wider text-ink-faint md:grid">
-              <span>#</span>
-              <span>Item</span>
-              <span>Unit</span>
-              <span className="text-right">Quantity</span>
-              <span>Specification / make / grade</span>
-              <span />
+          {section(Package, "Items", "For each item, select an existing product (its unit is filled in) or create a new one.")}
+          <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
+            <span className="text-xs font-semibold text-ink-faint">Search in</span>
+            <div className="inline-flex gap-1 rounded-xl border border-line bg-surface p-1" role="tablist" aria-label="Search products in">
+              {(
+                [
+                  ["raw", "Raw Material", counts.raw],
+                  ["semi", "Semi-Finished", counts.semi],
+                  ["mix", "Mix", counts.raw + counts.semi],
+                ] as const
+              ).map(([k, name, count]) => (
+                <button key={k} type="button" role="tab" aria-selected={filter === k} onClick={() => setFilter(k)} className={seg(filter === k)}>
+                  {name} <span className={filter === k ? "opacity-80" : "text-ink-faint"}>{count}</span>
+                </button>
+              ))}
             </div>
-            {lines.map((l, i) => (
-              <div key={l.key} className="grid grid-cols-2 gap-3 px-5 py-3 md:grid-cols-[2rem_minmax(0,2.2fr)_6.5rem_7rem_minmax(0,1.8fr)_2.25rem] md:items-start">
-                <span className="hidden pt-2.5 text-sm font-semibold text-ink-faint md:block">{i + 1}</span>
-                <label className="col-span-2 block md:col-span-1">
-                  <span className={`${field.label} md:sr-only`}>Item {i + 1}</span>
-                  <input list="rfq-products" value={l.text} onChange={(e) => onItemText(l, e.target.value)} placeholder="Search product or type an item" className={field.input} maxLength={150} />
-                  <span className={`mt-1 block text-xs ${l.productId ? "font-semibold text-brand" : "text-ink-faint"}`}>{l.productId ? "From Inventory" : l.text.trim() ? "Typed item (not in Inventory)" : ""}</span>
-                </label>
+          </div>
+          <div className="divide-y divide-line">
+            {lines.map((l, i) => {
+              const chosen = l.productId ? products.find((p) => p.id === l.productId) : undefined;
+              const unitBox = (
                 <label className="block">
-                  <span className={`${field.label} md:sr-only`}>Unit</span>
+                  <span className={field.label}>Unit</span>
                   <select value={l.uom} onChange={(e) => setLine(l.key, { uom: e.target.value })} className={field.input}>
                     {[...new Set([...UOMS, l.uom])].map((u) => (
                       <option key={u}>{u}</option>
                     ))}
                   </select>
                 </label>
-                <label className="block">
-                  <span className={`${field.label} md:sr-only`}>Quantity</span>
-                  <input value={l.quantity} onChange={(e) => setLine(l.key, { quantity: e.target.value })} type="number" min={0} step="any" inputMode="decimal" placeholder="0" className={`${field.input} text-right tabular-nums`} />
-                </label>
-                <label className="col-span-2 block md:col-span-1">
-                  <span className={`${field.label} md:sr-only`}>Specification</span>
-                  <input value={l.spec} onChange={(e) => setLine(l.key, { spec: e.target.value })} maxLength={300} placeholder="Optional" className={field.input} />
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setLines((ls) => (ls.length > 1 ? ls.filter((x) => x.key !== l.key) : [blank()]))}
-                  className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg p-2 text-sm text-ink-faint hover:bg-red-500/10 hover:text-red-600 md:col-span-1 md:mt-0.5"
-                  aria-label={`Remove item ${i + 1}`}
-                >
-                  <Trash2 className="size-4" /> <span className="md:hidden">Remove</span>
-                </button>
-              </div>
-            ))}
+              );
+              const qtySpec = (
+                <>
+                  <label className="block">
+                    <span className={field.label}>Quantity {req}</span>
+                    <input value={l.quantity} onChange={(e) => setLine(l.key, { quantity: e.target.value })} type="number" min={0} step="any" inputMode="decimal" placeholder="0" className={`${field.input} tabular-nums`} />
+                  </label>
+                  <label className="block sm:col-span-2 lg:col-span-1">
+                    <span className={field.label}>Specification / make / grade {opt}</span>
+                    <input value={l.spec} onChange={(e) => setLine(l.key, { spec: e.target.value })} maxLength={300} placeholder="e.g. IS 2062, Tata / JSW" className={field.input} />
+                  </label>
+                </>
+              );
+              return (
+                <div key={l.key} className="space-y-3 px-5 py-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <h3 className="text-sm font-bold text-ink">Item {i + 1}</h3>
+                      <div className="inline-flex gap-1 rounded-xl border border-line bg-surface p-1" role="tablist" aria-label={`Item ${i + 1}: how to add it`}>
+                        <button type="button" role="tab" aria-selected={l.mode === "existing"} onClick={() => setMode(l, "existing")} className={seg(l.mode === "existing")}>
+                          <Boxes className="size-3.5" /> Select existing product
+                        </button>
+                        <button type="button" role="tab" aria-selected={l.mode === "new"} onClick={() => setMode(l, "new")} className={seg(l.mode === "new")}>
+                          <PencilRuler className="size-3.5" /> Create new product
+                        </button>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setLines((ls) => (ls.length > 1 ? ls.filter((x) => x.key !== l.key) : [blank()]))}
+                      className={`${btn.ghost} text-red-600`}
+                      aria-label={`Remove item ${i + 1}`}
+                    >
+                      <Trash2 className="size-3.5" /> Remove
+                    </button>
+                  </div>
+                  {l.mode === "existing" ? (
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,2.2fr)_7rem_8rem_minmax(0,1.6fr)]">
+                      <div className="sm:col-span-2 lg:col-span-1">
+                        <span className={field.label}>Product {req}</span>
+                        <ItemPicker products={searchable} allProducts={products} productId={l.productId} text={l.text} onPick={(p) => pick(l, p)} onType={(text) => (setLine(l.key, { text, productId: null }), lineError(l.key, null))} label={`Item ${i + 1}`} placeholder={filter === "raw" ? "Search Raw Material" : filter === "semi" ? "Search Semi-Finished" : "Search Raw Material and Semi-Finished"} />
+                        {chosen ? <span className="mt-1 block text-xs font-semibold text-brand">{chosen.category} · unit {chosen.uom}</span> : null}
+                      </div>
+                      {unitBox}
+                      {qtySpec}
+                    </div>
+                  ) : (
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_7rem_8rem_minmax(0,1.6fr)]">
+                      <label className="block sm:col-span-2 lg:col-span-1">
+                        <span className={field.label}>Item name {req}</span>
+                        <input value={l.text} onChange={(e) => (setLine(l.key, { text: e.target.value }), lineError(l.key, null))} maxLength={150} placeholder="e.g. MS Pipe 25 NB" className={field.input} />
+                      </label>
+                      <label className="block">
+                        <span className={field.label}>Category</span>
+                        <select value={l.categoryId} onChange={(e) => (setLine(l.key, { categoryId: e.target.value }), lineError(l.key, null))} className={field.input}>
+                          <option value="">Choose…</option>
+                          {itemCategories.map((c) => (
+                            <option key={c._id} value={c._id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {unitBox}
+                      {qtySpec}
+                    </div>
+                  )}
+                  {(l.mode === "new" || lineErrors[l.key]) && (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className={`text-xs ${lineErrors[l.key] ? "text-red-600" : "text-ink-faint"}`}>
+                        {lineErrors[l.key] ?? "Not in Products & Inventory yet: sent as typed. Save it as a product to use it again later."}
+                      </span>
+                      {l.mode === "new" && canCreateProduct && (
+                        <button type="button" disabled={saving === l.key} onClick={() => void saveAsProduct(l)} className={`${btn.secondary} px-3 py-2 text-xs`} title="Add this item to Products & Inventory (name, category and unit)">
+                          <BookmarkPlus className="size-3.5" /> {saving === l.key ? "Saving…" : "Save as product"}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
-          <datalist id="rfq-products">
-            {products.map((p) => (
-              <option key={p.id} value={productLabel(p)}>
-                {p.category}
-              </option>
-            ))}
-          </datalist>
           <div className="border-t border-line px-5 py-3">
             <button type="button" onClick={() => setLines((ls) => [...ls, blank()])} className={btn.secondary}>
               <Plus className="size-4" /> Add item

@@ -1,6 +1,7 @@
 import { withAuth, parse, readJson, searchParams } from "@/lib/api/http";
 import { ORDER_ROLES } from "@/lib/access";
 import { createOrder, listOrders, orderInput, orderView } from "@/lib/services/orders";
+import { loadOrderOptions } from "@/lib/services/order-options";
 
 export const dynamic = "force-dynamic";
 
@@ -12,4 +13,7 @@ export const GET = withAuth(ORDER_ROLES, async (req) => {
 });
 
 /** POST /api/v1/orders  { address, email, items: [...] }  -> staff enter an order in the panel */
-export const POST = withAuth(ORDER_ROLES, async (req, _ctx, actor) => orderView(await createOrder(parse(orderInput, await readJson(req)), actor)));
+export const POST = withAuth(ORDER_ROLES, async (req, _ctx, actor) => {
+  await loadOrderOptions(); // choices added in Product Master
+  return orderView(await createOrder(parse(orderInput, await readJson(req)), actor));
+});
