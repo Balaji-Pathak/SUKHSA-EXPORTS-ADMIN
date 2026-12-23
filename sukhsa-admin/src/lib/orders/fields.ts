@@ -23,7 +23,7 @@ const BELTS = [40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50];
 
 /** Product choice fields, in the form's order (Quantity is asked right after Size). */
 export const CHOICE_FIELDS: ChoiceField[] = [
-  { key: "size", label: "Size", options: ["14JT", "16JT", "18JT", "16BT", "18BT", "20BT", "24BT", "30BT"] },
+  { key: "size", label: "Size", options: ["10JT", "12JT", "14JT", "16JT", "18JT", "16BT", "18BT", "20BT", "24BT", "27BT", "30BT", "8VT", "10VT", "12VT", "14VT", "16VT", "18VT", "20VT", "14RT", "16RT", "18RT", "20RT", "24RT"] },
   { key: "plate", label: "Plate", options: ["3 MM", "4 MM", "5 MM", "6 MM", "7 MM", "8 MM", "10 MM", "12 MM", "14 MM", "16 MM"] },
   { key: "angle", label: "Angle (Paya)", options: ["70-3 MM", "80-3 MM", "55-2 MM", "55-14 G", "60-4 MM", "50-4 MM", "50-5 MM", "75-5 MM", "75-6 MM", "90-6 MM", "N/A"] },
   { key: "color", label: "Color", options: ["DARK BLUE", "LIGHT BLUE", "ANTIQ SILVER", "GREY", "IVORY", "GREY DUAL", "WHITE/YELLOW", "BLUE /ORANGE", "LIGHT GREY", "BROWN"] },

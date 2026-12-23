@@ -14,7 +14,7 @@ import { logChange } from "./audit";
  */
 
 export const OPTION_FIELDS: { field: OptionField; label: string; hint: string }[] = [
-  { field: "size", label: "Size", hint: "Number + JT or BT, e.g. 20JT. BT sizes are chakki (Glass, N/A)." },
+  { field: "size", label: "Size", hint: "Number + JT, BT, VT or RT, e.g. 20JT. BT sizes get Glass; JT, VT and RT get the JT parts." },
   { field: "variant", label: "Variant", hint: "A short code and a name, e.g. M · Medium." },
   ...CHOICE_FIELDS.filter((f) => f.key !== "size").map((f) => ({ field: f.key as OptionField, label: f.label, hint: f.key === "brand" ? "Customers can also type any brand." : "" })),
 ];
@@ -63,7 +63,7 @@ export const optionInput = z
     label: z.string().transform(tidy).pipe(z.string().max(40, "At most 40 characters")).nullable().optional(),
   })
   .superRefine((o, ctx) => {
-    if (o.field === "size" && !/^\d{1,3}(JT|BT)$/i.test(o.value)) ctx.addIssue({ code: "custom", path: ["value"], message: "A size is a number then JT or BT, e.g. 20JT" });
+    if (o.field === "size" && !/^\d{1,3}(JT|BT|VT|RT)$/i.test(o.value)) ctx.addIssue({ code: "custom", path: ["value"], message: "A size is a number then JT, BT, VT or RT, e.g. 20JT" });
     if (o.field === "variant") {
       if (!/^[A-Z0-9]{1,4}$/i.test(o.value)) ctx.addIssue({ code: "custom", path: ["value"], message: "A variant code is 1 to 4 letters or numbers, e.g. M" });
       if (!o.label) ctx.addIssue({ code: "custom", path: ["label"], message: "Enter the variant's name, e.g. Medium" });
