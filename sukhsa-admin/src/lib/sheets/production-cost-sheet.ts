@@ -104,11 +104,11 @@ export async function productionCostWorkbook(month: string | null, template = fa
   });
   const title = template
     ? [
-        `${COMPANY.name} · PRODUCTION COST (template)`,
+        `${COMPANY.name} · DAILY PRODUCTION (template)`,
         "Every row of one entry has the same Entry number. Row 1: Entry date, the first Product name with its part (e.g. 20 BT Red Pair, Runner or Jaam), Quantity, and the first Employee name + Hours. More products or employees: next rows, same Entry number.",
         "Weights and costs are worked out by the app, so those columns can stay empty.",
       ]
-    : [`${COMPANY.name} · PRODUCTION COST ${monthLabel(month!).toUpperCase()}`, "Total weight = all products of the entry · Total cost = cost of all its employees and Theka work · Cost per kg = Total cost ÷ Total weight", `${entries.length} entries`];
+    : [`${COMPANY.name} · DAILY PRODUCTION ${monthLabel(month!).toUpperCase()}`, "Total weight = all products of the entry · Total cost = cost of all its employees and Theka work · Cost per kg = Total cost ÷ Total weight", `${entries.length} entries`];
   const tab: SheetTab = {
     name: template ? "Production cost" : `Production ${month}`,
     title,

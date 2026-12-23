@@ -15,7 +15,7 @@ export const GET = withAuth(STAFF_READ_ROLES, async (req) => {
   const template = p.template === "1";
   const month = isValidMonth(p.month) ? p.month : currentMonthIST();
   const wb = await productionCostWorkbook(month, template);
-  const name = fileName(template ? `${COMPANY.shortName} Production cost template` : `${COMPANY.shortName} Production cost ${month}`);
+  const name = fileName(template ? `${COMPANY.shortName} Daily Production template` : `${COMPANY.shortName} Daily Production ${month}`);
   const headers = (type: string, ext: string) => ({ "Content-Type": type, "Content-Disposition": `attachment; filename="${name}.${ext}"`, "Cache-Control": "no-store" });
   if (p.format === "csv") return new Response(tabToCsv(wb.tabs[0]!), { headers: headers("text/csv; charset=utf-8", "csv") });
   return new Response(new Uint8Array(await workbookToXlsx(wb)), { headers: headers("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx") });

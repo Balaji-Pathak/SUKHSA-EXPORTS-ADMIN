@@ -18,7 +18,7 @@ import { diff, logChange } from "./audit";
 const MAX_WORKERS = 30;
 
 export function assertEnabled() {
-  if (!PRODUCTION_COST) throw new ApiError(404, "Production cost is not used in this company");
+  if (!PRODUCTION_COST) throw new ApiError(404, "Daily Production (stones) is not used in this company");
 }
 
 let ready: Promise<unknown> | null = null;

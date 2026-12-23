@@ -211,7 +211,7 @@ export function ProductionCostForm({ basePath, month, catalog, employees, entry 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <Link href={back} className="inline-flex items-center gap-1.5 text-sm font-medium text-ink-soft hover:text-brand">
-            <ArrowLeft className="size-4" /> Production cost
+            <ArrowLeft className="size-4" /> Daily Production
           </Link>
           <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">{entry ? "Edit production" : "Add production"}</h1>
           <p className="mt-1 text-sm text-ink-soft">Pick a category, choose Jaam / Runner / Pair and type the quantity next to each stone made. Total weight = all products · Cost per kg = total cost ÷ total weight.</p>

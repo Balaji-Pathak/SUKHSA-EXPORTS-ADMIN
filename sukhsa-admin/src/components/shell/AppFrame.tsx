@@ -87,7 +87,7 @@ function navFor(role: AppRole): Section[] {
     items: [
       { href: "/admin/work", label: "Work allotment", short: "Work", icon: ClipboardCheck },
       { href: "/admin/theka", label: "Theka work", short: "Theka", icon: Hammer },
-      ...(COMPANY.productionCost ? [{ href: "/admin/production-cost", label: "Production cost", short: "Cost", icon: Calculator }] : []),
+      ...(COMPANY.productionCost ? [{ href: "/admin/production-cost", label: "Daily Production", short: "Daily Prod.", icon: Calculator }] : []),
       ...(COMPANY.workManagement ? [{ href: "/admin/work-management", label: "Daily Production", short: "Daily Prod.", icon: Wrench }] : []),
     ],
   };
@@ -164,7 +164,7 @@ function navFor(role: AppRole): Section[] {
           items: [
             { href: "/supervisor", label: "Work allotment", short: "Work", icon: ClipboardCheck, exact: true },
             { href: "/supervisor/theka", label: "Theka work", short: "Theka", icon: Hammer },
-            ...(COMPANY.productionCost ? [{ href: "/supervisor/production-cost", label: "Production cost", short: "Cost", icon: Calculator }] : []),
+            ...(COMPANY.productionCost ? [{ href: "/supervisor/production-cost", label: "Daily Production", short: "Daily Prod.", icon: Calculator }] : []),
           ],
         },
         orders,

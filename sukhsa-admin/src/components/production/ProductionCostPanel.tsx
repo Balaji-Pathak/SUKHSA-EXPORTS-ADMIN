@@ -90,7 +90,7 @@ export function ProductionCostPanel({ month, basePath, entries, catalog, employe
     <div className="animate-rise space-y-6">
       <div className="mb-2 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">Production cost</h1>
+          <h1 className="text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">Daily Production</h1>
           <p className="mt-1 text-sm text-ink-soft">Stones made, their weight and the workers&apos; cost. Cost per kg = total cost ÷ total weight of all products.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -103,7 +103,7 @@ export function ProductionCostPanel({ month, basePath, entries, catalog, employe
       </div>
 
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <CostCard icon={IndianRupee} tone="brand" label="Production cost" value={fmtRupees(totalCost)} hint={`${num(totalHours)} hours of work`} />
+        <CostCard icon={IndianRupee} tone="brand" label="Total cost" value={fmtRupees(totalCost)} hint={`${num(totalHours)} hours of work`} />
         <CostCard icon={Scale} tone="sky" label="Produced" value={num(totalKg, 3)} unit="kg" hint={monthLabel(month)} />
         <CostCard icon={Factory} tone="accent" label="Average cost per kg" value={avg === null ? "—" : `₹${num(avg)}`} unit={avg === null ? undefined : "/kg"} hint={`${monthLabel(month)}${month === currentMonthIST() ? " till date" : ""}`} featured />
         <CostCard icon={ListChecks} tone="ink" label="Entries" value={String(shown.length)} hint={shown.length === 1 ? "production entry" : "production entries"} />
