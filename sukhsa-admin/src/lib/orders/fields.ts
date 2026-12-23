@@ -47,11 +47,24 @@ export const CHOICE_FIELDS: ChoiceField[] = [
  *   BT models also by Glass, e.g. "16BT 8MM GLASS 45MM".
  * Variant codes from the sheet: E = Economic, L = Light, H = Heavy, R = Regular.
  */
+/**
+ * Frame and Jugaad (14JT, 16JT): "open" models. Only Size and Variant are fixed: Plate, Shaft and every other
+ * specification are chosen in each order, and no belt is given (Belt is N/A). Named e.g. "14JT FRAME 42 INCH".
+ */
+export const OPEN_VARIANTS: { code: string; label: string }[] = [
+  { code: "F42", label: "Frame 42 inch" },
+  { code: "F48", label: "Frame 48 inch" },
+  { code: "J55", label: "Jugaad 55 inch" },
+  { code: "J65", label: "Jugaad 65 inch" },
+];
+export const isOpenVariant = (v?: string | null) => !!v && OPEN_VARIANTS.some((o) => o.code === v);
+
 export const VARIANTS: { code: string; label: string }[] = [
   { code: "E", label: "E · Economic" },
   { code: "L", label: "L · Light" },
   { code: "H", label: "H · Heavy" },
   { code: "R", label: "R · Regular" },
+  ...OPEN_VARIANTS,
 ];
 export const VARIANT_CODES = VARIANTS.map((v) => v.code);
 export const variantLabel = (code?: string | null) => (code ? (VARIANTS.find((v) => v.code === code)?.label ?? code) : "");
@@ -66,8 +79,9 @@ export const SINGLE_VALUE_SPECS: ModelSpecKey[] = ["belt"];
 export const EDITABLE_MODEL_SPECS: ModelSpecKey[] = ["belt"];
 /** JT models (14JT, 16JT, 18JT): the model's pulley is filled in, but any pulley can be chosen in the order (by staff or the vendor). */
 export const pulleyAnyInOrder = (size?: string | null) => !!size?.trim() && !isBT(size);
-/** One value per model: Belt always; Shaft for JT models (it is part of the model's name). */
-export const singleValueSpec = (k: ModelSpecKey, size?: string | null) => SINGLE_VALUE_SPECS.includes(k) || (k === "shaft" && !!size && !isBT(size));
+/** One value per model: Belt always; Shaft for JT models (it is part of the model's name), except Frame / Jugaad. */
+export const singleValueSpec = (k: ModelSpecKey, size?: string | null, variant?: string | null) =>
+  SINGLE_VALUE_SPECS.includes(k) || (k === "shaft" && !!size && !isBT(size) && !isOpenVariant(variant));
 /** Prefilled from the model but changeable in each order to any listed value. */
 export const editableInOrder = (k: ModelSpecKey, size?: string | null) => EDITABLE_MODEL_SPECS.includes(k) || (k === "pulley" && pulleyAnyInOrder(size));
 
@@ -77,6 +91,8 @@ export const editableInOrder = (k: ModelSpecKey, size?: string | null) => EDITAB
  *   "16BT" + "8 MM" + glass "45MM"        -> "16BT 8MM GLASS 45MM"  (BT: no shaft in the name)
  */
 export const modelCode = (size: string, plate: string, variant?: string | null, glass?: string | null, shaft?: string | null) => {
+  // Frame / Jugaad: no plate or shaft in the name ("14JT FRAME 42 INCH")
+  if (isOpenVariant(variant)) return `${size.trim()} ${OPEN_VARIANTS.find((o) => o.code === variant)!.label}`.toUpperCase();
   const name = [size.trim(), plate.replace(/\s+/g, ""), variant?.trim(), glass ? `GLASS ${glass.replace(/\s+/g, "")}` : ""].filter(Boolean).join(" ");
   return (shaft && !isBT(size) ? `${name} - ${shaft.replace(/\s+/g, "")}` : name).toUpperCase();
 };
@@ -96,9 +112,17 @@ export const BT_PATTA_PULLEYS = ['10" PATTA PULLEY', '12" PATTA PULLEY', '14" PA
 export const BT_VBELT_PULLEYS = ['10" 2 B', '10" 2 C', '12" 2 B', '12" 3 C'];
 export const btPulleys = (size?: string | null) => (["16BT", "18BT"].includes((size ?? "").trim().toUpperCase()) ? [...BT_PATTA_PULLEYS, ...BT_VBELT_PULLEYS] : BT_PATTA_PULLEYS);
 
-/** A field's options for a size: N/A only for BT. Pulley: the full list for every size (same as a fresh product). */
-export const optionsFor = (k: ChoiceKey, size?: string | null) =>
-  NA_FIELDS.includes(k) && !isBT(size) ? fieldOf(k).options.filter((o) => o !== NA) : fieldOf(k).options;
+/**
+ * A field's options for a size: N/A only for BT. Pulley: the full list for every size (same as a fresh product).
+ * Frame / Jugaad (with `variant`): Belt is only N/A (no belt is given).
+ */
+export const optionsFor = (k: ChoiceKey, size?: string | null, variant?: string | null) =>
+  k === "belt" && isOpenVariant(variant) ? [NA] : NA_FIELDS.includes(k) && !isBT(size) ? fieldOf(k).options.filter((o) => o !== NA) : fieldOf(k).options;
+/** N/A is allowed: Angle, Khuta and Belt on BT; Belt on Frame / Jugaad. */
+export const naAllowed = (k: ChoiceKey, size?: string | null, variant?: string | null) => isBT(size) || (k === "belt" && isOpenVariant(variant));
+/** A Frame / Jugaad model's specifications: every option (Belt: N/A only). */
+export const openSpecs = (size: string) =>
+  Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, k === "belt" ? [NA] : optionsFor(k, size).filter((o) => o !== NA)])) as Record<ModelSpecKey, string[]>;
 /** BT models don't save a pulley: it is picked in each order from the size's pulleys. */
 export const pulleyPerOrder = (size?: string | null) => isBT(size);
 

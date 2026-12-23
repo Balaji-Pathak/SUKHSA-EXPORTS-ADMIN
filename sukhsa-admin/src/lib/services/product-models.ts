@@ -4,7 +4,7 @@ import { z } from "zod";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, INDEXES, type ProductModel } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
-import { GLASS_OPTIONS, MODEL_SPEC_KEYS, NA, NA_FIELDS, SINGLE_VALUE_SPECS, codeOfModel, editableInOrder, isBT, pulleyPerOrder, VARIANT_CODES, fieldOf, type ModelSpecKey } from "@/lib/orders/fields";
+import { GLASS_OPTIONS, MODEL_SPEC_KEYS, NA, NA_FIELDS, SINGLE_VALUE_SPECS, codeOfModel, editableInOrder, isBT, isOpenVariant, naAllowed, pulleyPerOrder, VARIANT_CODES, fieldOf, type ModelSpecKey } from "@/lib/orders/fields";
 import { SHEET_MODELS } from "@/lib/orders/sheet-models";
 import { logChange } from "./audit";
 
@@ -19,7 +19,8 @@ const optionOf = (key: "size" | "plate" | ModelSpecKey, label: string) =>
 
 export const modelInput = z.object({
   size: optionOf("size", "size"),
-  plate: optionOf("plate", "plate"),
+  /** "" for Frame / Jugaad (plate chosen in each order) */
+  plate: z.string().trim(),
   variant: z.string().trim().refine((v) => v === "" || VARIANT_CODES.includes(v), "Choose a listed variant").default(""),
   specs: z.object(
     Object.fromEntries(
@@ -36,6 +37,9 @@ export const modelInput = z.object({
   /** BT models only: 40MM / 60MM */
   glass: z.string().trim().nullable().optional(),
 }).superRefine((m, ctx) => {
+  const open = !isBT(m.size) && isOpenVariant(m.variant);
+  if (open ? m.plate !== "" : !fieldOf("plate").options.includes(m.plate)) ctx.addIssue({ code: "custom", path: ["plate"], message: open ? "Frame / Jugaad models have no fixed plate" : "Choose one of the listed plate options" });
+  if (open && (m.specs.belt.length !== 1 || m.specs.belt[0] !== NA)) ctx.addIssue({ code: "custom", path: ["specs", "belt"], message: "No belt is given with Frame / Jugaad (Belt is N/A)" });
   if (isBT(m.size) && !GLASS_OPTIONS.includes(m.glass ?? "")) ctx.addIssue({ code: "custom", path: ["glass"], message: `Choose glass (${GLASS_OPTIONS.join(" or ")})` });
   if (!isBT(m.size) && m.glass) ctx.addIssue({ code: "custom", path: ["glass"], message: "Glass is only for BT sizes" });
   for (const k of MODEL_SPEC_KEYS) {
@@ -44,8 +48,8 @@ export const modelInput = z.object({
     if (!perOrder && !m.specs[k].length) ctx.addIssue({ code: "custom", path: ["specs", k], message: `Choose at least one ${fieldOf(k).label.toLowerCase()}` });
   }
   // JT models have one fixed shaft: it is part of the model's name ("14JT 3MM E - 30MM")
-  if (!isBT(m.size) && m.specs.shaft.length > 1) ctx.addIssue({ code: "custom", path: ["specs", "shaft"], message: "A JT model has one shaft (it is part of the model's name)" });
-  for (const k of NA_FIELDS as ModelSpecKey[]) if (!isBT(m.size) && m.specs[k].includes(NA)) ctx.addIssue({ code: "custom", path: ["specs", k], message: "N/A is only for BT sizes" });
+  if (!isBT(m.size) && !open && m.specs.shaft.length > 1) ctx.addIssue({ code: "custom", path: ["specs", "shaft"], message: "A JT model has one shaft (it is part of the model's name)" });
+  for (const k of NA_FIELDS as ModelSpecKey[]) if (!naAllowed(k, m.size, m.variant) && m.specs[k].includes(NA)) ctx.addIssue({ code: "custom", path: ["specs", k], message: "N/A is only for BT sizes" });
 });
 export type ModelInput = z.infer<typeof modelInput>;
 
@@ -167,7 +171,7 @@ export async function checkAgainstModel(i: number, item: Record<string, unknown>
   if (!m) throw new ApiError(400, `Product ${i + 1}: the chosen model no longer exists. Choose another or fill it in yourself.`, [{ field: `items.${i}.modelId`, message: "Model not found" }]);
   const wrong: { field: string; message: string }[] = [];
   if (item.size !== m.size) wrong.push({ field: `items.${i}.size`, message: `Model ${m.code} is size ${m.size}` });
-  if (item.plate !== m.plate) wrong.push({ field: `items.${i}.plate`, message: `Model ${m.code} has plate ${m.plate}` });
+  if (m.plate && item.plate !== m.plate) wrong.push({ field: `items.${i}.plate`, message: `Model ${m.code} has plate ${m.plate}` });
   if ((item.glass || "") !== (m.glass || "")) wrong.push({ field: `items.${i}.glass`, message: `Model ${m.code} has glass ${m.glass || "none"}` });
   if ((item.variant ?? "") !== m.variant) wrong.push({ field: `items.${i}.variant`, message: `Model ${m.code} is variant ${m.variant || "none"}` });
   // BT (chakki) models: Size, Plate and Glass come from the model; every other specification is chosen in the
@@ -176,6 +180,8 @@ export async function checkAgainstModel(i: number, item: Record<string, unknown>
     if (wrong.length) throw new ApiError(400, `Product ${i + 1} doesn't match model ${m.code}`, wrong);
     return m.code;
   }
+  // Frame / Jugaad: no belt is given
+  if (isOpenVariant(m.variant) && item.belt !== NA) wrong.push({ field: `items.${i}.belt`, message: `No belt is given with ${m.code}` });
   // Belt and pulley (JT models) come from the model but the customer may change them (any listed value is accepted).
   for (const k of MODEL_SPEC_KEYS)
     if (!editableInOrder(k, m.size) && !(k === "pulley" && pulleyPerOrder(m.size)) && !m.specs[k].includes(String(item[k]))) wrong.push({ field: `items.${i}.${k}`, message: `For ${m.code}: ${m.specs[k].join(" or ")}` });

@@ -6,7 +6,7 @@ import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, INDEXES, type Order, type OrderItem, type OrderPerson, type User } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { DATE_RE, todayIST } from "@/lib/dates";
-import { CHOICE_FIELDS, GLASS_OPTIONS, MAX_PRODUCTS, MAX_SPARES, NA, NA_FIELDS, QTY_MAX, SPARE_OTHER, SPARE_PARTS, VARIANT_CODES, isBT, sparesText, type ChoiceKey } from "@/lib/orders/fields";
+import { CHOICE_FIELDS, GLASS_OPTIONS, MAX_PRODUCTS, MAX_SPARES, NA, NA_FIELDS, QTY_MAX, SPARE_OTHER, SPARE_PARTS, VARIANT_CODES, isBT, isOpenVariant, naAllowed, sparesText, type ChoiceKey } from "@/lib/orders/fields";
 import { logChange } from "./audit";
 import { checkAgainstModel } from "./product-models";
 import { notifyRoles, notifyUser } from "./notifications";
@@ -67,7 +67,9 @@ export const productInput = z.object({
   // BT products need Glass (40MM / 60MM); others have none. "N/A" (Angle, Khuta, Belt) is only for BT.
   if (isBT(p.size) && !GLASS_OPTIONS.includes(p.glass ?? "")) ctx.addIssue({ code: "custom", path: ["glass"], message: `Choose glass (${GLASS_OPTIONS.join(" or ")})` });
   if (!isBT(p.size) && p.glass) ctx.addIssue({ code: "custom", path: ["glass"], message: "Glass is only for BT sizes" });
-  for (const k of NA_FIELDS) if (!isBT(p.size) && p[k] === NA) ctx.addIssue({ code: "custom", path: [k], message: "N/A is only for BT sizes" });
+  for (const k of NA_FIELDS) if (!naAllowed(k, p.size, p.variant) && p[k] === NA) ctx.addIssue({ code: "custom", path: [k], message: "N/A is only for BT sizes" });
+  // Frame / Jugaad: no belt is given
+  if (!isBT(p.size) && isOpenVariant(p.variant) && p.belt !== NA) ctx.addIssue({ code: "custom", path: ["belt"], message: "No belt is given with Frame / Jugaad" });
 });
 
 /** Sukhsa's machine order (models, specs, spares). */

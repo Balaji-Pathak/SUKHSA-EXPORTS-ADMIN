@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Boxes, Search, X } from "lucide-react";
 import { auth } from "@/auth";
 import { listModels } from "@/lib/services/product-models";
-import { MODEL_SPEC_KEYS, fieldOf, variantLabel } from "@/lib/orders/fields";
+import { MODEL_SPEC_KEYS, fieldOf, isOpenVariant, variantLabel } from "@/lib/orders/fields";
 import type { ProductModel } from "@/lib/schema";
 import { Badge, Card, EmptyState, field } from "@/components/ui/ui";
 import { DeleteModelButton, ModelEditorButton } from "@/components/orders/ModelEditor";
@@ -66,7 +66,7 @@ export default async function ProductModelsPage({ searchParams }: { searchParams
                     <div className="min-w-0">
                       <div className="text-lg font-extrabold tracking-tight text-ink">{m.code}</div>
                       <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-faint">
-                        <span>Size {m.size}</span>·<span>Plate {m.plate}</span>
+                        <span>Size {m.size}</span>·<span>Plate {m.plate || "in each order"}</span>
                         {m.variant && <Badge tone="blue">{variantLabel(m.variant)}</Badge>}
                         {m.glass && <><span>·</span><span>Glass {m.glass}</span></>}
                       </div>
@@ -83,7 +83,7 @@ export default async function ProductModelsPage({ searchParams }: { searchParams
                       <div key={k} className="min-w-0">
                         <dt className="text-xs text-ink-faint">{fieldOf(k).label}</dt>
                         <dd className="text-sm font-semibold text-ink">
-                          {m.specs[k].length === 0 ? <span className="font-normal text-ink-faint">Chosen in each order</span> : m.specs[k].length === 1 ? m.specs[k][0] : <span className="text-brand">{m.specs[k].join(" / ")}</span>}
+                          {m.specs[k].length === 0 || (isOpenVariant(m.variant) && k !== "belt") ? <span className="font-normal text-ink-faint">{m.specs[k].length ? "Any · chosen in each order" : "Chosen in each order"}</span> : m.specs[k].length === 1 ? m.specs[k][0] : <span className="text-brand">{m.specs[k].join(" / ")}</span>}
                         </dd>
                       </div>
                     ))}

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { BookmarkPlus, Boxes, CheckCircle2, Copy, Lock, PackagePlus, PencilRuler, Plus, Save, Send, Trash2 } from "lucide-react";
 import { btn, field } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
-import { CHOICE_FIELDS, GLASS_OPTIONS, NA, NA_FIELDS, codeOfModel, editableInOrder, isBT, optionsFor, pulleyPerOrder, MAX_PRODUCTS, MODEL_SPEC_KEYS, QTY_MAX, VARIANTS, ddmmyyyy, fieldOf, variantLabel, type ChoiceKey } from "@/lib/orders/fields";
+import { CHOICE_FIELDS, GLASS_OPTIONS, NA, NA_FIELDS, codeOfModel, editableInOrder, isBT, isOpenVariant, optionsFor, pulleyPerOrder, MAX_PRODUCTS, MODEL_SPEC_KEYS, QTY_MAX, VARIANTS, ddmmyyyy, fieldOf, variantLabel, type ChoiceKey } from "@/lib/orders/fields";
 import { todayIST } from "@/lib/dates";
 import { cameFromApp } from "@/lib/client/nav-history";
 import { SparesPicker } from "./SparesPicker";
@@ -87,7 +87,7 @@ function withModel(p: Draft, models: ModelOption[]): Draft {
   if (!p.savedModelCode) return p;
   const m = models.find((x) => x.code === p.savedModelCode) ?? models.find((x) => x.code === codeOfModel({ ...p, shaft: p.shaft }));
   if (!m) return p;
-  if (m.size !== p.size || m.plate !== p.plate || (m.variant || "") !== (p.variant || "") || (m.glass || "") !== (isBT(p.size) ? p.glass || "" : "")) return p;
+  if (m.size !== p.size || (m.plate && m.plate !== p.plate) || (m.variant || "") !== (p.variant || "") || (m.glass || "") !== (isBT(p.size) ? p.glass || "" : "")) return p;
   if (!isBT(m.size) && !MODEL_SPEC_KEYS.every((k) => editableInOrder(k, m.size) || m.specs[k].includes(p[k]))) return p;
   return { ...p, mode: "model", modelId: m.id };
 }
@@ -287,6 +287,11 @@ export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: Ord
       list.map((p, j) => {
         if (j !== i) return p;
         const next = { ...p, [k]: v };
+        // Frame / Jugaad: no belt is given
+        if (k === "variant" && !isBT(next.size)) {
+          if (isOpenVariant(v)) next.belt = NA;
+          else if (next.belt === NA) next.belt = "";
+        }
         if (k === "size") {
           if (isBT(v)) {
             // BT: no Angle, Khuta or Belt (N/A) and no variant
@@ -295,7 +300,7 @@ export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: Ord
           } else {
             // Glass and "N/A" belong to BT sizes only
             next.glass = "";
-            for (const f of NA_FIELDS) if (next[f] === NA) next[f] = "";
+            for (const f of NA_FIELDS) if (next[f] === NA && !(f === "belt" && isOpenVariant(next.variant))) next[f] = "";
           }
           if (next.pulley && !optionsFor("pulley", v).includes(next.pulley)) next.pulley = "";
         }
@@ -578,7 +583,11 @@ export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: Ord
                   <>
                     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                       <Fixed label="Size" value={m.size} error={err(`items.${i}.size`)} />
-                      <Fixed label="Plate" value={m.plate} error={err(`items.${i}.plate`)} />
+                      {m.plate ? (
+                        <Fixed label="Plate" value={m.plate} error={err(`items.${i}.plate`)} />
+                      ) : (
+                        <Choice key={`plate-${p.key}-${m.id}`} id={`p${p.key}-plate`} label="Plate" options={fieldOf("plate").options} value={p.plate} onChange={(v) => setItem(i, "plate", v)} error={err(`items.${i}.plate`)} />
+                      )}
                       {m.variant && <Fixed label="Variant" value={variantLabel(m.variant)} error={err(`items.${i}.variant`)} />}
                       {m.glass && <Fixed label="Glass" value={m.glass} error={err(`items.${i}.glass`)} />}
                     </div>
@@ -599,14 +608,17 @@ export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: Ord
                               hint={m.specs[k].length ? `Model: ${m.specs[k].join(" / ")}` : undefined}
                             />
                           ))
-                        ) : MODEL_SPEC_KEYS.filter((k) => !(m.specs[k].length === 1 && m.specs[k][0] === NA)).map((k) =>
-                          editableInOrder(k, m.size) ? (
+                        ) : MODEL_SPEC_KEYS.filter((k) => !(m.specs[k].length === 1 && m.specs[k][0] === NA) || (k === "belt" && isOpenVariant(m.variant))).map((k) =>
+                          k === "belt" && isOpenVariant(m.variant) ? (
+                            // Frame / Jugaad: no belt is given
+                            <Fixed key={k} label="Belt" value="N/A · no belt" error={err(`items.${i}.belt`)} />
+                          ) : editableInOrder(k, m.size) ? (
                             // Belt and pulley (JT models): the model's value is filled in, but any listed value can be chosen
-                            <Choice key={`${p.key}-${m.id}-${k}`} id={`p${p.key}-${k}`} label={fieldOf(k).label} options={optionsFor(k, m.size)} value={p[k]} onChange={(v) => setItem(i, k, v)} error={err(`items.${i}.${k}`)} hint={`Model: ${m.specs[k].join(" / ")} · ${k === "pulley" ? "any pulley can be chosen" : "can be changed"}`} />
+                            <Choice key={`${p.key}-${m.id}-${k}`} id={`p${p.key}-${k}`} label={fieldOf(k).label} options={optionsFor(k, m.size)} value={p[k]} onChange={(v) => setItem(i, k, v)} error={err(`items.${i}.${k}`)} hint={isOpenVariant(m.variant) ? "Choose for this order" : `Model: ${m.specs[k].join(" / ")} · ${k === "pulley" ? "any pulley can be chosen" : "can be changed"}`} />
                           ) : m.specs[k].length === 1 ? (
                             <Fixed key={k} label={fieldOf(k).label} value={m.specs[k][0]} error={err(`items.${i}.${k}`)} />
                           ) : (
-                            <Choice key={`${p.key}-${m.id}-${k}`} id={`p${p.key}-${k}`} label={fieldOf(k).label} options={m.specs[k]} value={p[k]} onChange={(v) => setItem(i, k, v)} error={err(`items.${i}.${k}`)} hint={`${m.specs[k].length} options for this model`} />
+                            <Choice key={`${p.key}-${m.id}-${k}`} id={`p${p.key}-${k}`} label={fieldOf(k).label} options={m.specs[k]} value={p[k]} onChange={(v) => setItem(i, k, v)} error={err(`items.${i}.${k}`)} hint={isOpenVariant(m.variant) ? "Choose for this order" : `${m.specs[k].length} options for this model`} />
                           ),
                         )}
                       </div>
@@ -650,7 +662,7 @@ export function OrderForm({ mode, edit }: { mode: "public" | "panel"; edit?: Ord
                 )}
                 {perItem}
                 {MODEL_SPEC_KEYS.map((k) => (
-                  <Choice key={`${k}-${p.key}-${isBT(p.size) ? "bt" : "jt"}`} id={`p${p.key}-${k}`} label={fieldOf(k).label} options={optionsFor(k, p.size)} value={p[k]} onChange={(v) => setItem(i, k, v)} error={err(`items.${i}.${k}`)} />
+                  <Choice key={`${k}-${p.key}-${isBT(p.size) ? "bt" : "jt"}`} id={`p${p.key}-${k}`} label={fieldOf(k).label} options={optionsFor(k, p.size, p.variant)} value={p[k]} onChange={(v) => setItem(i, k, v)} error={err(`items.${i}.${k}`)} hint={k === "belt" && isOpenVariant(p.variant) ? "No belt with Frame / Jugaad" : undefined} />
                 ))}
                 {dateAndNote}
                 {sparesBlock}
