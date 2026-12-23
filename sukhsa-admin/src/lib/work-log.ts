@@ -43,7 +43,7 @@ export const hasOption = (part: string) => !NO_OPTION_WORK.includes(part);
 /** Spares "Other": the part is typed in and only the hours are recorded (no category, size or quantity). */
 export const HOURS_ONLY_WORK = ["Other"];
 /** Most characters for a typed spare part ("Other"). */
-export const SPARE_TEXT_MAX = 300;
+export const SPARE_TEXT_MAX = 1000;
 /** This row has no quantity (saved as 0): only hours. */
 export const noQty = (d: Department, operation: string) => d === "spares" && HOURS_ONLY_WORK.includes(operation);
 /** This row has no category or size. */

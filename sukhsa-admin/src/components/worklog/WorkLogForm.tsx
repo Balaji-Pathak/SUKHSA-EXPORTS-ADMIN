@@ -937,7 +937,7 @@ function GrowText({ value, onChange, maxLength, placeholder, label }: { value: s
     t.style.height = "auto";
     t.style.height = `${t.scrollHeight + 2}px`;
   }, [value]);
-  const near = value.length > maxLength - 40;
+  const near = value.length > maxLength - 100;
   return (
     <>
       <textarea
