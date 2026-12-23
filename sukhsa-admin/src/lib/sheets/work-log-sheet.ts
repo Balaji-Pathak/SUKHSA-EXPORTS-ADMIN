@@ -39,12 +39,22 @@ export const WORK_COLUMNS: Column[] = [
   { header: "Category", kind: "text", width: 10 },
   { header: "Size", kind: "text", width: 8 },
   { header: "Quantity", kind: "qty", width: 10 },
-  { header: "Hours", kind: "hours", width: 8 },
+  { header: "Hours", kind: "hm", width: 8 },
   { header: "Cost (₹)", kind: "rupees", width: 11 },
   { header: "Total cost (₹)", kind: "rupees", width: 13 },
   { header: "Cost per piece (₹)", kind: "money", width: 15 },
   { header: "Note", kind: "text", width: 24 },
 ];
+
+/**
+ * Hours from a sheet cell: a number (4.25), text ("4:15", "4h 15m") or a time cell. Excel gives a time cell as a Date
+ * counted from 30 Dec 1899 (4:15 = 4.25 hours); a downloaded sheet's Hours are time cells.
+ */
+export function sheetHours(v: unknown): number | null {
+  if (v instanceof Date) return Math.round(((v.getTime() - Date.UTC(1899, 11, 30)) / 3_600_000) * 100) / 100;
+  if (typeof v === "number") return v;
+  return parseHours(text(v as never));
+}
 
 const nameKey = (s: string) => s.replace(/\s+/g, " ").trim().toUpperCase();
 
@@ -87,13 +97,14 @@ export async function workLogWorkbook(month: string | null, template = false): P
     ? [
         `${COMPANY.name} · WORK MANAGEMENT (template)`,
         "One row per work. Rows of one entry share the Entry number; Date and Department on its first row. Department: Welding, Colour, Fitting or Spares. Work type: Normal or Theka.",
-        "Welding / Fitting: Operation · Colour: the colour in Operation · Spares: the spare part in Operation and its choice in Option. Colour and Fitting also need the Chakki part. Category JT or BT, Size e.g. 16. Role: Worker (or empty), or Assistant on the row under the worker they helped: only Employee name and Hours are needed.",
+        "Welding / Fitting: Operation · Colour: the colour in Operation · Spares: the spare part in Operation and its choice in Option. Colour and Fitting also need the Chakki part. Category JT, BT, VT or RT, Size e.g. 16 (Colour also Export). Hours: 4:15 or 4.25 (4 hours 15 minutes). Role: Worker (or empty), or Assistant on the row under the worker they helped: only Employee name and Hours are needed.",
       ]
-    : [`${COMPANY.name} · WORK MANAGEMENT ${monthLabel(month!).toUpperCase()}`, "One row per work; assistants on the rows under it (Role: Assistant) · Cost = hours × hourly rate, rounded off · Total cost = worker + assistants · Cost per piece = Total cost ÷ Quantity", `${entries.length} entries`];
+    : [`${COMPANY.name} · WORK MANAGEMENT ${monthLabel(month!).toUpperCase()}`, "One row per work; assistants on the rows under it (Role: Assistant) · Hours as hours:minutes (4:15 = 4 h 15 m) · Cost = hours × hourly rate, rounded off · Total cost = worker + assistants · Cost per piece = Total cost ÷ Quantity", `${entries.length} entries`];
   const tab: SheetTab = {
     name: template ? "Daily Production" : `Work ${month}`,
     title,
-    columns: WORK_COLUMNS,
+    // The template keeps plain hours (4.25 or 4:15 both import); filled sheets show hours:minutes
+    columns: template ? WORK_COLUMNS.map((c) => (c.kind === "hm" ? { ...c, kind: "hours" as const } : c)) : WORK_COLUMNS,
     rows,
     footer: entries.length ? [{ cells: ["", "TOTAL", "", "", "", "", "", "", "", "", "", qty, hours, cost, cost, perPiece(cost, qty), ""], style: "total" }] : [],
   };
@@ -162,9 +173,9 @@ export async function employeeWorkLogWorkbook(month: string, employeeId: string)
       { header: "Department", kind: "text", width: 14 },
       { header: "Work done", kind: "text", width: 60 },
       { header: "Quantity", kind: "qty", width: 10 },
-      { header: "Normal hours", kind: "hours", width: 12 },
-      { header: "Theka hours", kind: "hours", width: 12 },
-      { header: "Total hours", kind: "hours", width: 12 },
+      { header: "Normal hours", kind: "hm", width: 12 },
+      { header: "Theka hours", kind: "hm", width: 12 },
+      { header: "Total hours", kind: "hm", width: 12 },
       { header: "Cost (₹)", kind: "rupees", width: 11 },
       { header: "Cost per piece (₹)", kind: "money", width: 15 },
     ],
@@ -185,7 +196,7 @@ export async function employeeWorkLogWorkbook(month: string, employeeId: string)
       { header: "Chakki part", kind: "text", width: 12 },
       { header: "Size", kind: "text", width: 10 },
       { header: "Quantity", kind: "qty", width: 10 },
-      { header: "Hours", kind: "hours", width: 8 },
+      { header: "Hours", kind: "hm", width: 8 },
       { header: "Cost (₹)", kind: "rupees", width: 11 },
       { header: "Cost per piece (₹)", kind: "money", width: 15 },
     ],
@@ -225,11 +236,11 @@ function employeesTab(entries: WorkLog[], month: string): SheetTab {
       { header: "Employee code", kind: "text", width: 13 },
       { header: "Employee name", kind: "text", width: 26 },
       { header: "Days worked", kind: "int", width: 11 },
-      ...DEPARTMENTS.map((d): Column => ({ header: `${DEPT_LABEL[d]} hours`, kind: "hours", width: 12 })),
-      { header: "Normal hours", kind: "hours", width: 12 },
-      { header: "Theka hours", kind: "hours", width: 12 },
-      { header: "Total hours", kind: "hours", width: 12 },
-      { header: "As assistant (hours)", kind: "hours", width: 17 },
+      ...DEPARTMENTS.map((d): Column => ({ header: `${DEPT_LABEL[d]} hours`, kind: "hm", width: 12 })),
+      { header: "Normal hours", kind: "hm", width: 12 },
+      { header: "Theka hours", kind: "hm", width: 12 },
+      { header: "Total hours", kind: "hm", width: 12 },
+      { header: "As assistant (hours)", kind: "hm", width: 17 },
       { header: "Quantity", kind: "qty", width: 10 },
       { header: "Total cost (₹)", kind: "rupees", width: 14 },
     ],
@@ -376,7 +387,7 @@ async function plan(buf: Buffer, file: string) {
       const named = !found && plain ? (byName.get(nameKey(plain)) ?? byName.get(nameKey(l.name))) : undefined;
       const p = found ?? (named?.length === 1 ? named[0] : named ? undefined : people.find((x) => x._id === oldName.get(nameKey(plain))));
       const quantity = toNum(l.quantity);
-      const hours = typeof l.hours === "number" ? l.hours : parseHours(text(l.hours as never)); // 4.25 or 4:15
+      const hours = sheetHours(l.hours); // 4.25, 4:15 or an Excel time cell
       const at = `Row ${l.row}: `;
       const notFound = `${at}employee "${l.name || l.code}" not found${named && named.length > 1 ? ` (two employees have this name: write the code after it, e.g. ${plain} (${named[0]!.empCode}))` : ""}`;
       if (isAssistant(l.role)) {

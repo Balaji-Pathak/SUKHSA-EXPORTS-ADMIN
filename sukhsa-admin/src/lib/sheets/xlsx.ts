@@ -1,6 +1,6 @@
 import "server-only";
 import ExcelJS from "exceljs";
-import type { ColKind, Workbook } from "./layout";
+import { sheetValue, type ColKind, type Workbook } from "./layout";
 import { COMPANY } from "@/lib/company";
 
 const BRAND = "FF0F6B5C";
@@ -12,6 +12,7 @@ const NUM_FMT: Record<ColKind, string | undefined> = {
   text: undefined,
   int: "0",
   hours: "0.00",
+  hm: "[h]:mm",
   money: '"₹"#,##0.00;-"₹"#,##0.00',
   rupees: '"₹"#,##0;-"₹"#,##0',
   rate: '"₹"#,##0.00',
@@ -54,11 +55,11 @@ export async function workbookToXlsx(wb: Workbook): Promise<Buffer> {
     ws.views = [{ state: "frozen", ySplit: header.number, xSplit: 0 }];
 
     // Body
-    for (const r of tab.rows) ws.addRow(r.map((v) => (v === null ? "" : v)));
+    for (const r of tab.rows) ws.addRow(r.map((v, i) => (v === null ? "" : sheetValue(tab.columns[i]?.kind, v))));
 
     // Totals
     for (const f of tab.footer) {
-      const row = ws.addRow(f.cells.map((v) => (v === null ? "" : v)));
+      const row = ws.addRow(f.cells.map((v, i) => (v === null ? "" : sheetValue(tab.columns[i]?.kind, v))));
       const fill = f.style === "net" ? BRAND_SOFT : f.style === "less" ? RED_SOFT : ACCENT_SOFT;
       row.eachCell({ includeEmpty: true }, (cell, col) => {
         if (col > ncol) return;

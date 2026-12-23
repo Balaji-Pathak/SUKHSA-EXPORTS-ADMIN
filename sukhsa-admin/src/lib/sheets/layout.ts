@@ -22,7 +22,10 @@ import { COMPANY } from "@/lib/company";
 
 export type Cell = string | number | null;
 /** qty = a plain number (stock, weight): no ₹, decimals only when there are some */
-export type ColKind = "text" | "int" | "hours" | "money" | "rupees" | "rate" | "qty";
+/** hm = hours shown as hours:minutes (4.25 -> 4:15); the cell holds a time, so sums stay right */
+export type ColKind = "text" | "int" | "hours" | "hm" | "money" | "rupees" | "rate" | "qty";
+/** The value written in a cell: an "hm" column turns hours (4.25) into a time of day-fraction, to whole minutes. */
+export const sheetValue = (kind: ColKind | undefined, v: Cell): Cell => (kind === "hm" && typeof v === "number" ? Math.round(v * 60) / 1440 : v);
 export interface Column {
   header: string;
   kind: ColKind;

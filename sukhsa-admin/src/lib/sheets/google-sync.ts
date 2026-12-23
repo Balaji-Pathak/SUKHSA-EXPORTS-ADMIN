@@ -8,7 +8,7 @@ import { logChange } from "@/lib/services/audit";
 import { productionCostWorkbook } from "./production-cost-sheet";
 import { workLogWorkbook } from "./work-log-sheet";
 import { thekaWorkbook } from "./theka-sheet";
-import { individualWorkbook, megaWorkbook, monthAttendanceWorkbook, netPayrollWorkbook, payrollMonthWorkbook, type ColKind, type SheetTab, type Workbook } from "./layout";
+import { individualWorkbook, megaWorkbook, monthAttendanceWorkbook, netPayrollWorkbook, payrollMonthWorkbook, sheetValue, type ColKind, type SheetTab, type Workbook } from "./layout";
 import { monthLabel } from "@/lib/dates";
 import { applyParsed, parseGrids, previewParsed, type Grid } from "./import";
 import { saveBasics, type BasicsItem } from "@/lib/services/employees";
@@ -48,6 +48,7 @@ const FORMAT: Record<ColKind, { type: string; pattern: string } | null> = {
   text: null,
   int: { type: "NUMBER", pattern: "0" },
   hours: { type: "NUMBER", pattern: "0.00" },
+  hm: { type: "TIME", pattern: "[h]:mm" },
   money: { type: "CURRENCY", pattern: '"₹"#,##0.00;-"₹"#,##0.00' },
   rupees: { type: "CURRENCY", pattern: '"₹"#,##0;-"₹"#,##0' },
   rate: { type: "CURRENCY", pattern: '"₹"#,##0.00' },
@@ -56,7 +57,7 @@ const FORMAT: Record<ColKind, { type: string; pattern: string } | null> = {
 
 /** Rows exactly as they appear in the sheet: title lines, a blank row, header, body, totals. */
 function tabValues(tab: SheetTab): (string | number)[][] {
-  const clean = (r: (string | number | null)[]) => r.map((v) => (v === null || v === undefined ? "" : v));
+  const clean = (r: (string | number | null)[]) => r.map((v, i) => (v === null || v === undefined ? "" : (sheetValue(tab.columns[i]?.kind, v) as string | number)));
   return [...tab.title.map((t) => [t]), [], tab.columns.map((c) => c.header), ...tab.rows.map(clean), ...tab.footer.map((f) => clean(f.cells))];
 }
 

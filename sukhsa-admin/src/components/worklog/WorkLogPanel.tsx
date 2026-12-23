@@ -37,6 +37,7 @@ import { currentMonthIST, dayLabel, monthLabel } from "@/lib/dates";
 import {
   DEPARTMENTS,
   DEPT_LABEL,
+  hoursLabel,
   perPiece,
   r2,
   type Department,
@@ -177,7 +178,7 @@ const HelperLines = ({ r }: { r: WRow }) =>
     <span className="mt-0.5 block text-[11px] text-ink-faint">
       {r.helpers.map((h) => (
         <span key={h.employeeId} className="mr-2 inline-block">
-          + <span className="font-semibold text-ink-soft">{h.name}</span> (assistant) {h.hours.toLocaleString("en-IN", { maximumFractionDigits: 2 })}h · ₹{h.cost.toLocaleString("en-IN")}
+          + <span className="font-semibold text-ink-soft">{h.name}</span> (assistant) {hoursLabel(h.hours)} · ₹{h.cost.toLocaleString("en-IN")}
         </span>
       ))}
     </span>
@@ -277,9 +278,9 @@ export function WorkLogPanel({
           icon={Clock}
           tone="brand"
           label="Hours worked"
-          value={num(totalHours)}
+          value={hoursLabel(totalHours)}
           unit="h"
-          hint={people ? `${num(r2(totalHours / people))}h per employee` : "—"}
+          hint={people ? `${hoursLabel(totalHours / people)} per employee` : "—"}
         />
         <StatTile
           icon={Users}
@@ -403,7 +404,7 @@ export function WorkLogPanel({
                         </Badge>
                       </div>
                       <div className="text-right text-xs tabular-nums text-ink-soft">
-                        Qty {num(s.qty)} · {num(s.hours)}h ·{" "}
+                        Qty {num(s.qty)} · {hoursLabel(s.hours)} ·{" "}
                         <b className="text-ink">{rupees(s.cost)}</b>
                         {pcText(s.cost, s.qty) && <span className="block text-brand">{pcText(s.cost, s.qty)}</span>}
                       </div>
@@ -420,7 +421,7 @@ export function WorkLogPanel({
                             <HelperLines r={r} />
                           </span>
                           <span className="shrink-0 text-right tabular-nums text-ink-soft">
-                            Qty {num(r.quantity)} · {num(rowHours(r))}h ·{" "}
+                            Qty {num(r.quantity)} · {hoursLabel(rowHours(r))} ·{" "}
                             {rupees(rowTotal(r))}
                             {pcText(rowTotal(r), r.quantity) && <span className="block font-semibold text-brand">{pcText(rowTotal(r), r.quantity)}</span>}
                           </span>
@@ -511,7 +512,7 @@ export function WorkLogPanel({
                                 className="mt-0.5 block text-xs text-ink-faint"
                                 title="Assistant: hours and cost are included in this line"
                               >
-                                + {h.name} · {num(h.hours)}h · {rupees(h.cost)}
+                                + {h.name} · {hoursLabel(h.hours)} · {rupees(h.cost)}
                               </span>
                             ))}
                           </td>
@@ -526,7 +527,7 @@ export function WorkLogPanel({
                           </td>
                           <td className={`${n} text-ink`}>{num(r.quantity)}</td>
                           <td className={`${n} text-ink`}>
-                            {num(rowHours(r))}h
+                            {hoursLabel(rowHours(r))}
                           </td>
                           <td className={`${n} font-semibold text-ink`}>
                             {rupees(rowTotal(r))}
@@ -562,7 +563,7 @@ export function WorkLogPanel({
                             Total
                           </td>
                           <td className={n}>{num(s.qty)}</td>
-                          <td className={n}>{num(s.hours)}h</td>
+                          <td className={n}>{hoursLabel(s.hours)}</td>
                           <td className={n}>{rupees(s.cost)}</td>
                           <td className={`${n} text-brand`}>
                             {pc(s.cost, s.qty)}
@@ -583,7 +584,7 @@ export function WorkLogPanel({
                       <b>{num(totalQty)}</b>
                     </td>
                     <td className={table.num}>
-                      <b>{num(totalHours)}h</b>
+                      <b>{hoursLabel(totalHours)}</b>
                     </td>
                     <td className={table.num}>
                       <b>{rupees(totalCost)}</b>
