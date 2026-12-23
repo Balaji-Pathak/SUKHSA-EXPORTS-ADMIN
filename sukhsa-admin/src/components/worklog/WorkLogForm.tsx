@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useMemo, useState, useTransition } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Copy, CornerDownRight, Plus, UserPlus, X } from "lucide-react";
 import { FormError } from "@/components/ui/Modal";
@@ -24,6 +24,7 @@ import {
   noQty,
   noSize,
   parseHours,
+  SPARE_TEXT_MAX,
   hoursLabel,
   rowCost,
   r2,
@@ -462,7 +463,7 @@ export function WorkLogForm({
                   <th className="w-10 px-3 py-2.5">#</th>
                   <th className="min-w-56 px-2 py-2.5">Employee</th>
                   <th className="min-w-40 px-2 py-2.5">{OP_LABEL[dept]}</th>
-                  {spares && <th className="min-w-40 px-2 py-2.5">Option</th>}
+                  {spares && <th className="min-w-56 px-2 py-2.5">Option</th>}
                   {chakki && (
                     <th className="min-w-32 px-2 py-2.5">Chakki part</th>
                   )}
@@ -542,15 +543,12 @@ export function WorkLogForm({
                           {r.operation && !hasOption(r.operation) ? (
                             <span className="block px-2 py-2 text-xs text-ink-faint">No option</span>
                           ) : r.operation && !opts.length ? (
-                            <input
+                            <GrowText
                               value={r.spareItem}
-                              onChange={(e) =>
-                                setRow(r.key, { spareItem: e.target.value })
-                              }
-                              maxLength={60}
-                              placeholder="Type the part"
-                              className={cell}
-                              aria-label={`Spare of row ${i + 1}`}
+                              onChange={(spareItem) => setRow(r.key, { spareItem })}
+                              maxLength={SPARE_TEXT_MAX}
+                              placeholder="Type the part / work"
+                              label={`Spare of row ${i + 1}`}
                             />
                           ) : (
                             <select
@@ -927,5 +925,33 @@ function HoursInput({ value, onChange, label }: { value: string; onChange: (v: s
       <input inputMode="numeric" value={m} onChange={(e) => set(h, e.target.value)} onFocus={(e) => e.target.select()} placeholder="0" className={box} aria-label={`Minutes of ${label}`} title="Minutes (0 to 59)" />
       <span className="text-xs text-ink-faint">m</span>
     </div>
+  );
+}
+
+/** A text box that grows and shrinks with what is typed (all of it stays visible), up to `maxLength` characters. */
+function GrowText({ value, onChange, maxLength, placeholder, label }: { value: string; onChange: (v: string) => void; maxLength: number; placeholder: string; label: string }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const t = ref.current;
+    if (!t) return;
+    t.style.height = "auto";
+    t.style.height = `${t.scrollHeight + 2}px`;
+  }, [value]);
+  const near = value.length > maxLength - 40;
+  return (
+    <>
+      <textarea
+        ref={ref}
+        rows={1}
+        value={value}
+        onChange={(e) => onChange(e.target.value.replace(/\n/g, " "))}
+        onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
+        maxLength={maxLength}
+        placeholder={placeholder}
+        className={`${cell} resize-none overflow-hidden leading-snug`}
+        aria-label={label}
+      />
+      {near && <span className="mt-0.5 block text-right text-[11px] text-ink-faint">{value.length}/{maxLength}</span>}
+    </>
   );
 }

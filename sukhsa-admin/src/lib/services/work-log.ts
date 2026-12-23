@@ -5,7 +5,7 @@ import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, INDEXES, type Employee, type WorkLog, type WorkRow } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { DATE_RE, todayIST } from "@/lib/dates";
-import { DEPARTMENTS, DEPT_LABEL, MAX_HOURS_A_DAY, WORK_MANAGEMENT, WORK_TYPES, WORK_TYPE_LABEL, MAX_HELPERS, hasChakki, hasOption, noQty, noSize, rowCost, workFigures, workProblem } from "@/lib/work-log";
+import { DEPARTMENTS, DEPT_LABEL, MAX_HOURS_A_DAY, SPARE_TEXT_MAX, WORK_MANAGEMENT, WORK_TYPES, WORK_TYPE_LABEL, MAX_HELPERS, hasChakki, hasOption, noQty, noSize, rowCost, workFigures, workProblem } from "@/lib/work-log";
 import { diff, logChange } from "./audit";
 
 /**
@@ -42,7 +42,7 @@ export const workInput = z.object({
       z.object({
         employeeId: z.string().min(1, "Choose the employee"),
         operation: z.string().trim().min(1, "Choose the operation").max(60, "Operation is too long"),
-        spareItem: z.string().trim().max(60).nullable().optional(),
+        spareItem: z.string().trim().max(SPARE_TEXT_MAX, `Spare part text can be at most ${SPARE_TEXT_MAX} characters`).nullable().optional(),
         chakkiPart: z.string().trim().max(40).nullable().optional(),
         category: z.string().trim().nullable().optional(),
         size: z.string().trim().nullable().optional(),
