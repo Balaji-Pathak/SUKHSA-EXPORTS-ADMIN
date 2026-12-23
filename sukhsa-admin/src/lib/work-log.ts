@@ -70,10 +70,14 @@ const SIZE_LIST = fieldOf("size").options
   .filter((m): m is RegExpMatchArray => !!m)
   .map((m) => ({ category: m[2]!.toUpperCase(), size: m[1]! }));
 export const WORK_CATEGORIES = [...new Set(SIZE_LIST.map((s) => s.category))];
-export const sizesFor = (category: string) =>
-  SIZE_LIST.filter((s) => s.category === category)
+/** Colour also has "Export" as a size (export chakkis are coloured to order). */
+export const EXPORT_SIZE = "Export";
+export const sizesFor = (category: string, d?: Department) => [
+  ...SIZE_LIST.filter((s) => s.category === category)
     .map((s) => s.size)
-    .sort((a, b) => Number(a) - Number(b));
+    .sort((a, b) => Number(a) - Number(b)),
+  ...(d === "colour" ? [EXPORT_SIZE] : []),
+];
 
 export const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -106,8 +110,9 @@ export function workFigures(rows: FigRow[]) {
 export function parseHours(v: string): number | null {
   const t = v.trim().toLowerCase();
   if (!t) return null;
-  const hm = /^(\d+)\s*(?::|h|hr|hrs)\s*(\d{1,2})?\s*(?:m|min|mins)?$/.exec(t);
-  if (hm) {
+  // ":30" (minutes only, from the hours + minutes boxes) = 0 h 30 m
+  const hm = /^(\d*)\s*(?::|h|hr|hrs)\s*(\d{1,2})?\s*(?:m|min|mins)?$/.exec(t);
+  if (hm && (hm[1] || hm[2])) {
     const m = Number(hm[2] ?? 0);
     return m < 60 ? r2(Number(hm[1]) + m / 60) : null;
   }
@@ -133,8 +138,8 @@ export function workProblem(d: Department, r: { operation: string; spareItem?: s
   }
   if (hasChakki(d) && !chakkiPartsFor(d).includes(r.chakkiPart ?? "")) return "choose the Chakki part";
   if (!noSize(d, r.operation)) {
-    if (!WORK_CATEGORIES.includes(r.category ?? "")) return "choose the category (JT or BT)";
-    if (!sizesFor(r.category!).includes(r.size ?? "")) return r.size ? `${r.category} has no size ${r.size}` : "choose the size";
+    if (!WORK_CATEGORIES.includes(r.category ?? "")) return `choose the category (${WORK_CATEGORIES.join(", ")})`;
+    if (!sizesFor(r.category!, d).includes(r.size ?? "")) return r.size ? `${r.category} has no size ${r.size}` : "choose the size";
   }
   return null;
 }

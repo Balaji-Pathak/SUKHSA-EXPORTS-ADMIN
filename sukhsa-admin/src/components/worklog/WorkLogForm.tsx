@@ -207,14 +207,14 @@ export function WorkLogForm({
       return "Choose the Chakki part";
     if (!noSize(d, r.operation)) {
       if (!WORK_CATEGORIES.includes(r.category)) return "Choose the category";
-      if (!sizesFor(r.category).includes(r.size)) return "Choose the size";
+      if (!sizesFor(r.category, d).includes(r.size)) return "Choose the size";
     }
     const q = Number(r.qty);
     if (!noQty(d, r.operation) && (!r.qty.trim() || !Number.isFinite(q) || q < 0))
       return "Enter the quantity";
     const h = hoursOf(r);
     if (h === null || h <= 0)
-      return r.hours.trim() ? "Hours like 4.25 or 4:15" : "Enter the hours";
+      return r.hours.trim() ? "Minutes must be 0 to 59" : "Enter the hours";
     if (h > MAX_HOURS_A_DAY) return `At most ${MAX_HOURS_A_DAY} hours`;
     if (r.helpers.some((x) => helperProblem(r, x))) return "Check the assistant below";
     return null;
@@ -227,7 +227,7 @@ export function WorkLogForm({
     if (x.employeeId === r.employeeId) return "Can't be their own assistant";
     if (r.helpers.some((y) => y.key !== x.key && y.employeeId === x.employeeId && r.helpers.indexOf(y) < r.helpers.indexOf(x))) return "Added twice";
     const h = parseHours(x.hours);
-    if (h === null || h <= 0) return x.hours.trim() ? "Hours like 4.25 or 4:15" : "Enter the hours";
+    if (h === null || h <= 0) return x.hours.trim() ? "Minutes must be 0 to 59" : "Enter the hours";
     if (h > MAX_HOURS_A_DAY) return `At most ${MAX_HOURS_A_DAY} hours`;
     return null;
   };
@@ -278,7 +278,7 @@ export function WorkLogForm({
   const setCategory = (r: Row, category: string) =>
     setRow(r.key, {
       category,
-      size: sizesFor(category).includes(r.size) ? r.size : "",
+      size: sizesFor(category, dept).includes(r.size) ? r.size : "",
     });
   const setOperation = (r: Row, operation: string) =>
     setRow(r.key, {
@@ -348,7 +348,7 @@ export function WorkLogForm({
           await api(`/api/v1/work-log/${entry.id}`, { method: "PUT", body: entries[0] });
         else await api("/api/v1/work-log", { method: "POST", body: { entries } });
         toast(
-          `${entry ? "Updated" : "Saved"}: ${parts.map((x) => `${DEPT_LABEL[x.d]} ${x.ok.length} row${x.ok.length === 1 ? "" : "s"}`).join(", ")} · qty ${num(totalQty)} · ${num(totalHours)}h · ${rupees(totalCost)}`,
+          `${entry ? "Updated" : "Saved"}: ${parts.map((x) => `${DEPT_LABEL[x.d]} ${x.ok.length} row${x.ok.length === 1 ? "" : "s"}`).join(", ")} · qty ${num(totalQty)} · ${hoursLabel(totalHours)} · ${rupees(totalCost)}`,
         );
         if (again) {
           // Next entry: keep the date and department, start fresh sheets
@@ -467,9 +467,9 @@ export function WorkLogForm({
                     <th className="min-w-32 px-2 py-2.5">Chakki part</th>
                   )}
                   <th className="w-24 px-2 py-2.5">Category</th>
-                  <th className="w-24 px-2 py-2.5">Size</th>
+                  <th className={`${dept === "colour" ? "min-w-28" : "w-24"} px-2 py-2.5`}>Size</th>
                   <th className="w-24 px-2 py-2.5 text-right">Quantity</th>
-                  <th className="w-24 px-2 py-2.5 text-right">Hours</th>
+                  <th className="w-36 px-2 py-2.5 text-right">Time (h · m)</th>
                   <th className="w-28 px-2 py-2.5 text-right">Cost</th>
                   <th className="w-28 px-2 py-2.5 text-right" title="Worker + assistants cost ÷ quantity">Per piece</th>
                   <th className="w-28 px-2 py-2.5">Work type</th>
@@ -508,7 +508,7 @@ export function WorkLogForm({
                         )}
                         {!err && over && (
                           <span className="mt-1 block text-xs font-semibold text-red-600">
-                            {num(hoursBy.get(r.employeeId) ?? 0)}h in total: at
+                            {hoursLabel(hoursBy.get(r.employeeId) ?? 0)} in total: at
                             most {MAX_HOURS_A_DAY}
                           </span>
                         )}
@@ -625,7 +625,7 @@ export function WorkLogForm({
                               aria-label={`Size of row ${i + 1}`}
                             >
                               <option value="">—</option>
-                              {sizesFor(r.category).map((s) => (
+                              {sizesFor(r.category, dept).map((s) => (
                                 <option key={s} value={s}>
                                   {s}
                                 </option>
@@ -652,22 +652,7 @@ export function WorkLogForm({
                         />
                       </td>
                       <td className="px-2 py-1.5">
-                        <input
-                          inputMode="decimal"
-                          value={r.hours}
-                          onChange={(e) =>
-                            setRow(r.key, { hours: e.target.value })
-                          }
-                          placeholder="4:15"
-                          title="4.25 or 4:15 = 4 hours 15 minutes"
-                          className={`${cell} text-right tabular-nums`}
-                          aria-label={`Hours of row ${i + 1}`}
-                        />
-                        {hoursOf(r) !== null && hoursOf(r)! > 0 && (
-                          <span className="mt-0.5 block text-right text-[11px] text-ink-faint">
-                            {hoursLabel(hoursOf(r)!)}
-                          </span>
-                        )}
+                        <HoursInput value={r.hours} onChange={(hours) => setRow(r.key, { hours })} label={`row ${i + 1}`} />
                       </td>
                       <td className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums">
                         {r.employeeId && (hoursOf(r) ?? 0) > 0 ? (
@@ -765,16 +750,7 @@ export function WorkLogForm({
                             </span>
                           </td>
                           <td className="px-2 py-1.5">
-                            <input
-                              inputMode="decimal"
-                              value={x.hours}
-                              onChange={(e) => setHelper(r, x.key, { hours: e.target.value })}
-                              placeholder="2:00"
-                              title="4.25 or 4:15 = 4 hours 15 minutes"
-                              className={`${cell} text-right tabular-nums`}
-                              aria-label={`Hours of assistant ${j + 1} of row ${i + 1}`}
-                            />
-                            {xh !== null && xh > 0 && <span className="mt-0.5 block text-right text-[11px] text-ink-faint">{hoursLabel(xh)}</span>}
+                            <HoursInput value={x.hours} onChange={(hours) => setHelper(r, x.key, { hours })} label={`assistant ${j + 1} of row ${i + 1}`} />
                           </td>
                           <td className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums">
                             {x.employeeId && xh !== null && xh > 0 ? (
@@ -860,7 +836,7 @@ export function WorkLogForm({
           <div>
             <div className="text-xs text-ink-faint">Hours</div>
             <div className="font-semibold tabular-nums text-ink">
-              {num(totalHours)}h
+              {hoursLabel(totalHours)}
             </div>
           </div>
           <div>
@@ -922,8 +898,34 @@ export function WorkLogForm({
       </div>
       <p className="text-xs text-ink-faint">
         {monthLabel(date.slice(0, 7) || month)} · sizes come from the order form
-        (JT: {sizesFor("JT").join(", ")} · BT: {sizesFor("BT").join(", ")}).
+        ({WORK_CATEGORIES.map((c) => `${c}: ${sizesFor(c).join(", ")}`).join(" · ")}). Colour also has Export.
       </p>
+    </div>
+  );
+}
+
+/**
+ * Time worked as two boxes, hours and minutes (5 minutes = 0 h 5 m, no working out 0.08). Kept as "4:15", which
+ * parseHours reads; a saved time (e.g. 4.25) opens as 4 h 15 m.
+ */
+function HoursInput({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
+  const typed = /^(\d*):(\d*)$/.exec(value);
+  const saved = typed ? null : parseHours(value);
+  const mins = saved === null ? null : Math.round(saved * 60);
+  const h = typed ? typed[1]! : mins === null ? "" : String(Math.floor(mins / 60));
+  const m = typed ? typed[2]! : mins === null ? "" : String(mins % 60);
+  const set = (nh: string, nm: string) => {
+    const hh = nh.replace(/\D/g, "").slice(0, 2);
+    const mm = nm.replace(/\D/g, "").slice(0, 2);
+    onChange(hh || mm ? `${hh}:${mm}` : "");
+  };
+  const box = `${cell} w-12! px-2! text-center tabular-nums`;
+  return (
+    <div className="flex items-center justify-end gap-1">
+      <input inputMode="numeric" value={h} onChange={(e) => set(e.target.value, m)} onFocus={(e) => e.target.select()} placeholder="0" className={box} aria-label={`Hours of ${label}`} title="Hours" />
+      <span className="text-xs text-ink-faint">h</span>
+      <input inputMode="numeric" value={m} onChange={(e) => set(h, e.target.value)} onFocus={(e) => e.target.select()} placeholder="0" className={box} aria-label={`Minutes of ${label}`} title="Minutes (0 to 59)" />
+      <span className="text-xs text-ink-faint">m</span>
     </div>
   );
 }
