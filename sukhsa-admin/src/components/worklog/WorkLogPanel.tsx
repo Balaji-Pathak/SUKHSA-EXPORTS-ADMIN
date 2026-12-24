@@ -44,7 +44,7 @@ import {
   type Department,
   type WorkType,
 } from "@/lib/work-log";
-import { EFF_BAR, EFF_STROKE, EFF_TEXT, effBand, efficiency, employeeEfficiency, fmtSeconds, rowEfficiency, sumShares, workShares, type CycleRule } from "@/lib/cycle-times";
+import { EFF_BAR, EFF_STROKE, EFF_TEXT, effBand, efficiency, employeeEfficiency, fmtSeconds, rowEfficiency, sumShares, workShares, type CycleRule, type EffReason } from "@/lib/cycle-times";
 
 /** Same shape as workView() on the server. */
 export interface WorkEntry {
@@ -188,10 +188,16 @@ const HelperLines = ({ r }: { r: WRow }) =>
 
 const rowLabel = (r: WorkEntry["rows"][number]) =>
   `${r.operation}${r.spareItem ? ` ${r.spareItem}` : ""}${r.chakkiPart ? ` · ${r.chakkiPart}` : ""}${r.size ? ` · ${r.size} ${r.category ?? "ton"}` : ""}`;
-/** "86%" in its band's colour, with what it means on hover; "—" when the job has no cycle time. */
-const EffText = ({ pct, std, hours }: { pct: number | null; std?: number | null; hours?: number }) =>
+/** "86%" in its band's colour, with what it means on hover; otherwise why there is none ("Add tons", "Other work"…). */
+const EffText = ({ pct, std, hours, why }: { pct: number | null; std?: number | null; hours?: number; why?: EffReason | null }) =>
   pct === null ? (
-    <span className="text-ink-faint">—</span>
+    why && why.label !== "—" ? (
+      <span className={`whitespace-nowrap text-[11px] ${why.label === "Add tons" ? "font-semibold text-amber-600 dark:text-amber-400" : "text-ink-faint"}`} title={why.hint}>
+        {why.label}
+      </span>
+    ) : (
+      <span className="text-ink-faint">—</span>
+    )
   ) : (
     <span className={`font-semibold ${EFF_TEXT[effBand(pct).tone]}`} title={`${effBand(pct).label}: ${effBand(pct).advice}${std ? ` (standard ${fmtSeconds(std)} in ${hoursLabel(hours ?? 0)})` : ""}`}>
       {pct}%
@@ -457,7 +463,7 @@ export function WorkLogPanel({
                           <span className="shrink-0 text-right tabular-nums text-ink-soft">
                             Qty {num(r.quantity)} · {hoursLabel(rowHours(r))} ·{" "}
                             {rupees(rowTotal(r))}
-                            {effOf(e.department, r).pct !== null && (
+                            {(effOf(e.department, r).pct !== null || effOf(e.department, r).why?.label === "Add tons") && (
                               <span className="block">
                                 Efficiency <EffText {...effOf(e.department, r)} />
                               </span>
@@ -703,7 +709,7 @@ function EmployeeDayTable({ entries, cycles, month }: { entries: WorkEntry[]; cy
                   {list.map((s, i) => (
                     <span key={i} className="block">
                       <Badge tone={DEPT_TONE[s.department]}>{DEPT_LABEL[s.department]}</Badge> {work(s)} · {hoursLabel(s.hours)}
-                      {s.pct !== null ? <span className={`ml-1 font-semibold ${EFF_TEXT[effBand(s.pct).tone]}`}>{s.pct}%</span> : <span className="ml-1 text-ink-faint">· no cycle time</span>}
+                      {s.pct !== null ? <span className={`ml-1 font-semibold ${EFF_TEXT[effBand(s.pct).tone]}`}>{s.pct}%</span> : <span className="ml-1 text-ink-faint" title={s.why?.hint}>· {(s.why?.label ?? "not measured").toLowerCase()}</span>}
                     </span>
                   ))}
                 </td>

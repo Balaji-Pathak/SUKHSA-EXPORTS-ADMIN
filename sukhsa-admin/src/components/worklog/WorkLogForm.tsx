@@ -742,7 +742,7 @@ export function WorkLogForm({
                           </span>
                         ) : (
                           <span className="block pt-2 text-[11px] text-ink-faint" title={eff.rule ? "Enter the quantity and hours" : "No cycle time for this job (add it on Cycle Times)"}>
-                            {r.operation && r.employeeId && !eff.rule ? "No cycle time" : "—"}
+                            {r.operation && r.employeeId && !eff.rule ? (r.operation === "Other" ? "Other work" : "No cycle time") : "—"}
                           </span>
                         )}
                       </td>

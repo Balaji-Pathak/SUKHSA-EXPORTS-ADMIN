@@ -179,7 +179,7 @@ export function EmployeeEfficiency({
                         <td className={table.num}>{s.quantity ? num(s.quantity) : "—"}</td>
                         <td className={table.num}>{hoursLabel(s.hours)}</td>
                         <td className={table.num}>{s.std ? fmtSeconds(s.std) : "—"}</td>
-                        <td className={table.num}>{s.pct === null ? <span className="text-xs text-ink-faint">No cycle time</span> : <b className={EFF_TEXT[effBand(s.pct).tone]}>{s.pct}%</b>}</td>
+                        <td className={table.num}>{s.pct === null ? <span className="text-xs text-ink-faint" title={s.why?.hint}>{s.why?.label ?? "Not measured"}</span> : <b className={EFF_TEXT[effBand(s.pct).tone]}>{s.pct}%</b>}</td>
                       </tr>
                     ))}
                 </tbody>

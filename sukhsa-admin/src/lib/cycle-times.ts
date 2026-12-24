@@ -172,7 +172,24 @@ export function rowEfficiency(rules: CycleRule[], d: Department, r: EffRow) {
   const rule = findCycle(rules, d, r);
   const std = standardSeconds(rule, d, r);
   const hours = r.hours + (r.helpers ?? []).reduce((s, h) => s + h.hours, 0);
-  return { rule, std, hours, pct: efficiency(std, hours) };
+  const pct = efficiency(std, hours);
+  return { rule, std, hours, pct, why: pct === null ? noEffReason(rule, r, hours) : null };
+}
+
+/** Why a row has no efficiency: a short label for the table and a hint for hovering. */
+export interface EffReason {
+  label: string;
+  hint: string;
+}
+export function noEffReason(rule: CycleRule | null, r: { operation: string; quantity: number; size?: string | null }, hours: number): EffReason {
+  if (!rule) {
+    if (r.operation === "Other") return { label: "Other work", hint: "Free-text work has no cycle time, so it is not measured." };
+    return { label: "No cycle time", hint: "This job has no cycle time yet. Add one on the Cycle Times page." };
+  }
+  if (rule.per === "ton" && !(Number(r.size) > 0)) return { label: "Add tons", hint: "Saved without tons. Edit the entry and type the tons loaded / unloaded." };
+  if (rule.per === "piece" && !(r.quantity > 0)) return { label: "No quantity", hint: "Quantity is 0, so there is no standard time." };
+  if (!(hours > 0)) return { label: "No hours", hint: "No hours were entered." };
+  return { label: "—", hint: "" };
 }
 
 export interface PersonEff {
@@ -230,6 +247,8 @@ export interface WorkShare {
   std: number | null;
   /** The row's efficiency (the same for worker and assistants) */
   pct: number | null;
+  /** Why there is no efficiency */
+  why: EffReason | null;
 }
 /** Every person's part of every row (worker and assistants), with their share of the standard time. */
 export function workShares(
@@ -240,7 +259,7 @@ export function workShares(
   for (const e of entries)
     for (const r of e.rows) {
       const f = rowEfficiency(rules, e.department, r);
-      const base = { date: e.date, department: e.department, operation: r.operation, spareItem: r.spareItem ?? null, chakkiPart: r.chakkiPart ?? null, category: r.category ?? null, size: r.size ?? null, workType: r.workType ?? "normal", pct: f.pct };
+      const base = { date: e.date, department: e.department, operation: r.operation, spareItem: r.spareItem ?? null, chakkiPart: r.chakkiPart ?? null, category: r.category ?? null, size: r.size ?? null, workType: r.workType ?? "normal", pct: f.pct, why: f.why };
       const share = (h: number) => (f.std && f.hours > 0 ? f.std * (h / f.hours) : null);
       out.push({ ...base, employeeId: r.employeeId, name: r.name, empCode: r.empCode, role: "Worker", of: null, quantity: r.quantity, hours: r.hours, std: share(r.hours) });
       for (const h of r.helpers ?? []) out.push({ ...base, employeeId: h.employeeId, name: h.name ?? "", empCode: h.empCode ?? "", role: "Assistant", of: r.name, quantity: 0, hours: h.hours, std: share(h.hours) });
