@@ -659,7 +659,10 @@ export interface Rfq {
   /** Extra terms / instructions to vendors */
   terms: string | null;
   items: RfqItem[];
+  /** Vendors asked (none is fine: a plain copy is shared with anyone) */
   vendors: RfqVendor[];
+  /** The plain copy (no vendor named) was shared: how many times, last when and by whom */
+  shared?: { count: number; at: Date; by: string } | null;
   status: "open" | "awarded" | "cancelled";
   award: { vendorId: string; name: string; total: number; note: string | null; by: string; at: Date } | null;
   cancelled: { reason: string | null; by: string; at: Date } | null;
@@ -688,10 +691,12 @@ export interface PurchaseOrder {
   _id?: import("mongodb").ObjectId;
   /** "PO-0001": from a counter, never reused */
   poNo: string;
+  /** The RFQ it was made from; a direct PO (no RFQ) has "direct:<poNo>" here, so the one-PO-per-RFQ rule never blocks it */
   rfqId: string;
-  rfqNo: string;
-  /** The vendor's details when the PO was made (printed on the PO) */
-  vendor: { vendorId: string; code: string | null; name: string; contactPerson: string | null; phone: string; email: string | null; gstin: string | null; address: string | null; city: string | null };
+  /** null = a direct PO, made without an RFQ */
+  rfqNo: string | null;
+  /** The vendor's details when the PO was made (printed on the PO); null = a direct PO with no vendor chosen yet */
+  vendor: { vendorId: string; code: string | null; name: string; contactPerson: string | null; phone: string; email: string | null; gstin: string | null; address: string | null; city: string | null } | null;
   /** "YYYY-MM-DD" PO date and the goods wanted by */
   date: string;
   deliveryBy: string | null;

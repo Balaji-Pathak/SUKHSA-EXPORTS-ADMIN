@@ -7,7 +7,8 @@ import { Badge, Card, EmptyState, PageHeader, StatCard, btn, field, table } from
 import { RFQ_TABS, listRfqs, rfqCounts, type RfqTab } from "@/lib/services/purchase";
 import { STAGE_LABEL, STAGE_TONE, dateLabel, money, quoteFigures, rankQuotes, rfqStage } from "@/lib/purchase/rfq";
 import { todayIST } from "@/lib/dates";
-import { pageTitle } from "@/lib/company";
+import { COMPANY, pageTitle } from "@/lib/company";
+import { PdfPreviewButton } from "@/components/purchase/PdfPreviewButton";
 import type { Rfq } from "@/lib/schema";
 
 export const metadata: Metadata = { title: pageTitle("Requests for Quotation") };
@@ -31,6 +32,7 @@ export default async function RfqListPage({ searchParams }: { searchParams: Prom
   const q = sp.q?.trim() ?? "";
   const [list, c] = await Promise.all([listRfqs({ tab, q }), rfqCounts()]);
   const today = todayIST();
+  const company = { name: COMPANY.name, address: COMPANY.slip?.address ?? [] };
   const href = (t: RfqTab) => `/purchase/rfq?${new URLSearchParams(Object.entries({ tab: t === "open" ? "" : t, q }).filter(([, v]) => v) as [string, string][])}`;
 
   return (
@@ -82,6 +84,7 @@ export default async function RfqListPage({ searchParams }: { searchParams: Prom
                   <th className={table.th}>Quotes by</th>
                   <th className={table.th}>Best quote</th>
                   <th className={table.th}>Status</th>
+                  <th className={`${table.th} text-right`}>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -138,9 +141,17 @@ export default async function RfqListPage({ searchParams }: { searchParams: Prom
                       </td>
                       <td className={table.td}>
                         <Badge tone={STAGE_TONE[stage]}>{STAGE_LABEL[stage]}</Badge>
-                        <Link href={link} className={`${btn.ghost} ml-2`}>
-                          Open
-                        </Link>
+                      </td>
+                      <td className={`${table.td} text-right`}>
+                        <div className="inline-flex items-center gap-1">
+                          <PdfPreviewButton
+                            company={company}
+                            doc={{ kind: "rfq", rfq: { rfqNo: r.rfqNo, subject: r.subject, date: r.date, dueDate: r.dueDate, deliveryBy: r.deliveryBy, deliveryPlace: r.deliveryPlace, paymentTerms: r.paymentTerms, terms: r.terms, items: r.items.map((i) => ({ productCode: i.productCode, name: i.name, uom: i.uom, quantity: i.quantity, spec: i.spec })), preparedBy: { name: r.preparedBy.name } } }}
+                          />
+                          <Link href={link} className={btn.ghost}>
+                            Open
+                          </Link>
+                        </div>
                       </td>
                     </tr>
                   );

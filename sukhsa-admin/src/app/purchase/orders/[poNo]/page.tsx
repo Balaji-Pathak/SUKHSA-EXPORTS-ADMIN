@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { requireRole } from "@/lib/session";
 import { PURCHASE_ROLES } from "@/lib/access";
-import { getPo, poView } from "@/lib/services/purchase";
+import { getPo, listVendors, poView, vendorView } from "@/lib/services/purchase";
 import { PoDetail } from "@/components/purchase/PoDetail";
 import { COMPANY, pageTitle } from "@/lib/company";
 
@@ -17,5 +17,7 @@ export default async function PoPage({ params }: { params: Promise<{ poNo: strin
   const user = await requireRole(PURCHASE_ROLES);
   const p = await getPo((await params).poNo);
   if (!p) notFound();
-  return <PoDetail po={poView(p)} company={{ name: COMPANY.name, address: COMPANY.slip?.address ?? [] }} sender={user.name ?? null} />;
+  // A PO without a vendor gets the vendor list, to choose one
+  const vendors = p.vendor ? [] : (await listVendors()).map(vendorView);
+  return <PoDetail po={poView(p)} vendors={vendors} company={{ name: COMPANY.name, address: COMPANY.slip?.address ?? [] }} sender={user.name ?? null} />;
 }

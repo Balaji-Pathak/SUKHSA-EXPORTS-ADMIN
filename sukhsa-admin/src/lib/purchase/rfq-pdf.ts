@@ -4,11 +4,13 @@
  *   1. Header: logo / company and address, "REQUEST FOR QUOTATION", RFQ no., date and "Quote by" date
  *   2. To (vendor) and Delivery (place, wanted by)
  *   3. Items: #, item code, description and spec, unit, quantity, and empty Rate / Amount columns for the vendor
+ *      These, the freight / GST / total and the "Your quotation" boxes are fillable: the vendor can type their rates
+ *      into the PDF (phone, Adobe Reader, browser) and send the filled file back.
  *   4. Quotation terms: what the quote must show, our payment terms, extra terms
  *   5. Sign-off: for the company (prepared by) and the vendor's seal and signature
  * Every page: footer with the RFQ no. and "Page x of y".
  */
-import { jsPDF } from "jspdf";
+import { AcroFormTextField, jsPDF } from "jspdf";
 import { autoTable, type RowInput } from "jspdf-autotable";
 import type { PdfLogo } from "@/lib/orders/order-pdf";
 import { dateLabel, phoneLabel } from "./rfq";
@@ -65,6 +67,19 @@ export function buildRfqPdf(r: PdfRfq, vendor: PdfVendor | null, company: PdfCom
   const W = doc.internal.pageSize.getWidth();
   const H = doc.internal.pageSize.getHeight();
   const lastY = () => (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY;
+  /** A box the vendor can type into, on the page being drawn. */
+  const fill = (name: string, cell: { x: number; y: number; width: number; height: number }, o: { align?: "left" | "right"; multi?: boolean } = {}) => {
+    const f = new AcroFormTextField();
+    f.fieldName = name;
+    f.x = cell.x + 0.7;
+    f.y = cell.y + 0.7;
+    f.width = cell.width - 1.4;
+    f.height = cell.height - 1.4;
+    f.fontSize = 9;
+    f.textAlign = o.align ?? "left";
+    f.multiline = !!o.multi;
+    doc.addField(f);
+  };
   doc.setProperties({ title: `${r.rfqNo} - Request for Quotation${vendor ? ` - ${t(vendor.name)}` : ""}`, subject: "Request for Quotation", author: company.name, creator: `${company.name} Admin Panel` });
 
   // ---- 1. Header
@@ -116,7 +131,7 @@ export function buildRfqPdf(r: PdfRfq, vendor: PdfVendor | null, company: PdfCom
         [vendor.phone ? `Ph: ${phoneLabel(vendor.phone)}` : "", t(vendor.email)].filter(Boolean).join("   "),
         vendor.gstin ? `GSTIN: ${vendor.gstin}` : "",
       ].filter(Boolean)
-    : ["All vendors invited to quote"];
+    : ["Your company name, phone and GSTIN:", "", "", ""];
   const deliver = [t(r.deliveryPlace), `Wanted by: ${r.deliveryBy ? dateLabel(r.deliveryBy) : "As per your earliest delivery"}`];
   const half = (W - 2 * M) / 2;
   autoTable(doc, {
@@ -127,7 +142,11 @@ export function buildRfqPdf(r: PdfRfq, vendor: PdfVendor | null, company: PdfCom
     headStyles: { fillColor: BRAND_SOFT, textColor: BRAND, fontStyle: "bold", fontSize: 8.5 },
     columnStyles: { 0: { cellWidth: half }, 1: { cellWidth: half } },
     head: [["TO (VENDOR)", "DELIVER TO"]],
-    body: [[{ content: to.join("\n"), styles: { fontStyle: vendor ? "normal" : "italic" } }, deliver.join("\n")]],
+    body: [[{ content: to.join("\n"), styles: { fontStyle: vendor ? "normal" : "italic", textColor: vendor ? INK : FAINT } }, deliver.join("\n")]],
+    // A plain copy (no vendor): the vendor types their name and details in
+    didDrawCell: (d) => {
+      if (!vendor && d.section === "body" && d.column.index === 0) fill("Vendor details", { x: d.cell.x, y: d.cell.y + 6, width: d.cell.width, height: d.cell.height - 6 }, { multi: true });
+    },
   });
 
   // ---- Intro
@@ -136,7 +155,7 @@ export function buildRfqPdf(r: PdfRfq, vendor: PdfVendor | null, company: PdfCom
   doc.setFontSize(9.5);
   doc.setTextColor(...INK);
   const intro = doc.splitTextToSize(
-    `Dear Sir / Madam,\nPlease quote your best rates for the items below${r.subject ? ` (${t(r.subject)})` : ""}, as per the terms that follow. Kindly send your quotation by ${dateLabel(r.dueDate)}.`,
+    `Dear Sir / Madam,\nPlease quote your best rates for the items below${r.subject ? ` (${t(r.subject)})` : ""}, as per the terms that follow. Kindly send your quotation by ${dateLabel(r.dueDate)}. You can type your rates straight into the boxes of this PDF and send the filled file back.`,
     W - 2 * M,
   );
   doc.text(intro, M, y);
@@ -170,6 +189,29 @@ export function buildRfqPdf(r: PdfRfq, vendor: PdfVendor | null, company: PdfCom
     ]) as RowInput[],
     foot: [[{ content: "Freight / delivery charges", colSpan: 5, styles: { halign: "right" } }, "", ""], [{ content: "GST (mention % and HSN)", colSpan: 5, styles: { halign: "right" } }, "", ""], [{ content: "Total", colSpan: 5, styles: { halign: "right" } }, "", ""]],
     footStyles: { fillColor: [255, 255, 255], textColor: SOFT, fontStyle: "bold", minCellHeight: 8 },
+    showFoot: "lastPage",
+    // Rate / Amount, freight, GST and total are boxes the vendor can type into
+    didDrawCell: (d) => {
+      if (d.column.index < 5) return;
+      const col = d.column.index === 5 ? "Rate" : "Amount";
+      if (d.section === "body") fill(`${col} ${d.row.index + 1}`, d.cell, { align: "right" });
+      else if (d.section === "foot") fill(`${["Freight", "GST", "Total"][d.row.index]} ${d.column.index === 5 ? "detail" : "amount"}`, d.cell, { align: "right" });
+    },
+  });
+
+  // ---- Your quotation: boxes for the vendor's terms
+  autoTable(doc, {
+    startY: lastY() + 6,
+    margin: { left: M, right: M, top: 16, bottom: 18 },
+    theme: "grid",
+    styles: { font: "helvetica", fontSize: 9, textColor: INK, lineColor: LINE, lineWidth: 0.25, cellPadding: 2.4, valign: "middle", minCellHeight: 9 },
+    headStyles: { fillColor: BRAND_SOFT, textColor: BRAND, fontStyle: "bold", fontSize: 8.5, minCellHeight: 0 },
+    columnStyles: { 0: { cellWidth: 52, fontStyle: "bold", textColor: SOFT } },
+    head: [[{ content: "YOUR QUOTATION (fill in)", colSpan: 2 }]],
+    body: [["Delivery time (days from our PO)", ""], ["Quotation valid till", ""], ["Your payment terms", ""], ["Remarks", ""]],
+    didDrawCell: (d) => {
+      if (d.section === "body" && d.column.index === 1) fill(["Delivery days", "Valid till", "Payment terms", "Remarks"][d.row.index]!, d.cell);
+    },
   });
 
   // ---- 4. Terms

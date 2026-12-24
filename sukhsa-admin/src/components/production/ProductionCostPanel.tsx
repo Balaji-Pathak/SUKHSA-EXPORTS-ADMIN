@@ -77,7 +77,20 @@ export function ProductionCostPanel({ month, basePath, entries, catalog, employe
   const categories = useMemo(() => [...new Set(catalog.map((g) => g.category))], [catalog]);
   const [cat, setCat] = useState("");
   const [part, setPart] = useState<"" | Part>("");
-  const shown = entries.filter((e) => e.items.some((i) => (!cat || i.category === cat) && (!part || i.part === part)));
+  /**
+   * With a filter on, each entry keeps only its matching products; its weight is theirs, and its hours and cost are
+   * shared by weight (an entry's workers made all its products), so the cost per kg stays the entry's.
+   */
+  const shown = entries.flatMap((e) => {
+    if (!cat && !part) return [{ ...e, share: 1 }];
+    const items = e.items.filter((i) => (!cat || i.category === cat) && (!part || i.part === part));
+    if (!items.length) return [];
+    const weight = r3(items.reduce((s, i) => s + i.totalWeight, 0));
+    const share = e.totalWeight > 0 ? weight / e.totalWeight : items.length / e.items.length;
+    return [{ ...e, items, share, totalWeight: weight, totalCost: r2(e.totalCost * share), totalHours: r2(e.totalHours * share) }];
+  });
+  const sharedNote = (e: (typeof shown)[number]) =>
+    e.share < 1 ? <div className="mt-1 text-[11px] text-ink-faint" title="The workers made all the products of the entry: their cost is shared by weight">Cost shown: {Math.round(e.share * 100)}% of the entry, by weight</div> : null;
   const totalKg = r3(shown.reduce((s, e) => s + e.totalWeight, 0));
   const totalCost = r2(shown.reduce((s, e) => s + e.totalCost, 0));
   const totalHours = r2(shown.reduce((s, e) => s + e.totalHours, 0));
@@ -119,7 +132,7 @@ export function ProductionCostPanel({ month, basePath, entries, catalog, employe
           </div>
           <select value={part} onChange={(e) => setPart(e.target.value as "" | Part)} className={`${field.input} sm:w-56`} aria-label="Part">
             <option value="">Jaam, Runner & Pair</option>
-            <option value="fix">Fix only</option>
+            <option value="fix">Jaam only</option>
             <option value="runner">Runner only</option>
             <option value="pair">Pairs only</option>
           </select>
@@ -158,6 +171,7 @@ export function ProductionCostPanel({ month, basePath, entries, catalog, employe
                     </div>
                     <div className="shrink-0 text-right">
                       <div className="font-bold tabular-nums text-ink">{fmtRupees(e.totalCost)}</div>
+                      {sharedNote(e)}
                       <div className="text-xs font-semibold tabular-nums text-brand">{perKg(e.costPerKg)}</div>
                     </div>
                   </div>
@@ -228,7 +242,10 @@ export function ProductionCostPanel({ month, basePath, entries, catalog, employe
                           ))}
                         </ul>
                       </td>
-                      <td className={`${table.num} font-bold text-ink`}>{fmtRupees(e.totalCost)}</td>
+                      <td className={`${table.num} font-bold text-ink`}>
+                        {fmtRupees(e.totalCost)}
+                        {sharedNote(e)}
+                      </td>
                       <td className={`${table.num} font-semibold text-brand`}>{perKg(e.costPerKg)}</td>
                       <td className={`${table.td} text-right`}>
                         <span className="inline-flex items-center gap-1">

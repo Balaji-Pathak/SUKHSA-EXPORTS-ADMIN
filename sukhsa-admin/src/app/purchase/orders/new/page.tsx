@@ -5,18 +5,43 @@ import { requireRole } from "@/lib/session";
 import { PURCHASE_ROLES } from "@/lib/access";
 import { Card, PageHeader, btn } from "@/components/ui/ui";
 import { PoForm, type PoDraft } from "@/components/purchase/PoForm";
-import { activePo, getRfq, listVendors } from "@/lib/services/purchase";
+import { activePo, getRfq, listVendors, productOptions, vendorView } from "@/lib/services/purchase";
+import { listCategories } from "@/lib/services/inventory";
+import { INVENTORY_MANAGE_ROLES } from "@/lib/access";
+import { RfqForm } from "@/components/purchase/RfqForm";
 import { shiftDate, todayIST } from "@/lib/dates";
-import { pageTitle } from "@/lib/company";
+import { COMPANY, pageTitle } from "@/lib/company";
 
 export const metadata: Metadata = { title: pageTitle("New Purchase Order") };
 export const dynamic = "force-dynamic";
 
-/** New Purchase Order from an RFQ: the chosen vendor and their quote fill in the form. */
+/**
+ * New Purchase Order. From an RFQ (?rfq=RFQ-0001): the chosen vendor and their quote fill in the form.
+ * Without one: a direct PO, with the same item picker as the RFQ, one vendor, and the rate of each item typed in.
+ */
 export default async function NewPoPage({ searchParams }: { searchParams: Promise<{ rfq?: string }> }) {
-  await requireRole(PURCHASE_ROLES);
+  const user = await requireRole(PURCHASE_ROLES);
   const rfqNo = (await searchParams).rfq;
-  const r = rfqNo ? await getRfq(rfqNo) : null;
+  if (!rfqNo) {
+    const today = todayIST();
+    const [products, vendors, categories] = await Promise.all([productOptions(), listVendors(), listCategories()]);
+    return (
+      <div className="animate-rise mx-auto max-w-6xl space-y-5">
+        <PageHeader title="New Purchase Order" subtitle="A direct PO, without an RFQ: choose the items and the vendor, and type the rate you agreed for each item." />
+        <RfqForm
+          mode="po"
+          rfq={null}
+          products={products}
+          categories={categories.map((c) => ({ _id: c._id, name: c.name, tracksStock: c.tracksStock, active: c.active }))}
+          canCreateProduct={INVENTORY_MANAGE_ROLES.includes(user.role)}
+          vendors={vendors.map(vendorView)}
+          today={today}
+          defaults={{ dueDate: today, deliveryPlace: [COMPANY.name, ...(COMPANY.slip?.address ?? [])].join(", ") }}
+        />
+      </div>
+    );
+  }
+  const r = await getRfq(rfqNo);
   if (!r) notFound();
   const po = await activePo(String(r._id));
   if (po) redirect(`/purchase/orders/${po.poNo}`);

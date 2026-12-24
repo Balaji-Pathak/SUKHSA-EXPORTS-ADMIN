@@ -17,13 +17,15 @@ import { BRAND, BRAND_SOFT, FAINT, INK, LINE, M, ROW, SOFT, qty, t, type PdfComp
 
 export interface PdfPo {
   poNo: string;
-  rfqNo: string;
+  /** null = a direct PO (no RFQ) */
+  rfqNo: string | null;
   date: string;
   deliveryBy: string | null;
   deliveryPlace: string;
   paymentTerms: string | null;
   terms: string | null;
-  vendor: { name: string; code: string | null; contactPerson: string | null; phone: string; email: string | null; gstin: string | null; address: string | null; city: string | null };
+  /** null = no vendor chosen yet: the box is left to fill in */
+  vendor: { name: string; code: string | null; contactPerson: string | null; phone: string; email: string | null; gstin: string | null; address: string | null; city: string | null } | null;
   items: { productCode: string | null; name: string; uom: string; quantity: number; rate: number; spec: string | null }[];
   gstPercent: number;
   freight: number;
@@ -40,7 +42,7 @@ export function buildPoPdf(p: PdfPo, company: PdfCompany, logo?: PdfLogo | null)
   const W = doc.internal.pageSize.getWidth();
   const H = doc.internal.pageSize.getHeight();
   const lastY = () => (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY;
-  doc.setProperties({ title: `${p.poNo} - Purchase Order - ${t(p.vendor.name)}`, subject: "Purchase Order", author: company.name, creator: `${company.name} Admin Panel` });
+  doc.setProperties({ title: `${p.poNo} - Purchase Order${p.vendor ? ` - ${t(p.vendor.name)}` : ""}`, subject: "Purchase Order", author: company.name, creator: `${company.name} Admin Panel` });
 
   // ---- 1. Header
   doc.setFillColor(...BRAND);
@@ -74,7 +76,7 @@ export function buildPoPdf(p: PdfPo, company: PdfCompany, logo?: PdfLogo | null)
   doc.setFontSize(9);
   doc.setTextColor(...SOFT);
   doc.text(`Date: ${dateLabel(p.date)}`, W - M, 24.5, { align: "right" });
-  doc.text(`Ref: ${p.rfqNo}`, W - M, 29.5, { align: "right" });
+  if (p.rfqNo) doc.text(`Ref: ${p.rfqNo}`, W - M, 29.5, { align: "right" });
   const lineY = Math.max(headerBottom, 30) + 4;
   doc.setDrawColor(...LINE);
   doc.setLineWidth(0.3);
@@ -82,7 +84,7 @@ export function buildPoPdf(p: PdfPo, company: PdfCompany, logo?: PdfLogo | null)
 
   // ---- 2. Vendor / Deliver to
   const v = p.vendor;
-  const to = [
+  const to = !v ? ["Vendor name, phone and GSTIN:", "", "", ""] : [
     t(v.name),
     v.contactPerson ? `Attn: ${t(v.contactPerson)}` : "",
     [t(v.address), t(v.city)].filter(Boolean).join(", "),
@@ -100,7 +102,7 @@ export function buildPoPdf(p: PdfPo, company: PdfCompany, logo?: PdfLogo | null)
     headStyles: { fillColor: BRAND_SOFT, textColor: BRAND, fontStyle: "bold", fontSize: 8.5 },
     columnStyles: { 0: { cellWidth: half }, 1: { cellWidth: half } },
     head: [["VENDOR", "DELIVER TO"]],
-    body: [[to.join("\n"), deliver.join("\n")]],
+    body: [[{ content: to.join("\n"), styles: v ? {} : { fontStyle: "italic", textColor: FAINT } }, deliver.join("\n")]],
   });
 
   // ---- Intro
@@ -108,7 +110,7 @@ export function buildPoPdf(p: PdfPo, company: PdfCompany, logo?: PdfLogo | null)
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9.5);
   doc.setTextColor(...INK);
-  const intro = doc.splitTextToSize(`Dear Sir / Madam,\nWith reference to your quotation against our ${p.rfqNo}, please supply the following items as per the rates and terms below.`, W - 2 * M);
+  const intro = doc.splitTextToSize(p.rfqNo ? `Dear Sir / Madam,\nWith reference to your quotation against our ${p.rfqNo}, please supply the following items as per the rates and terms below.` : "Dear Sir / Madam,\nPlease supply the following items as per the rates and terms below.", W - 2 * M);
   doc.text(intro, M, y);
   y += intro.length * 4.4 + 2;
 

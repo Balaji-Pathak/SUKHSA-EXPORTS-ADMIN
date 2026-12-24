@@ -109,10 +109,10 @@ export const STAGE_TONE: Record<RfqStage, "gray" | "blue" | "amber" | "green" | 
 };
 
 /** Where an RFQ stands, from its status and its vendors. */
-export function rfqStage(r: { status: "open" | "awarded" | "cancelled"; vendors: { sentCount: number; quote: unknown }[] }): RfqStage {
+export function rfqStage(r: { status: "open" | "awarded" | "cancelled"; vendors: { sentCount: number; quote: unknown }[]; shared?: { count: number } | null }): RfqStage {
   if (r.status !== "open") return r.status;
   if (r.vendors.some((v) => v.quote)) return "quotes";
-  if (r.vendors.some((v) => v.sentCount > 0)) return "sent";
+  if (r.vendors.some((v) => v.sentCount > 0) || (r.shared?.count ?? 0) > 0) return "sent";
   return "draft";
 }
 
@@ -122,13 +122,13 @@ export const dateLabel = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateSt
 export const money = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
 /** The WhatsApp message that goes with the RFQ PDF. *bold* is WhatsApp's bold. */
-export function rfqMessage(o: { rfqNo: string; items: number; dueDate: string; vendorName: string; contactPerson: string | null; company: string; sender: string | null }) {
+export function rfqMessage(o: { rfqNo: string; items: number; dueDate: string; vendorName: string | null; contactPerson: string | null; company: string; sender: string | null }) {
   return [
-    `Dear ${o.contactPerson || o.vendorName},`,
+    `Dear ${o.contactPerson || o.vendorName || "Sir / Madam"},`,
     "",
     `Greetings from ${o.company}. Please find attached our Request for Quotation *${o.rfqNo}* for ${o.items} item${o.items === 1 ? "" : "s"}.`,
     "",
-    `Kindly send your best rates per unit (GST shown separately), freight, delivery time, validity and payment terms by *${dateLabel(o.dueDate)}*.`,
+    `Kindly send your best rates per unit (GST shown separately), freight, delivery time, validity and payment terms by *${dateLabel(o.dueDate)}*. You can type them straight into the PDF and send the filled file back.`,
     "",
     "Thank you,",
     ...(o.sender ? [o.sender] : []),

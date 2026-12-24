@@ -43,9 +43,9 @@ export function rupeesInWords(amount: number) {
 }
 
 /** The WhatsApp message that goes with the PO PDF. */
-export function poMessage(o: { poNo: string; total: string; deliveryBy: string | null; vendorName: string; contactPerson: string | null; company: string; sender: string | null }) {
+export function poMessage(o: { poNo: string; total: string; deliveryBy: string | null; vendorName: string | null; contactPerson: string | null; company: string; sender: string | null }) {
   return [
-    `Dear ${o.contactPerson || o.vendorName},`,
+    `Dear ${o.contactPerson || o.vendorName || "Sir / Madam"},`,
     "",
     `Please find attached our Purchase Order *${o.poNo}* for *${o.total}* (with GST).`,
     o.deliveryBy ? `Kindly deliver the goods by *${o.deliveryBy}* as per the terms in the PO.` : "Kindly deliver the goods at the earliest as per the terms in the PO.",
@@ -56,4 +56,4 @@ export function poMessage(o: { poNo: string; total: string; deliveryBy: string |
   ].join("\n");
 }
 
-export const poPdfName = (poNo: string, vendor: string) => `${poNo}_${vendor.replace(/[\\/:*?"<>|\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60)}.pdf`;
+export const poPdfName = (poNo: string, vendor?: string | null) => !vendor ? `${poNo}.pdf` : `${poNo}_${vendor.replace(/[\\/:*?"<>|\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60)}.pdf`;

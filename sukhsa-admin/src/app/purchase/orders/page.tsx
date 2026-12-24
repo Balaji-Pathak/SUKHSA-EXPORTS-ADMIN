@@ -1,13 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { CalendarDays, FileCheck2, IndianRupee, Search, Send } from "lucide-react";
+import { CalendarDays, FileCheck2, IndianRupee, Plus, Search, Send } from "lucide-react";
 import { requireRole } from "@/lib/session";
 import { PURCHASE_ROLES } from "@/lib/access";
 import { Badge, Card, EmptyState, PageHeader, StatCard, btn, field, table } from "@/components/ui/ui";
-import { PO_TABS, listPos, poCounts, type PoTab } from "@/lib/services/purchase";
+import { PO_TABS, listPos, poCounts, poView, type PoTab } from "@/lib/services/purchase";
+import { PdfPreviewButton } from "@/components/purchase/PdfPreviewButton";
 import { dateLabel, money } from "@/lib/purchase/rfq";
 import { PO_STATUS_LABEL } from "@/lib/purchase/po";
-import { pageTitle } from "@/lib/company";
+import { COMPANY, pageTitle } from "@/lib/company";
 
 export const metadata: Metadata = { title: pageTitle("Purchase Orders") };
 export const dynamic = "force-dynamic";
@@ -21,17 +22,23 @@ export default async function PoListPage({ searchParams }: { searchParams: Promi
   const tab: PoTab = (PO_TABS as readonly string[]).includes(sp.tab ?? "") ? (sp.tab as PoTab) : "issued";
   const q = sp.q?.trim() ?? "";
   const [list, c] = await Promise.all([listPos({ tab, q }), poCounts()]);
+  const company = { name: COMPANY.name, address: COMPANY.slip?.address ?? [] };
   const href = (t: PoTab) => `/purchase/orders?${new URLSearchParams(Object.entries({ tab: t === "issued" ? "" : t, q }).filter(([, v]) => v) as [string, string][])}`;
 
   return (
     <div className="animate-rise space-y-5">
       <PageHeader
         title="Purchase Orders"
-        subtitle="Made from an RFQ once a vendor is chosen. Open an RFQ with a chosen vendor and use “Create purchase order”."
+        subtitle="Made from an RFQ once a vendor is chosen, or directly with “New PO” (you type the rates)."
         actions={
-          <Link href="/purchase/rfq?tab=awarded" className={btn.primary}>
-            <FileCheck2 className="size-4" /> RFQs with a vendor chosen
-          </Link>
+          <>
+            <Link href="/purchase/rfq?tab=awarded" className={btn.secondary}>
+              <FileCheck2 className="size-4" /> RFQs with a vendor chosen
+            </Link>
+            <Link href="/purchase/orders/new" className={btn.primary}>
+              <Plus className="size-4" /> New PO
+            </Link>
+          </>
         }
       />
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
@@ -59,7 +66,7 @@ export default async function PoListPage({ searchParams }: { searchParams: Promi
 
         {!list.length ? (
           <EmptyState icon={FileCheck2} title={q ? "Nothing matches the search" : `No ${TAB_LABEL[tab].toLowerCase()} purchase orders`}>
-            {q ? "Try another word." : "Choose a vendor on an RFQ, then use “Create purchase order” there."}
+            {q ? "Try another word." : "Use “New PO”, or choose a vendor on an RFQ and use “Create purchase order” there."}
           </EmptyState>
         ) : (
           <div className={table.wrap}>
@@ -72,6 +79,7 @@ export default async function PoListPage({ searchParams }: { searchParams: Promi
                   <th className={table.th}>Deliver by</th>
                   <th className={table.thNum}>Total</th>
                   <th className={table.th}>Status</th>
+                  <th className={`${table.th} text-right`}>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -84,12 +92,18 @@ export default async function PoListPage({ searchParams }: { searchParams: Promi
                           {p.poNo}
                         </Link>
                         <span className="block text-xs text-ink-faint">
-                          {dateLabel(p.date)} · {p.rfqNo}
+                          {dateLabel(p.date)} · {p.rfqNo ?? "Direct"}
                         </span>
                       </td>
                       <td className={table.td}>
-                        <span className="block font-semibold text-ink">{p.vendor.name}</span>
-                        <span className="text-xs text-ink-faint">{p.vendor.city ?? ""}</span>
+                        {p.vendor ? (
+                          <>
+                            <span className="block font-semibold text-ink">{p.vendor.name}</span>
+                            <span className="text-xs text-ink-faint">{p.vendor.city ?? ""}</span>
+                          </>
+                        ) : (
+                          <span className="italic text-ink-faint">No vendor yet</span>
+                        )}
                       </td>
                       <td className={`${table.td} max-w-72 whitespace-normal`}>
                         <span className="line-clamp-2 text-xs">{p.items.map((i) => i.name).join(", ")}</span>
@@ -101,9 +115,14 @@ export default async function PoListPage({ searchParams }: { searchParams: Promi
                       <td className={`${table.num} font-bold`}>{money(p.total)}</td>
                       <td className={table.td}>
                         <Badge tone={p.status === "cancelled" ? "red" : p.sentCount ? "green" : "amber"}>{p.status === "cancelled" ? PO_STATUS_LABEL.cancelled : p.sentCount ? "Sent" : "Not sent"}</Badge>
-                        <Link href={link} className={`${btn.ghost} ml-2`}>
-                          Open
-                        </Link>
+                      </td>
+                      <td className={`${table.td} text-right`}>
+                        <div className="inline-flex items-center gap-1">
+                          <PdfPreviewButton company={company} doc={{ kind: "po", po: poView(p) }} />
+                          <Link href={link} className={btn.ghost}>
+                            Open
+                          </Link>
+                        </div>
                       </td>
                     </tr>
                   );

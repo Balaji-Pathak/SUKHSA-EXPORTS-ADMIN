@@ -9,7 +9,8 @@ import { FormError, Modal } from "@/components/ui/Modal";
 import { api } from "@/lib/client/api";
 import { toast } from "@/components/ui/dialogs";
 import { UOMS } from "@/lib/inventory/catalog";
-import { phoneLabel } from "@/lib/purchase/rfq";
+import { GST_RATES, money, phoneLabel } from "@/lib/purchase/rfq";
+import { poFigures } from "@/lib/purchase/po";
 import type { ProductOption, RfqView, VendorView } from "@/lib/services/purchase";
 import { VendorForm } from "./VendorsPanel";
 import { ItemPicker } from "./ItemPicker";
@@ -19,12 +20,12 @@ import type { CategoryOption } from "@/components/inventory/ProductForm";
  * One RFQ item. "existing" = an Inventory product picked from the list (its unit comes with it); "new" = an item filled in
  * here (name, category, unit), sent as it is or first saved to Inventory with "Save as product".
  */
-type Line = { key: string; id?: string; mode: "existing" | "new"; productId: string | null; text: string; categoryId: string; uom: string; quantity: string; spec: string };
+type Line = { key: string; id?: string; mode: "existing" | "new"; productId: string | null; text: string; categoryId: string; uom: string; quantity: string; spec: string; rate: string };
 
 const loose = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 let n = 0;
 const newKey = () => `l${++n}`;
-const blank = (categoryId = ""): Line => ({ key: newKey(), mode: "existing", productId: null, text: "", categoryId, uom: "PCS", quantity: "", spec: "" });
+const blank = (categoryId = ""): Line => ({ key: newKey(), mode: "existing", productId: null, text: "", categoryId, uom: "PCS", quantity: "", spec: "", rate: "" });
 /** The item search covers Raw Material and Semi-Finished: one of them, or both ("Mix"). */
 type Filter = "raw" | "semi" | "mix";
 const isRaw = (c: string) => /raw/i.test(c);
@@ -32,9 +33,12 @@ const isSemi = (c: string) => /semi/i.test(c);
 
 /**
  * New / edit Request for Quotation, in three parts: the details (dates, delivery, terms), the items (an inventory
- * product picked by code or name, or any item typed in, with unit, quantity and spec) and the vendors to ask.
+ * product picked by code or name, or any item typed in, with unit, quantity and spec) and the vendors to ask
+ * (optional: with none, a plain copy is shared with anyone).
+ * mode "po": the same form makes a direct Purchase Order (no RFQ): one vendor, and the rate of each item typed in.
  */
 export function RfqForm({
+  mode = "rfq",
   rfq,
   products: initialProducts,
   categories,
@@ -43,6 +47,8 @@ export function RfqForm({
   today,
   defaults,
 }: {
+  /** "po" = a direct Purchase Order: one vendor and a rate for each item */
+  mode?: "rfq" | "po";
   rfq: RfqView | null;
   products: ProductOption[];
   /** Inventory categories (for the filter and a new product) */
@@ -58,7 +64,7 @@ export function RfqForm({
   const [error, setError] = useState<string | null>(null);
   const [lines, setLines] = useState<Line[]>(() =>
     rfq
-      ? rfq.items.map((i) => ({ key: newKey(), id: i.id, mode: i.productId ? "existing" : "new", productId: i.productId, text: i.name, categoryId: "", uom: i.uom, quantity: String(i.quantity), spec: i.spec ?? "" }))
+      ? rfq.items.map((i) => ({ key: newKey(), id: i.id, mode: i.productId ? "existing" : "new", productId: i.productId, text: i.name, categoryId: "", uom: i.uom, quantity: String(i.quantity), spec: i.spec ?? "", rate: "" }))
       : [blank()],
   );
   const [picked, setPicked] = useState<string[]>(() => rfq?.vendors.map((v) => v.vendorId) ?? []);
@@ -78,6 +84,15 @@ export function RfqForm({
   const [saving, setSaving] = useState<string | null>(null);
   const [lineErrors, setLineErrors] = useState<Record<string, string>>({});
   const quoted = new Set(rfq?.vendors.filter((v) => v.quote).map((v) => v.vendorId));
+  const po = mode === "po";
+  const [gst, setGst] = useState("18");
+  const [freight, setFreight] = useState("");
+  const filled = lines.filter((l) => l.text.trim() || l.quantity);
+  const totals = poFigures(
+    filled.map((l) => ({ rate: Number(l.rate) || 0, quantity: Number(l.quantity) || 0 })),
+    Number(gst) || 0,
+    Number(freight) || 0,
+  );
 
   const setLine = (key: string, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   const lineError = (key: string, msg: string | null) => setLineErrors((e) => { const n = { ...e }; if (msg) n[key] = msg; else delete n[key]; return n; });
@@ -111,7 +126,8 @@ export function RfqForm({
   const vendorList = vendors
     .filter((v) => v.active || picked.includes(v.id))
     .filter((v) => picked.includes(v.id) || words.every((w) => loose(`${v.name} ${v.city ?? ""} ${v.supplies ?? ""} ${v.contactPerson ?? ""}`).includes(w)));
-  const toggle = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  // A PO has one vendor; an RFQ any number (or none)
+  const toggle = (id: string) => setPicked((p) => (po ? (p.includes(id) ? [] : [id]) : p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
 
   const submit = (f: FormData) =>
     run(async () => {
@@ -127,8 +143,27 @@ export function RfqForm({
         .filter((l) => l.text.trim() || l.quantity)
         .map((l) => {
           const p = l.productId ? products.find((x) => x.id === l.productId) : undefined;
-          return { id: l.id, productId: l.productId, name: p ? p.name : l.text.trim(), uom: l.uom, quantity: l.quantity, spec: l.spec };
+          return { id: l.id, productId: l.productId, name: p ? p.name : l.text.trim(), uom: l.uom, quantity: l.quantity, spec: l.spec, ...(po ? { rate: l.rate } : {}) };
         });
+      if (po) {
+        const noRate = lines.findIndex((l) => (l.text.trim() || l.quantity) && !(Number(l.rate) > 0));
+        if (noRate >= 0) {
+          lineError(lines[noRate]!.key, "Enter the rate");
+          setError(`Item ${noRate + 1}: enter the rate per unit.`);
+          return;
+        }
+        try {
+          const res = await api<{ poNo: string }>("/api/v1/purchase-orders", {
+            body: { vendorId: picked[0] ?? null, date: f.get("date"), deliveryBy: f.get("deliveryBy"), deliveryPlace: f.get("deliveryPlace"), paymentTerms: f.get("paymentTerms"), terms: f.get("terms"), gstPercent: gst, freight: freight || 0, items },
+          });
+          router.push(`/purchase/orders/${res.poNo}`);
+          router.refresh();
+        } catch (e) {
+          setError((e as Error).message);
+          window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+        }
+        return;
+      }
       const body = {
         subject: f.get("subject"),
         date: f.get("date"),
@@ -178,23 +213,27 @@ export function RfqForm({
         }}
       >
         <Card>
-          {section(ClipboardList, "RFQ details", "Printed on the RFQ every vendor gets.")}
+          {section(ClipboardList, po ? "Order details" : "RFQ details", po ? "Printed on the PO." : "Printed on the RFQ every vendor gets.")}
           <div className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3">
-            <label className="block sm:col-span-2 lg:col-span-3">
-              <span className={field.label}>Subject {opt}</span>
-              <input name="subject" defaultValue={rfq?.subject ?? ""} maxLength={120} placeholder="e.g. Paint and thinner for January" className={field.input} />
-            </label>
+            {!po && (
+              <label className="block sm:col-span-2 lg:col-span-3">
+                <span className={field.label}>Subject {opt}</span>
+                <input name="subject" defaultValue={rfq?.subject ?? ""} maxLength={120} placeholder="e.g. Paint and thinner for January" className={field.input} />
+              </label>
+            )}
             <label className="block">
-              <span className={field.label}>RFQ date {req}</span>
+              <span className={field.label}>{po ? "PO date" : "RFQ date"} {req}</span>
               <input name="date" type="date" defaultValue={rfq?.date ?? today} className={field.input} required />
             </label>
+            {!po && (
+              <label className="block">
+                <span className={field.label}>Quotes wanted by {req}</span>
+                <input name="dueDate" type="date" defaultValue={rfq?.dueDate ?? defaults.dueDate} className={field.input} required />
+                <span className={field.hint}>The last date for vendors to reply.</span>
+              </label>
+            )}
             <label className="block">
-              <span className={field.label}>Quotes wanted by {req}</span>
-              <input name="dueDate" type="date" defaultValue={rfq?.dueDate ?? defaults.dueDate} className={field.input} required />
-              <span className={field.hint}>The last date for vendors to reply.</span>
-            </label>
-            <label className="block">
-              <span className={field.label}>Goods wanted by {opt}</span>
+              <span className={field.label}>{po ? "Deliver by" : "Goods wanted by"} {opt}</span>
               <input name="deliveryBy" type="date" defaultValue={rfq?.deliveryBy ?? ""} className={field.input} />
             </label>
             <label className="block sm:col-span-2">
@@ -202,7 +241,7 @@ export function RfqForm({
               <input name="deliveryPlace" defaultValue={rfq?.deliveryPlace ?? defaults.deliveryPlace} maxLength={300} className={field.input} required />
             </label>
             <label className="block">
-              <span className={field.label}>Our payment terms {opt}</span>
+              <span className={field.label}>{po ? "Payment terms" : "Our payment terms"} {opt}</span>
               <input name="paymentTerms" defaultValue={rfq?.paymentTerms ?? ""} maxLength={200} placeholder="e.g. 30 days credit" className={field.input} />
             </label>
             <label className="block sm:col-span-2 lg:col-span-3">
@@ -253,6 +292,13 @@ export function RfqForm({
                     <span className={field.label}>Specification / make / grade {opt}</span>
                     <input value={l.spec} onChange={(e) => setLine(l.key, { spec: e.target.value })} maxLength={300} placeholder="e.g. IS 2062, Tata / JSW" className={field.input} />
                   </label>
+                  {po && (
+                    <label className="block">
+                      <span className={field.label}>Rate / unit (₹) {req}</span>
+                      <input value={l.rate} onChange={(e) => (setLine(l.key, { rate: e.target.value }), lineError(l.key, null))} type="number" min={0} step="any" inputMode="decimal" placeholder="Before GST" aria-label={`Rate of item ${i + 1}`} className={`${field.input} text-right tabular-nums`} />
+                      <span className={field.hint}>{Number(l.rate) > 0 && Number(l.quantity) > 0 ? `Amount ${money(Math.round(Number(l.rate) * Number(l.quantity) * 100) / 100)}` : "\u00a0"}</span>
+                    </label>
+                  )}
                 </>
               );
               return (
@@ -279,7 +325,7 @@ export function RfqForm({
                     </button>
                   </div>
                   {l.mode === "existing" ? (
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,2.2fr)_7rem_8rem_minmax(0,1.6fr)]">
+                    <div className={`grid gap-3 sm:grid-cols-2 ${po ? "lg:grid-cols-[minmax(0,2.2fr)_7rem_8rem_minmax(0,1.6fr)_9rem]" : "lg:grid-cols-[minmax(0,2.2fr)_7rem_8rem_minmax(0,1.6fr)]"}`}>
                       <div className="sm:col-span-2 lg:col-span-1">
                         <span className={field.label}>Product {req}</span>
                         <ItemPicker products={searchable} allProducts={products} productId={l.productId} text={l.text} onPick={(p) => pick(l, p)} onType={(text) => (setLine(l.key, { text, productId: null }), lineError(l.key, null))} label={`Item ${i + 1}`} placeholder={filter === "raw" ? "Search Raw Material" : filter === "semi" ? "Search Semi-Finished" : "Search Raw Material and Semi-Finished"} />
@@ -289,7 +335,7 @@ export function RfqForm({
                       {qtySpec}
                     </div>
                   ) : (
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_7rem_8rem_minmax(0,1.6fr)]">
+                    <div className={`grid gap-3 sm:grid-cols-2 ${po ? "lg:grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_7rem_8rem_minmax(0,1.6fr)_9rem]" : "lg:grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_7rem_8rem_minmax(0,1.6fr)]"}`}>
                       <label className="block sm:col-span-2 lg:col-span-1">
                         <span className={field.label}>Item name {req}</span>
                         <input value={l.text} onChange={(e) => (setLine(l.key, { text: e.target.value }), lineError(l.key, null))} maxLength={150} placeholder="e.g. MS Pipe 25 NB" className={field.input} />
@@ -333,7 +379,9 @@ export function RfqForm({
         </Card>
 
         <Card>
-          {section(Truck, "Vendors to ask", `${picked.length} chosen. Each one gets their own copy of the RFQ on WhatsApp.`)}
+          {po
+            ? section(Truck, "Vendor (optional)", picked.length ? `${vendors.find((v) => v.id === picked[0])?.name ?? "1"} chosen. The PO is made for this vendor.` : "None chosen: the PO is saved without a vendor. You can choose one later on the PO's page.")
+            : section(Truck, "Vendors to ask (optional)", picked.length ? `${picked.length} chosen. Each one gets their own copy of the RFQ on WhatsApp.` : "None chosen: you can still share a plain copy of the RFQ with anyone on WhatsApp, and add vendors later.")}
           <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3">
             <div className="relative min-w-0 flex-1 sm:max-w-xs">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-faint" />
@@ -372,19 +420,56 @@ export function RfqForm({
           )}
         </Card>
 
+        {po && (
+          <Card>
+            <div className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-4">
+              <label className="block">
+                <span className={field.label}>GST %</span>
+                <select value={gst} onChange={(e) => setGst(e.target.value)} className={field.input}>
+                  {GST_RATES.map(String).map((g) => (
+                    <option key={g} value={g}>
+                      {g === "0" ? "0% (rates include GST / none)" : `${g}%`}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block">
+                <span className={field.label}>Freight (₹) {opt}</span>
+                <input value={freight} onChange={(e) => setFreight(e.target.value)} type="number" min={0} step="any" inputMode="decimal" placeholder="0 = free delivery" className={field.input} />
+              </label>
+              <div className="rounded-2xl bg-brand-soft/60 px-4 py-3 text-sm sm:col-span-2">
+                <div className="flex justify-between text-ink-soft">
+                  <span>Items ({filled.length})</span>
+                  <span className="tabular-nums">{money(totals.subtotal)}</span>
+                </div>
+                <div className="flex justify-between text-ink-soft">
+                  <span>Freight + GST ({Number(gst) || 0}%)</span>
+                  <span className="tabular-nums">
+                    {money(totals.freight)} + {money(totals.gst)}
+                  </span>
+                </div>
+                <div className="mt-1 flex justify-between border-t border-brand/20 pt-1 text-base font-extrabold text-brand">
+                  <span>PO total</span>
+                  <span className="tabular-nums">{money(totals.total)}</span>
+                </div>
+              </div>
+            </div>
+          </Card>
+        )}
+
         <FormError message={error} />
         <div className="flex flex-wrap justify-end gap-2">
-          <Link href={rfq ? `/purchase/rfq/${rfq.rfqNo}` : "/purchase/rfq"} className={btn.secondary}>
+          <Link href={po ? "/purchase/orders" : rfq ? `/purchase/rfq/${rfq.rfqNo}` : "/purchase/rfq"} className={btn.secondary}>
             Cancel
           </Link>
           <button type="submit" disabled={pending} className={btn.primary}>
-            {pending ? "Saving…" : rfq ? "Save changes" : "Create RFQ"}
+            {pending ? "Saving…" : po ? `Create purchase order · ${money(totals.total)}` : rfq ? "Save changes" : "Create RFQ"}
           </button>
         </div>
       </form>
 
-      <Modal open={addingVendor} onClose={() => setAddingVendor(false)} title="Add vendor" subtitle="They are added to the vendor list and chosen for this RFQ." size="lg">
-        {addingVendor && <VendorForm vendor={null} onDone={() => setAddingVendor(false)} onSaved={(id) => setPicked((p) => [...p, id])} />}
+      <Modal open={addingVendor} onClose={() => setAddingVendor(false)} title="Add vendor" subtitle={`They are added to the vendor list and chosen for this ${po ? "PO" : "RFQ"}.`} size="lg">
+        {addingVendor && <VendorForm vendor={null} onDone={() => setAddingVendor(false)} onSaved={(id) => setPicked((p) => (po ? [id] : [...p, id]))} />}
       </Modal>
     </>
   );

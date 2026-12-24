@@ -107,6 +107,7 @@ export const ACTION_LABEL: Record<string, string> = {
   "rfq.cancel": "Cancelled a Request for Quotation",
   "po.create": "New Purchase Order",
   "po.sent": "Shared a Purchase Order with the vendor",
+  "po.vendor": "Chose the vendor of a Purchase Order",
   "po.cancel": "Cancelled a Purchase Order",
   "model.create": "Saved a product model",
   "model.update": "Edited a product model",

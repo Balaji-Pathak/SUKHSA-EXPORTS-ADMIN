@@ -32,8 +32,9 @@ function LastPriceNote({ last, rate, full }: { last?: LastPrice; rate: number | 
   const d = rate == null ? null : Math.round((rate - last.rate) * 100) / 100;
   const pct = d != null && last.rate > 0 ? Math.round((d / last.rate) * 1000) / 10 : null;
   return (
-    <span className="mt-1 block text-xs text-ink-faint" title={`Quoted ${money(last.rate)} on ${dateLabel(last.on)} (${last.rfqNo})${last.won ? " · we bought from them" : ""}`}>
-      {monthLabel(last.on)}: {money(last.rate)}
+    <span className="mt-1 block text-xs text-ink-faint" title={last.paid ? `Ordered at ${money(last.rate)} on ${dateLabel(last.on)} (${last.rfqNo})` : `Quoted ${money(last.rate)} on ${dateLabel(last.on)} (${last.rfqNo})${last.won ? " · we bought from them" : ""}`}>
+      {monthLabel(last.on)}
+      {last.paid ? " PO" : ""}: {money(last.rate)}
       {full && ` · ${last.rfqNo}`}
       {d != null &&
         (d === 0 ? (
@@ -59,7 +60,7 @@ export function RfqDetail({ rfq, vendors, last, po, today, company, sender }: { 
   const [busy, setBusy] = useState<string | null>(null);
   const [quoting, setQuoting] = useState<RV | null>(null);
   const [awarding, setAwarding] = useState<RV | null>(null);
-  const [preview, setPreview] = useState<{ url: string; name: string; v: RV } | null>(null);
+  const [preview, setPreview] = useState<{ url: string; name: string; v: RV | null } | null>(null);
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
 
   const open = rfq.status === "open";
@@ -94,33 +95,37 @@ export function RfqDetail({ rfq, vendors, last, po, today, company, sender }: { 
     router.refresh();
   };
 
-  /** Share on WhatsApp: the PDF file through the phone's share sheet, or download + open the vendor's chat. */
-  const share = async (v: RV) => {
+  /**
+   * Share on WhatsApp: the PDF file through the phone's share sheet, or download + open the chat.
+   * v = null: the plain copy (no vendor named), for anyone; WhatsApp opens without a chat chosen.
+   */
+  const share = async (v: RV | null) => {
     const touch = window.matchMedia("(pointer: coarse)").matches;
     // Pop-ups are allowed only straight after a click, so the chat's tab is opened now and pointed at WhatsApp later.
     const tab = touch ? null : window.open("about:blank", "_blank");
-    setBusy(v.vendorId);
+    setBusy(v ? v.vendorId : "plain");
+    const sent = () => (v ? markSent(v) : api(`/api/v1/rfqs/${rfq.id}/shared`, { method: "POST" }).then(() => router.refresh()));
     try {
       const { blob, name } = await makePdf(v);
-      const full = byId.get(v.vendorId);
-      const text = rfqMessage({ rfqNo: rfq.rfqNo, items: rfq.items.length, dueDate: rfq.dueDate, vendorName: v.name, contactPerson: full?.contactPerson ?? null, company: company.name, sender });
+      const full = v ? byId.get(v.vendorId) : undefined;
+      const text = rfqMessage({ rfqNo: rfq.rfqNo, items: rfq.items.length, dueDate: rfq.dueDate, vendorName: v?.name ?? null, contactPerson: full?.contactPerson ?? null, company: company.name, sender });
       const file = new File([blob], name, { type: "application/pdf" });
       if (touch && navigator.canShare?.({ files: [file] })) {
         try {
           await navigator.share({ files: [file], text, title: `${rfq.rfqNo} · Request for Quotation` });
-          await markSent(v);
-          toast(`${rfq.rfqNo} shared. Choose ${v.name} in WhatsApp if you haven't.`);
+          await sent();
+          toast(v ? `${rfq.rfqNo} shared. Choose ${v.name} in WhatsApp if you haven't.` : `${rfq.rfqNo} shared.`);
           return;
         } catch (e) {
           if ((e as Error).name === "AbortError") return; // closed the share sheet: nothing was sent
         }
       }
       saveFile(blob, name);
-      const chat = `https://wa.me/${v.phone}?text=${encodeURIComponent(text)}`;
+      const chat = `https://wa.me/${v ? v.phone : ""}?text=${encodeURIComponent(text)}`;
       if (tab) tab.location.href = chat;
       else window.open(chat, "_blank");
-      await markSent(v);
-      toast(`${name} downloaded. Attach it in the WhatsApp chat with ${v.name} and send.`, "info");
+      await sent();
+      toast(v ? `${name} downloaded. Attach it in the WhatsApp chat with ${v.name} and send.` : `${name} downloaded. In WhatsApp, choose the chat, attach the PDF and send.`, "info");
     } catch (e) {
       tab?.close();
       toast(`Could not share: ${(e as Error).message}`, "error");
@@ -140,8 +145,8 @@ export function RfqDetail({ rfq, vendors, last, po, today, company, sender }: { 
       setBusy(null);
     }
   };
-  const showPreview = async (v: RV) => {
-    setBusy(`view:${v.vendorId}`);
+  const showPreview = async (v: RV | null) => {
+    setBusy(v ? `view:${v.vendorId}` : "view");
     try {
       const { blob, name } = await makePdf(v);
       setPreview({ url: URL.createObjectURL(blob), name, v });
@@ -187,6 +192,9 @@ export function RfqDetail({ rfq, vendors, last, po, today, company, sender }: { 
             <Link href="/purchase/rfq" className={btn.secondary}>
               All RFQs
             </Link>
+            <button type="button" onClick={() => void showPreview(null)} disabled={!!busy} className={btn.secondary} title="See the plain copy of the RFQ">
+              {busy === "view" ? <Loader2 className="size-4 animate-spin" /> : <Eye className="size-4" />} Preview
+            </button>
             {open && (
               <Link href={`/purchase/rfq/${rfq.rfqNo}/edit`} className={btn.primary}>
                 <Pencil className="size-4" /> Edit
@@ -226,75 +234,82 @@ export function RfqDetail({ rfq, vendors, last, po, today, company, sender }: { 
         </div>
       )}
 
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
-        {/* Details and items */}
-        <Card>
-          <div className="flex items-center gap-2 border-b border-line px-5 py-3.5 font-bold text-ink">
-            <ClipboardList className="size-4 text-brand" /> Details
-          </div>
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-3 px-5 py-4 text-sm">
-            <div>
-              <dt className="text-xs text-ink-faint">RFQ date</dt>
-              <dd className="font-semibold text-ink">{dateLabel(rfq.date)}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-ink-faint">Quotes wanted by</dt>
-              <dd className="font-semibold text-ink">
-                {dateLabel(rfq.dueDate)}
-                {open && (
-                  <span className={`ml-1.5 text-xs ${left < 0 ? "text-red-600" : left <= 1 ? "text-accent" : "text-ink-faint"}`}>
-                    {left < 0 ? `${-left} day${left === -1 ? "" : "s"} late` : left === 0 ? "today" : `in ${left} day${left === 1 ? "" : "s"}`}
+      {/* Details: the key dates and terms in one row */}
+      <Card>
+        <dl className="grid grid-cols-2 divide-line sm:grid-cols-3 lg:grid-cols-6 lg:divide-x">
+          {(
+            [
+              ["RFQ date", dateLabel(rfq.date), null],
+              [
+                "Quotes wanted by",
+                dateLabel(rfq.dueDate),
+                open ? (
+                  <span className={`text-xs font-semibold ${left < 0 ? "text-red-600" : left <= 1 ? "text-accent" : "text-ink-faint"}`}>
+                    {left < 0 ? `${-left} day${left === -1 ? "" : "s"} late` : left === 0 ? "due today" : `in ${left} day${left === 1 ? "" : "s"}`}
                   </span>
-                )}
-              </dd>
+                ) : null,
+              ],
+              ["Goods wanted by", rfq.deliveryBy ? dateLabel(rfq.deliveryBy) : "Earliest", null],
+              ["Payment terms", rfq.paymentTerms ?? "Vendor to state", null],
+            ] as const
+          ).map(([k, v, extra]) => (
+            <div key={k} className="px-5 py-4">
+              <dt className="text-xs text-ink-faint">{k}</dt>
+              <dd className="mt-0.5 font-semibold text-ink">{v}</dd>
+              {extra}
             </div>
-            <div>
-              <dt className="text-xs text-ink-faint">Goods wanted by</dt>
-              <dd className="font-semibold text-ink">{rfq.deliveryBy ? dateLabel(rfq.deliveryBy) : "Earliest"}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-ink-faint">Payment terms</dt>
-              <dd className="font-semibold text-ink">{rfq.paymentTerms ?? "Vendor to state"}</dd>
-            </div>
-            <div className="col-span-2">
-              <dt className="text-xs text-ink-faint">Deliver to</dt>
-              <dd className="font-semibold text-ink">{rfq.deliveryPlace}</dd>
-            </div>
-            {rfq.terms && (
-              <div className="col-span-2">
-                <dt className="text-xs text-ink-faint">Other terms</dt>
-                <dd className="whitespace-pre-line text-ink">{rfq.terms}</dd>
-              </div>
-            )}
-            <div className="col-span-2 text-xs text-ink-faint">Prepared by {rfq.preparedBy.name}</div>
-          </dl>
-          <div className={table.wrap}>
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr>
-                  <th className={table.th}>#</th>
-                  <th className={table.th}>Item</th>
-                  <th className={table.thNum}>Quantity</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rfq.items.map((it, i) => (
-                  <tr key={it.id}>
-                    <td className={`${table.td} w-8 text-ink-faint`}>{i + 1}</td>
-                    <td className={`${table.td} whitespace-normal`}>
-                      <span className="font-semibold text-ink">{it.name}</span>
-                      {it.productCode && <span className="ml-1.5 text-xs text-ink-faint">{it.productCode}</span>}
-                      {it.spec && <span className="block text-xs">{it.spec}</span>}
-                    </td>
-                    <td className={table.num}>
-                      {num(it.quantity)} <span className="text-xs text-ink-faint">{it.uom}</span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          ))}
+          <div className="col-span-2 px-5 py-4">
+            <dt className="text-xs text-ink-faint">Deliver to</dt>
+            <dd className="mt-0.5 text-sm font-semibold text-ink">{rfq.deliveryPlace}</dd>
+            <span className="text-xs text-ink-faint">Prepared by {rfq.preparedBy.name}</span>
           </div>
-        </Card>
+        </dl>
+        {rfq.terms && (
+          <div className="border-t border-line px-5 py-3 text-sm">
+            <span className="text-xs text-ink-faint">Other terms</span>
+            <p className="whitespace-pre-line text-ink">{rfq.terms}</p>
+          </div>
+        )}
+      </Card>
+
+      {/* Items */}
+      <Card>
+        <div className="flex items-center justify-between gap-2 border-b border-line px-5 py-3.5">
+          <span className="flex items-center gap-2 font-bold text-ink">
+            <ClipboardList className="size-4 text-brand" /> Items
+          </span>
+          <span className="text-xs text-ink-soft">
+            {rfq.items.length} item{rfq.items.length === 1 ? "" : "s"}
+          </span>
+        </div>
+        <div className={table.wrap}>
+          <table className={`${table.table} min-w-[640px]`}>
+            <thead>
+              <tr>
+                <th className={`${table.th} w-10`}>#</th>
+                <th className={table.th}>Item</th>
+                <th className={table.th}>Code</th>
+                <th className={table.th}>Specification</th>
+                <th className={table.thNum}>Quantity</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rfq.items.map((it, i) => (
+                <tr key={it.id} className={table.row}>
+                  <td className={`${table.td} text-ink-faint`}>{i + 1}</td>
+                  <td className={`${table.td} whitespace-normal font-semibold text-ink`}>{it.name}</td>
+                  <td className={`${table.td} text-xs text-ink-faint`}>{it.productCode ?? "—"}</td>
+                  <td className={`${table.td} whitespace-normal text-xs`}>{it.spec ?? <span className="text-ink-faint">—</span>}</td>
+                  <td className={table.num}>
+                    <span className="font-semibold text-ink">{num(it.quantity)}</span> <span className="text-xs text-ink-faint">{it.uom}</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
 
         {/* Vendors: share, PDF, quote */}
         <Card>
@@ -307,6 +322,37 @@ export function RfqDetail({ rfq, vendors, last, po, today, company, sender }: { 
             </span>
           </div>
           <ul className="divide-y divide-line">
+            {/* Plain copy: no vendor named, for sharing with anyone (works with no vendors on the RFQ) */}
+            <li className="flex flex-wrap items-center gap-x-4 gap-y-2 bg-surface-2/40 px-5 py-3.5">
+              <div className="min-w-0 flex-1 basis-56">
+                <span className="font-semibold text-ink">Plain copy</span>
+                <div className="text-xs text-ink-soft">
+                  No vendor name on it: share with anyone.{" "}
+                  {rfq.shared ? (
+                    <span>
+                      Shared {ago(rfq.shared.at)}
+                      {rfq.shared.count > 1 ? ` (${rfq.shared.count} times)` : ""}
+                    </span>
+                  ) : (
+                    <span className="text-ink-faint">Not shared yet</span>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {rfq.status !== "cancelled" && (
+                  <button type="button" onClick={() => void share(null)} disabled={!!busy} className="inline-flex items-center gap-1.5 rounded-xl bg-[#25D366] px-3 py-2 text-xs font-bold text-white shadow-sm transition hover:brightness-95 disabled:opacity-60">
+                    {busy === "plain" ? <Loader2 className="size-3.5 animate-spin" /> : <MessageCircle className="size-3.5" />}
+                    {rfq.shared ? "Share again" : "Share on WhatsApp"}
+                  </button>
+                )}
+                <button type="button" onClick={() => void showPreview(null)} disabled={!!busy} className={btn.ghost} title="See the plain copy of the RFQ">
+                  {busy === "view" ? <Loader2 className="size-3.5 animate-spin" /> : <Eye className="size-3.5" />} Preview
+                </button>
+                <button type="button" onClick={() => void download(null)} disabled={!!busy} className={btn.ghost} title="Download the plain copy of the RFQ">
+                  {busy === "pdf" ? <Loader2 className="size-3.5 animate-spin" /> : <FileDown className="size-3.5" />} PDF
+                </button>
+              </div>
+            </li>
             {rfq.vendors.map((v) => {
               const f = v.quote ? quoteFigures(rfq.items, v.quote) : null;
               const r = rank.get(v.vendorId);
@@ -366,7 +412,6 @@ export function RfqDetail({ rfq, vendors, last, po, today, company, sender }: { 
             })}
           </ul>
         </Card>
-      </div>
 
       {/* Comparison */}
       <Card>
@@ -514,7 +559,7 @@ export function RfqDetail({ rfq, vendors, last, po, today, company, sender }: { 
       <Modal open={!!awarding} onClose={() => setAwarding(null)} title={awarding ? `Choose ${awarding.name}?` : ""} subtitle="The RFQ is closed with this vendor. You can undo it later.">
         {awarding && <AwardForm rfq={rfq} v={awarding} rank={rank.get(awarding.vendorId) ?? null} onDone={() => setAwarding(null)} />}
       </Modal>
-      <Modal open={!!preview} onClose={() => setPreview(null)} title={preview ? `${rfq.rfqNo} · ${preview.v.name}'s copy` : ""} subtitle={preview?.name} size="xl">
+      <Modal open={!!preview} onClose={() => setPreview(null)} title={preview ? `${rfq.rfqNo} · ${preview.v ? `${preview.v.name}'s copy` : "Plain copy"}` : ""} subtitle={preview?.name} size="xl">
         {preview && (
           <div className="flex flex-col">
             <PdfFrame url={preview.url} title={`PDF preview of ${rfq.rfqNo}`} />

@@ -162,7 +162,8 @@ export const rfqInput = z
     paymentTerms: text(200),
     terms: text(1500, "Terms are too long"),
     items: z.array(itemInput).min(1, "Add at least one item").max(100, "At most 100 items on one RFQ"),
-    vendorIds: z.array(z.string()).min(1, "Choose at least one vendor").max(30, "At most 30 vendors on one RFQ"),
+    /** Optional: with no vendor, a plain copy of the RFQ is shared with anyone */
+    vendorIds: z.array(z.string()).max(30, "At most 30 vendors on one RFQ").default([]),
   })
   .refine((r) => r.dueDate >= r.date, { message: "Quotes can't be due before the RFQ date", path: ["dueDate"] })
   .refine((r) => !r.deliveryBy || r.deliveryBy >= r.date, { message: "Delivery can't be before the RFQ date", path: ["deliveryBy"] });
@@ -216,7 +217,7 @@ const rfqAudit = (r: Rfq) => ({
   "delivery by": r.deliveryBy,
   "deliver to": r.deliveryPlace,
   items: r.items.map((i) => `${i.name} × ${i.quantity} ${i.uom}`).join("; "),
-  vendors: r.vendors.map((v) => v.name).join(", "),
+  vendors: r.vendors.map((v) => v.name).join(", ") || "none (plain copy)",
 });
 
 export async function createRfq(input: z.infer<typeof rfqInput>, actor: Actor) {
@@ -226,7 +227,7 @@ export async function createRfq(input: z.infer<typeof rfqInput>, actor: Actor) {
   const doc: Rfq = {
     rfqNo: await nextNo("rfq_counter", "RFQ"),
     subject: input.subject, date: input.date, dueDate: input.dueDate, deliveryBy: input.deliveryBy, deliveryPlace: input.deliveryPlace,
-    paymentTerms: input.paymentTerms, terms: input.terms, items, vendors, status: "open", award: null, cancelled: null,
+    paymentTerms: input.paymentTerms, terms: input.terms, items, vendors, shared: null, status: "open", award: null, cancelled: null,
     preparedBy: { id: actor.id, name: who(actor), email: actor.email, role: actor.role }, createdAt: now, updatedAt: now,
   };
   const res = await rfqs.insertOne(doc);
@@ -272,6 +273,17 @@ export async function markSent(id: string, vendorId: string, actor: Actor) {
   if (!v) throw notFound("Vendor on this RFQ");
   await rfqs.updateOne({ _id: r._id, "vendors.vendorId": vendorId }, { $set: { "vendors.$.sentAt": new Date(), "vendors.$.sentBy": who(actor), updatedAt: new Date() }, $inc: { "vendors.$.sentCount": 1 } });
   await logChange(actor, { action: "rfq.sent", entity: "rfq", entityId: r.rfqNo, changes: diff(null, { vendor: v.name, whatsapp: v.phone, time: v.sentCount + 1 }) });
+  return { ok: true };
+}
+
+/** The plain copy (no vendor named) was shared on WhatsApp or downloaded. */
+export async function markShared(id: string, actor: Actor) {
+  const { rfqs } = await cols();
+  const r = await openRfq(id);
+  if (r.status === "cancelled") throw new ApiError(409, `${r.rfqNo} is cancelled`);
+  const count = (r.shared?.count ?? 0) + 1;
+  await rfqs.updateOne({ _id: r._id }, { $set: { shared: { count, at: new Date(), by: who(actor) }, updatedAt: new Date() } });
+  await logChange(actor, { action: "rfq.sent", entity: "rfq", entityId: r.rfqNo, changes: diff(null, { copy: "plain (no vendor)", time: count }) });
   return { ok: true };
 }
 
@@ -398,21 +410,30 @@ export async function getRfq(rfqNo: string) {
 }
 
 /** A vendor's last price for an item: from their latest quote on an earlier RFQ. */
-export type LastPrice = { rate: number; rfqNo: string; on: string; won: boolean };
+/** rfqNo: where the price came from (an RFQ no., or a PO no. when paid = true) */
+export type LastPrice = { rate: number; rfqNo: string; on: string; won: boolean; paid?: boolean };
 
 /**
  * For each vendor on this RFQ, their last quoted rate of each item on earlier RFQs (any status), matched by
  * product, or by the item name when it was typed. vendorId -> item id -> price.
  */
 export async function lastPrices(r: Rfq): Promise<Record<string, Record<string, LastPrice>>> {
-  const { rfqs } = await cols();
+  const { rfqs, pos } = await cols();
   const ids = r.vendors.map((v) => v.vendorId);
   const keyOf = (i: { productId: string | null; name: string }) => (i.productId ? `p:${i.productId}` : `n:${i.name.trim().toLowerCase()}`);
-  const past = await rfqs
-    .find({ _id: { $ne: r._id }, date: { $lte: r.date }, vendors: { $elemMatch: { vendorId: { $in: ids }, quote: { $ne: null } } } })
-    .sort({ date: -1, rfqNo: -1 })
-    .limit(300)
-    .toArray();
+  const [past, paid] = await Promise.all([
+    rfqs
+      .find({ _id: { $ne: r._id }, date: { $lte: r.date }, vendors: { $elemMatch: { vendorId: { $in: ids }, quote: { $ne: null } } } })
+      .sort({ date: -1, rfqNo: -1 })
+      .limit(300)
+      .toArray(),
+    // What we actually ordered at (issued POs, from an RFQ or direct), not this RFQ's own PO
+    pos
+      .find({ status: "issued", "vendor.vendorId": { $in: ids }, date: { $lte: r.date }, rfqId: { $ne: String(r._id) } })
+      .sort({ date: -1, poNo: -1 })
+      .limit(300)
+      .toArray(),
+  ]);
   const out: Record<string, Record<string, LastPrice>> = {};
   for (const v of r.vendors) {
     const mine: Record<string, LastPrice> = {};
@@ -425,6 +446,14 @@ export async function lastPrices(r: Rfq): Promise<Record<string, Record<string, 
         mine[it.id] = { rate: pv.quote!.rates[pi.id]!, rfqNo: p.rfqNo, on: pv.quote!.receivedOn, won: p.status === "awarded" && p.award?.vendorId === v.vendorId };
         break;
       }
+      // A PO rate as new as the quote (or newer) wins: it's the price we paid
+      for (const o of paid) {
+        if (o.vendor?.vendorId !== v.vendorId) continue;
+        const line = o.items.find((x) => keyOf(x) === k);
+        if (!line) continue;
+        if (!mine[it.id] || o.date >= mine[it.id]!.on) mine[it.id] = { rate: line.rate, rfqNo: o.poNo, on: o.date, won: true, paid: true };
+        break;
+      }
     }
     out[v.vendorId] = mine;
   }
@@ -434,6 +463,7 @@ export async function lastPrices(r: Rfq): Promise<Record<string, Record<string, 
 export const rfqView = (r: Rfq) => ({
   id: String(r._id), rfqNo: r.rfqNo, subject: r.subject, date: r.date, dueDate: r.dueDate, deliveryBy: r.deliveryBy, deliveryPlace: r.deliveryPlace,
   paymentTerms: r.paymentTerms, terms: r.terms, items: r.items, status: r.status, stage: rfqStage(r),
+  shared: r.shared ? { count: r.shared.count, at: r.shared.at.toISOString(), by: r.shared.by } : null,
   vendors: r.vendors.map((v) => ({ vendorId: v.vendorId, name: v.name, phone: v.phone, sentAt: v.sentAt?.toISOString() ?? null, sentBy: v.sentBy, sentCount: v.sentCount, quote: v.quote ? { ...v.quote, enteredAt: v.quote.enteredAt.toISOString() } : null })),
   award: r.award ? { ...r.award, at: r.award.at.toISOString() } : null,
   cancelled: r.cancelled ? { ...r.cancelled, at: r.cancelled.at.toISOString() } : null,
@@ -466,9 +496,28 @@ export const poInput = z
   })
   .refine((p) => !p.deliveryBy || p.deliveryBy >= p.date, { message: "Delivery can't be before the PO date", path: ["deliveryBy"] });
 
+/** A direct PO (no RFQ): the vendor, and the items with the rate we type in. */
+export const directPoInput = z
+  .object({
+    /** Optional: the vendor can be chosen later on the PO's page */
+    vendorId: z.string().nullable().optional().transform((s) => s || null),
+    date: day("Choose the PO date"),
+    deliveryBy: optDay("Choose a valid delivery date"),
+    deliveryPlace: z.string({ message: "Write where the goods are to be delivered" }).trim().min(3, "Write where the goods are to be delivered").max(300),
+    paymentTerms: text(200),
+    terms: text(1500, "Terms are too long"),
+    gstPercent: z.coerce.number({ message: "Choose the GST %" }).min(0).max(40, "GST % looks wrong"),
+    freight: money("freight").default(0),
+    items: z
+      .array(itemInput.extend({ rate: z.coerce.number({ message: "Enter the rate" }).positive("Enter the rate of every item").max(100_000_000) }))
+      .min(1, "Add at least one item")
+      .max(100, "At most 100 items on one PO"),
+  })
+  .refine((p) => !p.deliveryBy || p.deliveryBy >= p.date, { message: "Delivery can't be before the PO date", path: ["deliveryBy"] });
+
 const poAudit = (p: PurchaseOrder) => ({
-  rfq: p.rfqNo,
-  vendor: p.vendor.name,
+  rfq: p.rfqNo ?? "direct (no RFQ)",
+  vendor: p.vendor?.name ?? "not chosen yet",
   date: p.date,
   "delivery by": p.deliveryBy,
   items: p.items.map((i) => `${i.name} × ${i.quantity} ${i.uom} @ ${i.rate}`).join("; "),
@@ -516,6 +565,47 @@ export async function createPo(input: z.infer<typeof poInput>, actor: Actor) {
   return doc;
 }
 
+const vendorOnPo = (v: Vendor) => ({ vendorId: String(v._id), code: v.code, name: v.name, contactPerson: v.contactPerson, phone: v.phone, email: v.email, gstin: v.gstin, address: v.address, city: v.city });
+
+/** Choose the vendor of a PO that was made without one (only while it has none and isn't cancelled). */
+export async function setPoVendor(id: string, vendorId: string, actor: Actor) {
+  const { pos, vendors } = await cols();
+  const p = await findPo(id);
+  if (p.status !== "issued") throw new ApiError(409, `${p.poNo} is cancelled`);
+  if (p.vendor) throw new ApiError(409, `${p.poNo} already has a vendor (${p.vendor.name})`);
+  const v = await vendors.findOne({ _id: oid(vendorId, "Vendor") });
+  if (!v || !v.active) throw new ApiError(400, "Choose the vendor from the list");
+  const vendor = vendorOnPo(v);
+  await pos.updateOne({ _id: p._id, vendor: null }, { $set: { vendor, updatedAt: new Date() } });
+  await logChange(actor, { action: "po.vendor", entity: "po", entityId: p.poNo, changes: { vendor: { from: null, to: v.name } } });
+  return { ok: true };
+}
+
+/** Make a PO straight away, without an RFQ: we type the rate of each item; the vendor is optional (chosen later). */
+export async function createDirectPo(input: z.infer<typeof directPoInput>, actor: Actor) {
+  const { pos, vendors } = await cols();
+  const v = input.vendorId ? await vendors.findOne({ _id: oid(input.vendorId, "Vendor") }) : null;
+  if (input.vendorId && (!v || !v.active)) throw new ApiError(400, "Choose the vendor from the list");
+  const built = await buildItems(input.items);
+  const items = built.map((it, n): PoItem => ({ id: it.id, productId: it.productId, productCode: it.productCode, name: it.name, uom: it.uom, quantity: it.quantity, rate: input.items[n]!.rate, spec: it.spec }));
+  const f = poFigures(items, input.gstPercent, input.freight);
+  const now = new Date();
+  const poNo = await nextNo("po_counter", "PO");
+  const doc: PurchaseOrder = {
+    poNo,
+    rfqId: `direct:${poNo}`,
+    rfqNo: null,
+    vendor: v ? vendorOnPo(v) : null,
+    date: input.date, deliveryBy: input.deliveryBy, deliveryPlace: input.deliveryPlace, paymentTerms: input.paymentTerms, terms: input.terms,
+    items, gstPercent: input.gstPercent, freight: input.freight, subtotal: f.subtotal, gst: f.gst, total: f.total,
+    status: "issued", sentAt: null, sentBy: null, sentCount: 0, cancelled: null,
+    preparedBy: { id: actor.id, name: who(actor), email: actor.email, role: actor.role }, createdAt: now, updatedAt: now,
+  };
+  doc._id = (await pos.insertOne(doc)).insertedId;
+  await logChange(actor, { action: "po.create", entity: "po", entityId: doc.poNo, changes: diff(null, poAudit(doc)) });
+  return doc;
+}
+
 async function findPo(id: string) {
   const { pos } = await cols();
   const p = await pos.findOne({ _id: oid(id, "Purchase order") });
@@ -529,7 +619,7 @@ export async function markPoSent(id: string, actor: Actor) {
   const p = await findPo(id);
   if (p.status === "cancelled") throw new ApiError(409, `${p.poNo} is cancelled`);
   await pos.updateOne({ _id: p._id }, { $set: { sentAt: new Date(), sentBy: who(actor), updatedAt: new Date() }, $inc: { sentCount: 1 } });
-  await logChange(actor, { action: "po.sent", entity: "po", entityId: p.poNo, changes: diff(null, { vendor: p.vendor.name, whatsapp: p.vendor.phone, time: p.sentCount + 1 }) });
+  await logChange(actor, { action: "po.sent", entity: "po", entityId: p.poNo, changes: diff(null, { vendor: p.vendor?.name ?? "no vendor (plain copy)", whatsapp: p.vendor?.phone ?? null, time: p.sentCount + 1 }) });
   return { ok: true };
 }
 
