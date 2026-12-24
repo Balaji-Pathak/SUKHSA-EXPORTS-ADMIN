@@ -15,6 +15,10 @@ export const PARTS = ["fix", "runner", "pair", "piece"] as const;
 export type Part = (typeof PARTS)[number];
 export const PART_LABEL: Record<Part, string> = { fix: "Jaam", runner: "Runner", pair: "Pair", piece: "Piece" };
 
+/** What an employee did on the Dhalae (casting) work of an entry. Optional, picked before the employee. */
+export const OPERATIONS = ["Main Operator", "Tagadi pe", "Finishing pe", "Farma Khulae/Kasae Small", "Farma Khulae/Kasae Big", "Rest"] as const;
+export type Operation = (typeof OPERATIONS)[number];
+
 export const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 export const r3 = (n: number) => Math.round((n + Number.EPSILON) * 1000) / 1000;
 

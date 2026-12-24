@@ -9,7 +9,7 @@ import { btn, field } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
 import { dayLabel, fmtRupees, monthLabel, todayIST } from "@/lib/dates";
-import { PART_LABEL, costFigures, fmtKg, partsFor, unitWeightFor, type CostGroup, type Part } from "@/lib/production-cost";
+import { OPERATIONS, PART_LABEL, costFigures, fmtKg, partsFor, unitWeightFor, type CostGroup, type Part } from "@/lib/production-cost";
 import type { CostEntry, Person } from "./ProductionCostPanel";
 
 const num = (n: number, d = 2) => n.toLocaleString("en-IN", { maximumFractionDigits: d });
@@ -22,11 +22,11 @@ const squash = (s: string) => loose(s).replace(/ /g, "");
 
 /** One line of the product table: a stone, its part and the quantity typed (a stone may have a 2nd line for another part). */
 type Line = { id: string; group: string; part: Part | ""; qty: string };
-type WorkerRow = { key: number; employeeId: string; hours: string };
+type WorkerRow = { key: number; operation: string; employeeId: string; hours: string };
 /** Theka work of the date (from the Theka work page); usedBy = date of another production already counting it */
 type ThekaPick = { id: string; date?: string | null; empCode: string; name: string; operationName: string; pieces: number; rate: number; amount: number; usedBy?: string | null };
 let rowKey = 0;
-const blankWorker = (): WorkerRow => ({ key: ++rowKey, employeeId: "", hours: "" });
+const blankWorker = (): WorkerRow => ({ key: ++rowKey, operation: "", employeeId: "", hours: "" });
 const defaultPart = (g: CostGroup): Part | "" => {
   const ps = partsFor(g);
   return ps.includes("pair") ? "pair" : (ps[0] ?? "");
@@ -60,7 +60,7 @@ export function ProductionCostForm({ basePath, month, catalog, employees, entry 
   const [q, setQ] = useState("");
   const [onlyEntered, setOnlyEntered] = useState(!!entry);
   const [lines, setLines] = useState<Record<string, Line>>(initialLines);
-  const [workers, setWorkers] = useState<WorkerRow[]>(() => (entry?.workers.length ? entry.workers.map((w) => ({ key: ++rowKey, employeeId: w.employeeId, hours: String(w.hours) })) : [blankWorker()]));
+  const [workers, setWorkers] = useState<WorkerRow[]>(() => (entry?.workers.length ? entry.workers.map((w) => ({ key: ++rowKey, operation: w.operation ?? "", employeeId: w.employeeId, hours: String(w.hours) })) : [blankWorker()]));
   const [note, setNote] = useState(entry?.note ?? "");
   const [theka, setTheka] = useState<ThekaPick[]>(() => (entry?.theka ?? []).map((t) => ({ id: t.entryId, empCode: t.empCode, name: t.name, operationName: t.operationName, pieces: t.pieces, rate: t.rate, amount: t.amount })));
   const [thekaList, setThekaList] = useState<ThekaPick[] | null>(null);
@@ -118,10 +118,12 @@ export function ProductionCostForm({ basePath, month, catalog, employees, entry 
     workers.map((w) => ({ hours: Number(w.hours) || 0, hourlyRate: rateOf(w.employeeId) })),
     theka,
   );
-  const picked = workers.map((w) => w.employeeId).filter(Boolean);
+  // The same employee may work on two operations, but not twice on one.
+  const pairOf = (w: WorkerRow) => `${w.employeeId}#${w.operation}`;
+  const picked = workers.filter((w) => w.employeeId).map(pairOf);
   const dupeWorker = picked.length !== new Set(picked).size;
   // A blank employee line is left out; at least one employee or one Theka work is needed.
-  const filled = workers.filter((w) => w.employeeId || w.hours.trim());
+  const filled = workers.filter((w) => w.operation || w.employeeId || w.hours.trim());
   const workersOk = (filled.length > 0 || theka.length > 0) && filled.every((w) => w.employeeId && Number(w.hours) > 0 && Number(w.hours) <= 24) && !dupeWorker;
   const valid = !!date && entered.length > 0 && wrong.length === 0 && workersOk;
 
@@ -182,7 +184,7 @@ export function ProductionCostForm({ basePath, month, catalog, employees, entry 
         const body = {
           date,
           items: ok.map((l) => ({ product: l.group, part: l.part, quantity: Number(l.qty) })),
-          workers: filled.map((w) => ({ employeeId: w.employeeId, hours: Number(w.hours) })),
+          workers: filled.map((w) => ({ operation: w.operation || null, employeeId: w.employeeId, hours: Number(w.hours) })),
           theka: theka.map((t) => t.id),
           note: note.trim() || null,
         };
@@ -370,15 +372,23 @@ export function ProductionCostForm({ basePath, month, catalog, employees, entry 
       <section className="space-y-2 rounded-2xl border border-line bg-surface p-4">
         <div className="flex items-center justify-between">
           <span className="text-sm font-semibold text-ink">Employees and Theka work</span>
-          <span className="text-xs text-ink-faint">Cost = hours × hourly rate, or Theka pieces × rate</span>
+          <span className="text-xs text-ink-faint">Dhalae operation (optional), then employee · Cost = hours × hourly rate, or Theka pieces × rate</span>
         </div>
         <div className="space-y-2">
           {workers.map((w, i) => {
             const rate = rateOf(w.employeeId);
             const cost = figs.costs[i] ?? 0;
-            const isDupe = !!w.employeeId && picked.filter((x) => x === w.employeeId).length > 1;
+            const isDupe = !!w.employeeId && picked.filter((x) => x === pairOf(w)).length > 1;
             return (
-              <div key={w.key} className={`grid grid-cols-[1fr_88px_auto] items-center gap-2 rounded-xl border p-2 sm:grid-cols-[1fr_110px_140px_auto] ${isDupe ? "border-red-400" : "border-line"}`}>
+              <div key={w.key} className={`grid grid-cols-[1fr_88px_auto] items-center gap-2 rounded-xl border p-2 sm:grid-cols-[200px_1fr_110px_140px_auto] ${isDupe ? "border-red-400" : "border-line"}`}>
+                <select value={w.operation} onChange={(e) => setWorker(w.key, { operation: e.target.value })} className={`${field.input} col-span-3 sm:col-span-1 ${w.operation ? "" : "text-ink-faint"}`} aria-label={`Dhalae operation of employee ${i + 1}`}>
+                  <option value="">Dhalae operation (optional)</option>
+                  {OPERATIONS.map((o) => (
+                    <option key={o} value={o}>
+                      {o}
+                    </option>
+                  ))}
+                </select>
                 <select value={w.employeeId} onChange={(e) => setWorker(w.key, { employeeId: e.target.value })} className={field.input} aria-label={`Employee ${i + 1}`}>
                   <option value="">Choose an employee…</option>
                   {people.map((p) => (
@@ -400,7 +410,7 @@ export function ProductionCostForm({ basePath, month, catalog, employees, entry 
             );
           })}
         </div>
-        {dupeWorker && <p className="text-xs text-red-600">The same employee is listed twice. Put their hours on one line.</p>}
+        {dupeWorker && <p className="text-xs text-red-600">The same employee is listed twice on the same operation. Put their hours on one line.</p>}
         {/* Theka work picked for this production (amount = pieces × rate, already paid through payroll) */}
         {theka.length > 0 && (
           <ul className="space-y-2">

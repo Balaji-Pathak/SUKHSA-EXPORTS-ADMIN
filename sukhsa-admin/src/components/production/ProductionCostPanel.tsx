@@ -19,7 +19,7 @@ export interface CostEntry {
   month: string;
   items: { category: string; label: string; product: string; part: Part; quantity: number; unitWeight: number; totalWeight: number }[];
   totalWeight: number;
-  workers: { employeeId: string; empCode: string; name: string; hourlyRate: number; hours: number; cost: number }[];
+  workers: { employeeId: string; empCode: string; name: string; operation: string | null; hourlyRate: number; hours: number; cost: number }[];
   theka: { entryId: string; empCode: string; name: string; operationName: string; pieces: number; rate: number; amount: number }[];
   thekaCost: number;
   totalHours: number;
@@ -163,7 +163,7 @@ export function ProductionCostPanel({ month, basePath, entries, catalog, employe
                   </div>
                   <ul className="space-y-0.5 text-xs text-ink-soft">
                     {e.workers.map((w) => (
-                      <li key={w.employeeId} className="flex justify-between gap-2"><span>{w.name} · {num(w.hours)}h × {perHour(w.hourlyRate)}</span><span className="tabular-nums">{fmtRupees(w.cost)}</span></li>
+                      <li key={`${w.employeeId}-${w.operation}`} className="flex justify-between gap-2"><span>{w.operation && <b className="font-semibold text-ink">{w.operation}: </b>}{w.name} · {num(w.hours)}h × {perHour(w.hourlyRate)}</span><span className="tabular-nums">{fmtRupees(w.cost)}</span></li>
                     ))}
                     {e.theka.map((t) => (
                       <li key={t.entryId} className="flex justify-between gap-2"><span>{t.name} · Theka {t.operationName} {num(t.pieces)} × ₹{num(t.rate)}</span><span className="tabular-nums">{fmtRupees(t.amount)}</span></li>
@@ -215,8 +215,8 @@ export function ProductionCostPanel({ month, basePath, entries, catalog, employe
                       <td className={table.td}>
                         <ul className="space-y-0.5 text-xs">
                           {e.workers.map((w) => (
-                            <li key={w.employeeId} className="flex justify-between gap-3">
-                              <span className="text-ink">{w.name} <span className="text-ink-faint">· {num(w.hours)}h × {perHour(w.hourlyRate)}</span></span>
+                            <li key={`${w.employeeId}-${w.operation}`} className="flex justify-between gap-3">
+                              <span className="text-ink">{w.operation && <span className="font-semibold">{w.operation}: </span>}{w.name} <span className="text-ink-faint">· {num(w.hours)}h × {perHour(w.hourlyRate)}</span></span>
                               <span className="tabular-nums text-ink-soft">{fmtRupees(w.cost)}</span>
                             </li>
                           ))}
@@ -287,7 +287,7 @@ function DeleteEntry({ e }: { e: CostEntry }) {
 interface Preview {
   file: string;
   sheet: string;
-  rows: { row: number; date: string; products: { product: string; part: string; quantity: number }[]; workers: { code: string; name: string; hours: number }[]; status: "new" | "saved" | "problem"; message?: string }[];
+  rows: { row: number; date: string; products: { product: string; part: string; quantity: number }[]; workers: { code: string; name: string; operation: string; hours: number }[]; status: "new" | "saved" | "problem"; message?: string }[];
   counts: { new: number; saved: number; problem: number };
 }
 
@@ -374,7 +374,7 @@ function ImportButton({ month }: { month: string }) {
                         <td className={table.td}>{r.row}</td>
                         <td className={`${table.td} whitespace-nowrap`}>{r.date ? dayLabel(r.date) : "—"}</td>
                         <td className={`${table.td} text-xs`}>{r.products.map((p) => `${p.product}${p.part ? ` ${p.part}` : ""} × ${num(p.quantity)}`).join(", ") || "—"}</td>
-                        <td className={`${table.td} text-xs`}>{r.workers.map((w) => `${w.name || w.code} ${num(w.hours)}h`).join(", ")}</td>
+                        <td className={`${table.td} text-xs`}>{r.workers.map((w) => `${w.operation ? `${w.operation}: ` : ""}${w.name || w.code} ${num(w.hours)}h`).join(", ")}</td>
                         <td className={table.td}>
                           <Badge tone={tone[r.status]}>{r.status === "new" ? "New" : r.status === "saved" ? "Already saved" : "Problem"}</Badge>
                           {r.status === "problem" && r.message && <div className="mt-1 text-xs text-red-600">{r.message}</div>}

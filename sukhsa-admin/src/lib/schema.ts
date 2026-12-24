@@ -489,6 +489,8 @@ export interface ProductionWorker {
   employeeId: string;
   empCode: string;
   name: string;
+  /** Dhalae operation (Main Operator, Tagadi pe, …); optional, null = not chosen */
+  operation?: string | null;
   /** ₹ per hour, from the employee when the entry was saved (a later pay change doesn't alter it) */
   hourlyRate: number;
   hours: number;

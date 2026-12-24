@@ -6,7 +6,7 @@ import { COLLECTIONS, INDEXES, productionItems, type Employee, type Product, typ
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { DATE_RE, todayIST } from "@/lib/dates";
 import { NOT_STONE_CATEGORIES } from "@/lib/orders/stone";
-import { PARTS, PART_LABEL, PRODUCTION_COST, costFigures, fmtKg, labelKey, partsFor, r2, stoneLabel, unitWeightFor, type CostGroup } from "@/lib/production-cost";
+import { OPERATIONS, PARTS, PART_LABEL, PRODUCTION_COST, costFigures, fmtKg, labelKey, partsFor, r2, stoneLabel, unitWeightFor, type CostGroup } from "@/lib/production-cost";
 import { diff, logChange } from "./audit";
 
 /**
@@ -86,6 +86,7 @@ export const costInput = z.object({
   workers: z
     .array(
       z.object({
+        operation: z.enum(OPERATIONS, { error: "Choose a Dhalae operation from the list" }).nullable().optional(),
         employeeId: z.string().min(1, "Choose the employee"),
         hours: z.coerce.number({ error: "Enter the hours worked" }).positive("Hours must be more than 0").max(24, "One employee can work at most 24 hours on one entry").transform((n) => Math.round(n * 100) / 100),
       }),
@@ -132,8 +133,9 @@ async function build(input: CostInput, before: ProductionCost | null) {
     };
   });
 
-  const ids = input.workers.map((w) => w.employeeId);
-  if (new Set(ids).size !== ids.length) throw new ApiError(400, "The same employee is listed twice. Add their hours together on one line.");
+  const ids = [...new Set(input.workers.map((w) => w.employeeId))];
+  const pairs = input.workers.map((w) => `${w.employeeId}#${w.operation ?? ""}`);
+  if (new Set(pairs).size !== pairs.length) throw new ApiError(400, "The same employee is listed twice on the same operation. Add their hours together on one line.");
   const db = await getDb();
   const people = await db.collection<Employee>(COLLECTIONS.employees).find({ _id: { $in: ids } }, { projection: { empCode: 1, name: 1, hourlyRate: 1, active: 1 } }).toArray();
   const byId = new Map(people.map((p) => [p._id, p]));
@@ -142,7 +144,7 @@ async function build(input: CostInput, before: ProductionCost | null) {
     const p = byId.get(w.employeeId);
     if (!p) throw new ApiError(400, "An employee in the list no longer exists");
     if (!p.active && !saved.has(p._id)) throw new ApiError(400, `${p.name} is no longer active`);
-    return { employeeId: p._id, empCode: p.empCode, name: p.name, hourlyRate: saved.get(p._id)?.hourlyRate ?? p.hourlyRate ?? 0, hours: w.hours };
+    return { employeeId: p._id, empCode: p.empCode, name: p.name, operation: w.operation ?? null, hourlyRate: saved.get(p._id)?.hourlyRate ?? p.hourlyRate ?? 0, hours: w.hours };
   });
   const theka = await pickTheka(input, before);
   const f = costFigures(items, rows, theka);
@@ -225,7 +227,7 @@ const auditView = (c: ProductionCost) => ({
   date: c.date,
   products: productionItems(c).map(itemText).join(", "),
   "total weight (kg)": c.totalWeight,
-  workers: c.workers?.map((w) => `${w.name} ${w.hours}h × ₹${w.hourlyRate}`).join(", "),
+  workers: c.workers?.map((w) => `${w.operation ? `${w.operation}: ` : ""}${w.name} ${w.hours}h × ₹${w.hourlyRate}`).join(", "),
   "theka work": (c.theka ?? []).map((t) => `${t.name} ${t.operationName} ${t.pieces} × ₹${t.rate}`).join(", ") || null,
   "total cost": c.totalCost,
   "cost per kg": c.costPerKg,
@@ -294,7 +296,7 @@ export function costView(c: ProductionCost) {
     month: c.month,
     items: productionItems(c).map((i) => ({ category: i.category, label: i.label, product: groupKey(i.category, i.label), part: i.part, quantity: i.quantity, unitWeight: i.unitWeight, totalWeight: i.totalWeight })),
     totalWeight: c.totalWeight,
-    workers: c.workers.map((w) => ({ employeeId: w.employeeId, empCode: w.empCode, name: w.name, hourlyRate: w.hourlyRate, hours: w.hours, cost: w.cost })),
+    workers: c.workers.map((w) => ({ employeeId: w.employeeId, empCode: w.empCode, name: w.name, operation: w.operation ?? null, hourlyRate: w.hourlyRate, hours: w.hours, cost: w.cost })),
     theka: (c.theka ?? []).map((t) => ({ entryId: t.entryId, empCode: t.empCode, name: t.name, operationName: t.operationName, pieces: t.pieces, rate: t.rate, amount: t.amount })),
     thekaCost: c.thekaCost ?? 0,
     totalHours: c.totalHours,
@@ -307,6 +309,6 @@ export function costView(c: ProductionCost) {
 export type CostView = ReturnType<typeof costView>;
 
 /** Key of an entry's products and workers, to spot the same entry imported twice. */
-export function costSignature(date: string, items: { product: string; part: string; quantity: number }[], workers: { employeeId: string; hours: number }[]) {
-  return [date, ...items.map((i) => `${i.product}#${i.part}#${i.quantity}`).sort(), "|", ...workers.map((w) => `${w.employeeId}:${w.hours}`).sort()].join(";");
+export function costSignature(date: string, items: { product: string; part: string; quantity: number }[], workers: { employeeId: string; hours: number; operation?: string | null }[]) {
+  return [date, ...items.map((i) => `${i.product}#${i.part}#${i.quantity}`).sort(), "|", ...workers.map((w) => `${w.employeeId}:${w.operation ?? ""}:${w.hours}`).sort()].join(";");
 }

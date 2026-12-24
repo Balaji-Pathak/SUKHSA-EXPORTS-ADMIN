@@ -4,7 +4,7 @@ import { COLLECTIONS, productionItems, type Employee } from "@/lib/schema";
 import { ApiError, type Actor } from "@/lib/api/errors";
 import { COMPANY } from "@/lib/company";
 import { monthLabel } from "@/lib/dates";
-import { PART_LABEL, PARTS, labelKey, r2, r3, type Part } from "@/lib/production-cost";
+import { OPERATIONS, PART_LABEL, PARTS, labelKey, r2, r3, type Part } from "@/lib/production-cost";
 import { assertEnabled, costCatalog, costInput, costSignature, costView, createCost, listCosts, type CostInput } from "@/lib/services/production-cost";
 import { parseDate, readGrids, text, type Grid } from "./import";
 import type { Cell, Column, SheetTab, Workbook } from "./layout";
@@ -15,12 +15,12 @@ import type { Cell, Column, SheetTab, Workbook } from "./layout";
  * has the same Entry number. The entry's totals are on its first row. The import reads the same layout back.
  *
  *   Entry | Entry date | Product name ("20 BT Red Pair") | Quantity | Weight (kg) | No. of products | Total weight (kg) |
- *   Employee name | Hours | Cost (₹) | Total cost (₹) | Cost per kg (₹) | Note
+ *   Operation (Main Operator, Tagadi pe, …) | Employee name | Hours | Cost (₹) | Total cost (₹) | Cost per kg (₹) | Note
  *
  * Theka work comes under the products and employees, one row each: "Grinding (Theka operation)" as the product name,
  * "Ramesh (from Theka)", and the cost "₹500.00 (from Theka)". No quantity, weight or hours: its pieces are not products.
  *
- * Import needs only: Entry, Entry date, Product name with its part, Quantity, Employee name, Hours. Weights and costs
+ * Import needs only: Entry, Entry date, Product name with its part, Quantity, Employee name, Hours (Operation is optional). Weights and costs
  * are always worked out by the app. Older files (separate Part and Employee Code columns) still work.
  */
 
@@ -32,6 +32,7 @@ export const COST_COLUMNS: Column[] = [
   { header: "Weight (kg)", kind: "qty", width: 12 },
   { header: "No. of products", kind: "qty", width: 12 },
   { header: "Total weight (kg)", kind: "qty", width: 13 },
+  { header: "Operation", kind: "text", width: 24 },
   { header: "Employee name", kind: "text", width: 30 },
   { header: "Hours", kind: "hours", width: 8 },
   { header: "Cost (₹)", kind: "money", width: 24 },
@@ -89,6 +90,7 @@ export async function productionCostWorkbook(month: string | null, template = fa
         i?.totalWeight ?? null,
         first ? count : null,
         first ? e.totalWeight : null,
+        t ? "Theka" : (w?.operation ?? ""),
         t ? `${who(t)} ${FROM_THEKA}` : w ? who(w) : "",
         w?.hours ?? null,
         t ? t.amount : (w?.cost ?? null),
@@ -105,7 +107,7 @@ export async function productionCostWorkbook(month: string | null, template = fa
   const title = template
     ? [
         `${COMPANY.name} · DAILY PRODUCTION (template)`,
-        "Every row of one entry has the same Entry number. Row 1: Entry date, the first Product name with its part (e.g. 20 BT Red Pair, Runner or Jaam), Quantity, and the first Employee name + Hours. More products or employees: next rows, same Entry number.",
+        "Every row of one entry has the same Entry number. Row 1: Entry date, the first Product name with its part (e.g. 20 BT Red Pair, Runner or Jaam), Quantity, and the first Employee name + Hours. Operation is optional: Main Operator, Tagadi pe, Finishing pe, Farma Khulae/Kasae Small, Farma Khulae/Kasae Big or Rest. More products or employees: next rows, same Entry number.",
         "Weights and costs are worked out by the app, so those columns can stay empty.",
       ]
     : [`${COMPANY.name} · DAILY PRODUCTION ${monthLabel(month!).toUpperCase()}`, "Total weight = all products of the entry · Total cost = cost of all its employees and Theka work · Cost per kg = Total cost ÷ Total weight", `${entries.length} entries`];
@@ -115,7 +117,7 @@ export async function productionCostWorkbook(month: string | null, template = fa
     columns: COST_COLUMNS,
     rows,
     notes,
-    footer: entries.length ? [{ cells: ["", "TOTAL", "", null, null, qty, kg, "", hours, null, cost, kg > 0 ? r2(cost / kg) : null, ""], style: "total" }] : [],
+    footer: entries.length ? [{ cells: ["", "TOTAL", "", null, null, qty, kg, "", "", hours, null, cost, kg > 0 ? r2(cost / kg) : null, ""], style: "total" }] : [],
   };
   return { title: tab.name, tabs: [tab] };
 }
@@ -131,6 +133,7 @@ const COLS = {
   quantity: ["quantity", "qty", "pieces", "pcs"],
   code: ["employeecode", "empcode", "employeeid", "code"],
   name: ["employeename", "employee", "name", "worker"],
+  operation: ["operation", "dhalaeoperation", "dhalae", "work"],
   hours: ["hours", "hoursworked", "hrs", "workinghours"],
   theka: ["thekawork"],
   note: ["note", "remarks", "remark"],
@@ -159,7 +162,7 @@ export interface CostImportRow {
   row: number;
   date: string;
   products: { product: string; part: string; quantity: number }[];
-  workers: { code: string; name: string; hours: number }[];
+  workers: { code: string; name: string; operation: string; hours: number }[];
   status: "new" | "saved" | "problem";
   message?: string;
 }
@@ -181,7 +184,7 @@ async function plan(buf: Buffer, file: string) {
   const get = (r: unknown[], k: ColKey) => (c[k] >= 0 ? r[c[k]] : null);
 
   // Group sheet rows into entries: a new Entry number starts one (without an Entry column: a filled-in Date does).
-  type Draft = { row: number; entryNo: string; date: unknown; note: string; theka: boolean; items: { row: number; product: string; part: string; quantity: unknown }[]; workers: { row: number; code: string; name: string; hours: unknown }[] };
+  type Draft = { row: number; entryNo: string; date: unknown; note: string; theka: boolean; items: { row: number; product: string; part: string; quantity: unknown }[]; workers: { row: number; code: string; name: string; operation: string; hours: unknown }[] };
   const drafts: Draft[] = [];
   for (let i = header.index + 1; i < grid.rows.length; i++) {
     const r = grid.rows[i] ?? [];
@@ -203,7 +206,7 @@ async function plan(buf: Buffer, file: string) {
     const fromTheka = operation || /\(from theka\)/i.test(name);
     if (fromTheka || text(get(r, "theka"))) d.theka = true;
     if (product && !operation) d.items.push({ row: i + 1, product, part: text(get(r, "part")), quantity: get(r, "quantity") });
-    if ((code || name) && !fromTheka) d.workers.push({ row: i + 1, code, name, hours: get(r, "hours") });
+    if ((code || name) && !fromTheka) d.workers.push({ row: i + 1, code, name, operation: text(get(r, "operation")), hours: get(r, "hours") });
   }
 
   const [catalog, people, existing] = await Promise.all([
@@ -246,7 +249,7 @@ async function plan(buf: Buffer, file: string) {
       else items.push({ product: g.key, part, quantity: Math.round(quantity * 100) / 100 });
     }
 
-    const ws: { employeeId: string; hours: number }[] = [];
+    const ws: { employeeId: string; operation: (typeof OPERATIONS)[number] | null; hours: number }[] = [];
     for (const w of d.workers) {
       const hours = toNum(w.hours);
       // "Ramesh (EMP-012)": the code is written when two employees share the name
@@ -254,10 +257,12 @@ async function plan(buf: Buffer, file: string) {
       const found = code ? byCode.get(code.toUpperCase()) : undefined;
       const named = !found && w.name ? byName.get(labelKey(w.name)) : undefined;
       const p = found ?? (named?.length === 1 ? named[0] : named ? undefined : people.find((x) => x._id === oldName.get(labelKey(w.name))));
-      out.workers.push({ code: p?.empCode ?? w.code, name: p?.name ?? w.name, hours: hours ?? 0 });
+      const operation = OPERATIONS.find((o) => norm(o) === norm(w.operation));
+      out.workers.push({ code: p?.empCode ?? w.code, name: p?.name ?? w.name, operation: operation ?? w.operation, hours: hours ?? 0 });
       if (!p) problems.push(`Row ${w.row}: employee "${w.code || w.name}" not found${named && named.length > 1 ? ` (two employees have this name: write the code after it, e.g. ${w.name} (${named[0]!.empCode}))` : ""}`);
+      else if (w.operation && !operation) problems.push(`Row ${w.row}: operation "${w.operation}" not known. Use ${OPERATIONS.join(", ")}`);
       else if (hours === null || !Number.isFinite(hours) || hours <= 0) problems.push(`Row ${w.row}: enter the hours ${p.name} worked`);
-      else ws.push({ employeeId: p._id, hours: Math.round(hours * 100) / 100 });
+      else ws.push({ employeeId: p._id, operation: operation ?? null, hours: Math.round(hours * 100) / 100 });
     }
 
     if (!date) problems.unshift("Date is missing or not a date");

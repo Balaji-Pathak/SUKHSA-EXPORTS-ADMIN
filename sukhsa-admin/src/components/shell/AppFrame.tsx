@@ -52,7 +52,9 @@ import { ThemeToggle } from "./ThemeToggle";
 import { FocusOnHash } from "./FocusOnHash";
 import { countPage } from "@/lib/client/nav-history";
 import type { AppRole } from "@/lib/access";
-import { COMPANY, OTHER_COMPANIES } from "@/lib/company";
+import { COMPANY, OTHER_COMPANIES, type Company } from "@/lib/company";
+import { Modal } from "@/components/ui/Modal";
+import { btn } from "@/components/ui/ui";
 
 type Item = { href: string; label: string; short?: string; icon: LucideIcon; exact?: boolean; badge?: string; /** sub-pages that have their own menu item */ except?: string[]; /** pages without a menu item that belong to this one */ also?: string[] };
 /** A menu group with sub-items (opens and closes with the chevron). */
@@ -233,6 +235,9 @@ export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUs
     router.replace(href);
   };
   const [open, setOpen] = useState(false);
+  /** On this computer (localhost) the switch shows how to restart as the other company, not the live site */
+  const [localSwitch, setLocalSwitch] = useState<Company | null>(null);
+  const [copied, setCopied] = useState(false);
   const sections = navFor(user.role);
 
   useEffect(() => setOpen(false), [path]);
@@ -317,6 +322,14 @@ export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUs
         key={c.id}
         href={`https://${c.domain}/ceo`}
         title={`Open the ${c.name} panel`}
+        onClick={(e) => {
+          // One local dev server runs one company (chosen when it starts), so on localhost explain the restart.
+          if (!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname)) return;
+          e.preventDefault();
+          setOpen(false);
+          setCopied(false);
+          setLocalSwitch(c);
+        }}
         className={`mb-1 flex w-full items-center rounded-xl font-semibold text-ink-soft transition hover:bg-surface-2 hover:text-ink ${
           look === "row" ? "gap-3 px-3 py-2.5 text-sm" : "flex-col gap-1 px-1 py-2 text-center text-[11px] xl:flex-row xl:gap-3 xl:px-3 xl:py-2.5 xl:text-left xl:text-sm"
         }`}
@@ -534,6 +547,34 @@ export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUs
             </div>
           </div>
         </div>
+      )}
+      {localSwitch && (
+        <Modal open onClose={() => setLocalSwitch(null)} title={`Switch to ${localSwitch.shortName}`} subtitle="On this computer">
+          <div className="space-y-3 text-sm text-ink-soft">
+            <p>This computer runs one company at a time. Stop the dev server (Ctrl+C in its terminal) and run:</p>
+            <div className="flex items-center gap-2 rounded-xl border border-line bg-surface-2 p-2 pl-3">
+              <code className="flex-1 font-mono text-sm text-ink">npm run dev:{localSwitch.id}</code>
+              <button
+                type="button"
+                className={btn.secondary}
+                onClick={() => {
+                  void navigator.clipboard?.writeText(`npm run dev:${localSwitch.id}`).then(() => setCopied(true));
+                }}
+              >
+                {copied ? "Copied" : "Copy"}
+              </button>
+            </div>
+            <p>Then reload {window.location.host}. It opens as {localSwitch.name}, with its live data.</p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" className={btn.secondary} onClick={() => setLocalSwitch(null)}>
+                Close
+              </button>
+              <a href={`https://${localSwitch.domain}/ceo`} className={btn.primary}>
+                Open live site
+              </a>
+            </div>
+          </div>
+        </Modal>
       )}
     </div>
   );
