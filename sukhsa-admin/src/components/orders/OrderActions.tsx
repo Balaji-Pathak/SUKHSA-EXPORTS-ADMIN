@@ -1,5 +1,6 @@
 "use client";
 
+import { PdfFrame } from "@/components/ui/PdfFrame";
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { BadgeCheck, BookmarkPlus, Check, CheckCheck, ClipboardCopy, ExternalLink, Eye, FileDown, Link2, Loader2, Trash2, Undo2 } from "lucide-react";
@@ -216,7 +217,7 @@ export function PreviewOrderPdf({ order, compact = false }: { order: PdfOrder; /
       <Modal open={!!pdf} onClose={() => setPdf(null)} title={`Order ${order.orderNo} · PDF preview`} subtitle={pdf?.name} size="xl">
         {pdf && (
           <div className="flex flex-col">
-            <iframe src={`${pdf.url}#view=FitH`} title={`PDF preview of order ${order.orderNo}`} className="h-[72dvh] w-full border-0 bg-surface-2" />
+            <PdfFrame url={pdf.url} title={`PDF preview of order ${order.orderNo}`} />
             <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-6 py-3">
               <a href={pdf.url} target="_blank" rel="noopener" className={`${btn.ghost} mr-auto`} title="Some phones can't show a PDF inside a pop-up">
                 <ExternalLink className="size-3.5" /> Open in new tab

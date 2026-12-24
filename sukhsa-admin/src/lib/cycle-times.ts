@@ -184,7 +184,7 @@ export interface EffReason {
 export function noEffReason(rule: CycleRule | null, r: { operation: string; quantity: number; size?: string | null }, hours: number): EffReason {
   if (!rule) {
     if (r.operation === "Other") return { label: "Other work", hint: "Free-text work has no cycle time, so it is not measured." };
-    return { label: "No cycle time", hint: "This job has no cycle time yet. Add one on the Cycle Times page." };
+    return { label: "No cycle time", hint: "This job has no cycle time yet. Add one in Production Setup." };
   }
   if (rule.per === "ton" && !(Number(r.size) > 0)) return { label: "Add tons", hint: "Saved without tons. Edit the entry and type the tons loaded / unloaded." };
   if (rule.per === "piece" && !(r.quantity > 0)) return { label: "No quantity", hint: "Quantity is 0, so there is no standard time." };

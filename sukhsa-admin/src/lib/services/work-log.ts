@@ -7,6 +7,7 @@ import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { DATE_RE, todayIST } from "@/lib/dates";
 import { DEPARTMENTS, DEPT_LABEL, MAX_HOURS_A_DAY, SPARE_TEXT_MAX, WORK_MANAGEMENT, WORK_TYPES, WORK_TYPE_LABEL, MAX_HELPERS, hasChakki, hasOption, noQty, noSize, parseTons, rowCost, tonsWork, workFigures, workProblem } from "@/lib/work-log";
 import { diff, logChange } from "./audit";
+import { loadWorkOptions } from "./work-options";
 
 /**
  * Work Management (Sukhsa only): work done in one department on one day, one row per employee and operation.
@@ -22,6 +23,7 @@ export function assertEnabled() {
 
 let ready: Promise<unknown> | null = null;
 async function cols() {
+  await loadWorkOptions(); // departments, operations and parts added in Production Setup
   const db = await getDb();
   const logs = db.collection<WorkLog>(COLLECTIONS.workLogs);
   ready ??= Promise.all((INDEXES[COLLECTIONS.workLogs] ?? []).map(([spec, opts]) => logs.createIndex(spec, opts))).catch((e) => {
@@ -36,7 +38,7 @@ async function cols() {
 
 export const workInput = z.object({
   date: z.string().regex(DATE_RE, "Choose the date"),
-  department: z.enum(DEPARTMENTS, { error: "Choose the department" }),
+  department: z.string({ error: "Choose the department" }).trim().min(1, "Choose the department").max(40),
   rows: z
     .array(
       z.object({
@@ -175,7 +177,7 @@ export async function createWork(input: WorkInput, actor: Actor) {
 }
 
 /** Many departments filled on one Add Work page, saved together. */
-export const workEntries = z.object({ entries: z.array(workInput).min(1, "Add at least one row of work").max(DEPARTMENTS.length) });
+export const workEntries = z.object({ entries: z.array(workInput).min(1, "Add at least one row of work").max(50) });
 
 /**
  * Save the work of several departments in one go (one entry per department). Everything is checked first, so either

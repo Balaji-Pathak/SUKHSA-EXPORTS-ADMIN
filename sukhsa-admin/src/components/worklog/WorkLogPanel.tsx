@@ -43,6 +43,8 @@ import {
   r2,
   type Department,
   type WorkType,
+  applyWorkOptions,
+  type WorkOption,
 } from "@/lib/work-log";
 import { EFF_BAR, EFF_STROKE, EFF_TEXT, effBand, efficiency, employeeEfficiency, fmtSeconds, rowEfficiency, sumShares, workShares, type CycleRule, type EffReason } from "@/lib/cycle-times";
 
@@ -95,10 +97,9 @@ const num = (n: number, d = 2) =>
   n.toLocaleString("en-IN", { maximumFractionDigits: d });
 const chip = (on: boolean) =>
   `rounded-full border px-3 py-1.5 text-xs font-semibold transition ${on ? "border-brand bg-brand text-on-brand shadow-sm" : "border-line bg-surface text-ink-soft hover:border-brand/40 hover:text-ink"}`;
-export const DEPT_TONE: Record<
-  Department,
-  "blue" | "green" | "gray" | "amber"
-> = { welding: "amber", colour: "blue", fitting: "green", spares: "gray" };
+const BASE_DEPT_TONE: Record<string, "blue" | "green" | "gray" | "amber"> = { welding: "amber", colour: "blue", fitting: "green", spares: "gray" };
+/** Badge colour of a department (added departments are gray). */
+export const DEPT_TONE = new Proxy(BASE_DEPT_TONE, { get: (t, k: string) => t[k] ?? "gray" }) as Record<Department, "blue" | "green" | "gray" | "amber">;
 const loose = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 
 const CARD_TONE = {
@@ -221,16 +222,20 @@ export function WorkLogPanel({
   entries,
   google,
   cycles,
+  workOptions,
 }: {
   month: string;
   basePath: string;
   entries: WorkEntry[];
   cycles: CycleRule[];
+  /** Departments, operations and parts added in Production Setup */
+  workOptions?: WorkOption[];
   google: {
     connected: boolean;
     link: { url: string; syncedAt: string } | null;
   };
 }) {
+  applyWorkOptions(workOptions);
   const [dept, setDept] = useState<"" | Department>("");
   const [q, setQ] = useState("");
   /** The table: one line per work, or one line per employee per day (with their efficiency) */
@@ -780,8 +785,8 @@ function EfficiencyCard({ team, teamPct, month, filtered }: { team: ReturnType<t
         <span className="text-xs text-ink-faint">
           {monthLabel(month)}
           {filtered ? " · this filter" : ""} · standard time ÷ hours worked ·{" "}
-          <Link href="/admin/cycle-times" className="font-semibold text-brand hover:underline">
-            Cycle Times
+          <Link href="/admin/production-setup" className="font-semibold text-brand hover:underline">
+            Production Setup
           </Link>
         </span>
       </div>

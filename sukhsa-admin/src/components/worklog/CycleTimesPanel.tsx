@@ -2,13 +2,14 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Pencil, Plus, Timer, Trash2, X } from "lucide-react";
+import { Check, Pencil, Plus, Search, Timer, Trash2, X } from "lucide-react";
 import { FormError } from "@/components/ui/Modal";
 import { Card, btn, field } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
 import { cycleText, fmtSeconds, type CycleRule } from "@/lib/cycle-times";
-import { DEPARTMENTS, DEPT_LABEL, tonsWork, type Department } from "@/lib/work-log";
+import { DEPARTMENTS, DEPT_LABEL, applyWorkOptions, hasChakki, isBaseDepartment, tonsWork, type Department } from "@/lib/work-log";
+import type { WorkOptionView } from "@/lib/services/work-options";
 
 type Jobs = Record<Department, { operations: string[]; parts: string[]; options: Record<string, string[]> }>;
 type Person = { id: string; name: string; empCode: string };
@@ -38,9 +39,57 @@ function TimeBoxes({ perTon, value, onChange, label }: { perTon: boolean; value:
   );
 }
 
-/** Cycle Times: the standard time of one piece (or one ton) of each job. Add, change or remove. */
-export function CycleTimesPanel({ rules, jobs, employees }: { rules: CycleRule[]; jobs: Jobs; employees: Person[] }) {
+/** A small "+ New" form: a name (and, for a department, whether it has Chakki parts). */
+function NewItem({ label, onSave, withParts, onClose }: { label: string; onSave: (value: string, parts: boolean) => Promise<void>; withParts?: boolean; onClose: () => void }) {
+  const [value, setValue] = useState("");
+  const [parts, setParts] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const save = () =>
+    start(async () => {
+      setError(null);
+      try {
+        await onSave(value, parts);
+        onClose();
+      } catch (e) {
+        setError((e as Error).message);
+      }
+    });
+  return (
+    <div className="rounded-xl border border-brand/30 bg-brand-soft/30 p-3">
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="block min-w-56 flex-1">
+          <span className={field.label}>{label}</span>
+          <input autoFocus value={value} maxLength={40} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && value.trim() && save()} placeholder="Name" className={small} />
+        </label>
+        {withParts && (
+          <label className="flex items-center gap-2 pb-2 text-xs text-ink-soft">
+            <input type="checkbox" checked={parts} onChange={(e) => setParts(e.target.checked)} className="size-4 accent-[var(--color-brand)]" />
+            Rows also name a Chakki part
+          </label>
+        )}
+        <button type="button" disabled={!value.trim() || pending} onClick={save} className={btn.primary}>
+          <Check className="size-4" /> Save
+        </button>
+        <button type="button" onClick={onClose} className={btn.ghost}>
+          Cancel
+        </button>
+      </div>
+      <FormError message={error} />
+    </div>
+  );
+}
+
+/**
+ * Production Setup: the departments, operations and Chakki parts of Daily Production (built-in + added here),
+ * and the cycle time of each job (one piece, or one ton). Search and filter the times; add, change or remove.
+ */
+export function CycleTimesPanel({ rules, jobs, employees, added }: { rules: CycleRule[]; jobs: Jobs; employees: Person[]; added: WorkOptionView[] }) {
+  applyWorkOptions(added);
   const router = useRouter();
+  const [q, setQ] = useState("");
+  const [show, setShow] = useState<"" | Department>("");
+  const [creating, setCreating] = useState<"" | "department" | "operation" | "part">("");
   const [dept, setDept] = useState<Department>("fitting");
   const [operation, setOperation] = useState("");
   const [part, setPart] = useState("");
@@ -51,7 +100,7 @@ export function CycleTimesPanel({ rules, jobs, employees }: { rules: CycleRule[]
   const [pending, start] = useTransition();
   const [editing, setEditing] = useState<{ id: string; seconds: number | null } | null>(null);
 
-  const j = jobs[dept];
+  const j = jobs[dept] ?? { operations: [], parts: [], options: {} };
   const perTon = tonsWork(dept, operation);
   const partList = j.parts.length ? j.parts : (j.options[operation] ?? []);
   const needsOp = dept !== "colour";
@@ -62,7 +111,35 @@ export function CycleTimesPanel({ rules, jobs, employees }: { rules: CycleRule[]
     setOperation("");
     setPart("");
     setError(null);
+    setCreating("");
   };
+  /** Adds a department, operation or part, then picks it. */
+  const create = async (kind: "department" | "operation" | "part", value: string, parts: boolean) => {
+    const o = await api<WorkOptionView>("/api/v1/work-options", { method: "POST", body: { kind, department: kind === "department" ? "" : dept, value, parts } });
+    toast(`${o.value} added`);
+    router.refresh();
+    if (kind === "department") switchDept(o.department);
+    else if (kind === "operation") (setOperation(o.value), setPart(""));
+    else setPart(o.value);
+  };
+  const removeAdded = async (o: WorkOptionView) => {
+    const what = o.kind === "department" ? "department" : o.kind === "operation" ? "operation" : "Chakki part";
+    if (!(await confirmDialog({ title: `Remove the ${what} ${o.value}?`, message: "Only possible while no work and no cycle time uses it.", confirmLabel: "Remove", tone: "danger" }))) return;
+    start(async () => {
+      try {
+        await api(`/api/v1/work-options/${o.id}`, { method: "DELETE" });
+        toast(`${o.value} removed`);
+        if (o.kind === "department") switchDept("fitting");
+        if (o.kind === "operation" && operation === o.value) setOperation("");
+        if (o.kind === "part" && part === o.value) setPart("");
+        router.refresh();
+      } catch (e) {
+        toast((e as Error).message, "error");
+      }
+    });
+  };
+  const mine = added.filter((o) => o.department === dept && o.kind !== "department");
+  const thisDept = added.find((o) => o.kind === "department" && o.department === dept);
   const add = () =>
     start(async () => {
       setError(null);
@@ -110,30 +187,46 @@ export function CycleTimesPanel({ rules, jobs, employees }: { rules: CycleRule[]
           <div className="flex items-center gap-2 text-sm font-semibold text-ink">
             <Plus className="size-4 text-brand" /> Add a cycle time
           </div>
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Department">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Department">
             {DEPARTMENTS.map((d) => (
               <button key={d} type="button" onClick={() => switchDept(d)} className={chip(dept === d)}>
                 {DEPT_LABEL[d]}
               </button>
             ))}
+            <button type="button" onClick={() => setCreating(creating === "department" ? "" : "department")} className="inline-flex items-center gap-1 rounded-full border border-dashed border-brand/50 px-3 py-1.5 text-xs font-semibold text-brand transition hover:bg-brand-soft">
+              <Plus className="size-3.5" /> New department
+            </button>
           </div>
+          {creating === "department" && <NewItem label="New department" withParts onSave={(v, p) => create("department", v, p)} onClose={() => setCreating("")} />}
           <div className="flex flex-wrap items-end gap-3">
             {needsOp && (
               <label className="block min-w-44">
-                <span className={field.label}>{dept === "spares" ? "Spare part / work" : "Operation"}</span>
+                <span className={`${field.label} flex items-center justify-between gap-2`}>
+                  {dept === "spares" ? "Spare part / work" : "Operation"}
+                  <button type="button" onClick={() => setCreating(creating === "operation" ? "" : "operation")} className="text-[11px] font-semibold text-brand hover:underline">
+                    + New
+                  </button>
+                </span>
                 <select value={operation} onChange={(e) => (setOperation(e.target.value), setPart(""))} className={small}>
-                  <option value="">Choose…</option>
+                  <option value="">{j.operations.length ? "Choose…" : "None yet: + New"}</option>
                   {j.operations.map((o) => (
                     <option key={o}>{o}</option>
                   ))}
                 </select>
               </label>
             )}
-            {partList.length > 0 && (
+            {(partList.length > 0 || hasChakki(dept)) && (
               <label className="block min-w-40">
-                <span className={field.label}>{j.parts.length ? "Chakki part" : "Option"}</span>
+                <span className={`${field.label} flex items-center justify-between gap-2`}>
+                  {hasChakki(dept) ? "Chakki part" : "Option"}
+                  {hasChakki(dept) && (
+                    <button type="button" onClick={() => setCreating(creating === "part" ? "" : "part")} className="text-[11px] font-semibold text-brand hover:underline">
+                      + New
+                    </button>
+                  )}
+                </span>
                 <select value={part} onChange={(e) => setPart(e.target.value)} className={small}>
-                  <option value="">Choose…</option>
+                  <option value="">{partList.length ? "Choose…" : "None yet: + New"}</option>
                   {partList.map((o) => (
                     <option key={o}>{o}</option>
                   ))}
@@ -159,16 +252,67 @@ export function CycleTimesPanel({ rules, jobs, employees }: { rules: CycleRule[]
               <Plus className="size-4" /> Add
             </button>
           </div>
+          {creating === "operation" && <NewItem label={`New ${dept === "spares" ? "Spares work" : "operation"} in ${DEPT_LABEL[dept]}`} onSave={(v) => create("operation", v, false)} onClose={() => setCreating("")} />}
+          {creating === "part" && <NewItem label={`New Chakki part in ${DEPT_LABEL[dept]}`} onSave={(v) => create("part", v, false)} onClose={() => setCreating("")} />}
           <FormError message={error} />
+          {dept === "colour" && <p className="text-xs text-ink-faint">Colour times are for any colour. New colours are added in Product Master (Color).</p>}
+          {(mine.length > 0 || thisDept) && (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-ink-faint">Added to {DEPT_LABEL[dept]}:</span>
+              {mine.map((o) => (
+                <span key={o.id} className="inline-flex items-center gap-1 rounded-full bg-brand-soft px-2 py-0.5 font-semibold text-brand">
+                  {o.kind === "part" ? "Part" : "Operation"}: {o.value}
+                  <button type="button" onClick={() => removeAdded(o)} aria-label={`Remove ${o.value}`} className="rounded-full hover:text-red-600">
+                    <X className="size-3" />
+                  </button>
+                </span>
+              ))}
+              {thisDept && !isBaseDepartment(dept) && (
+                <button type="button" onClick={() => removeAdded(thisDept)} className="inline-flex items-center gap-1 rounded-full border border-red-300 px-2 py-0.5 font-semibold text-red-600 hover:bg-red-50 dark:border-red-800 dark:hover:bg-red-950/40">
+                  <Trash2 className="size-3" /> Remove department
+                </button>
+              )}
+            </div>
+          )}
           <p className="text-xs text-ink-faint">
             Efficiency = standard time (cycle time × quantity, or × tons for Loading / Unloading) ÷ hours worked (worker + assistants). A time for one employee wins over Everyone&apos;s.
           </p>
         </div>
       </Card>
 
+      {/* Find a cycle time */}
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="relative min-w-64 flex-1 sm:max-w-sm">
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-faint" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search a job, part or employee…" className={`${small} pl-9!`} aria-label="Search cycle times" />
+        </label>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Show department">
+          <button type="button" onClick={() => setShow("")} className={chip(show === "")}>
+            All ({rules.length})
+          </button>
+          {DEPARTMENTS.map((d) => (
+            <button key={d} type="button" onClick={() => setShow(d)} className={chip(show === d)}>
+              {DEPT_LABEL[d]} ({rules.filter((c) => c.department === d).length})
+            </button>
+          ))}
+        </div>
+      </div>
+      {(() => {
+        const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+        const hits = (c: CycleRule) => {
+          const text = `${DEPT_LABEL[c.department] ?? ""} ${jobName(c)} ${c.employeeName ?? ""} ${fmtSeconds(c.seconds)}`.toLowerCase();
+          return words.every((w) => text.includes(w));
+        };
+        const shown = DEPARTMENTS.filter((d) => !show || show === d);
+        const none = words.length > 0 && !rules.some((c) => shown.includes(c.department) && hits(c));
+        return none ? <p className="rounded-xl border border-dashed border-line p-6 text-center text-sm text-ink-faint">No cycle time matches “{q}”.</p> : null;
+      })()}
+
       {/* The list, per department */}
-      {DEPARTMENTS.map((d) => {
-        const list = rules.filter((c) => c.department === d);
+      {DEPARTMENTS.filter((d) => !show || show === d).map((d) => {
+        const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+        const list = rules.filter((c) => c.department === d && words.every((w) => `${DEPT_LABEL[c.department] ?? ""} ${jobName(c)} ${c.employeeName ?? ""} ${fmtSeconds(c.seconds)}`.toLowerCase().includes(w)));
+        if (words.length && !list.length) return null;
         return (
           <Card key={d}>
             <div className="flex items-center justify-between border-b border-line px-5 py-3">

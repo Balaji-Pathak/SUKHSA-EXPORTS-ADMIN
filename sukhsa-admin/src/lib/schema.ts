@@ -35,6 +35,7 @@ export const COLLECTIONS = {
   workLogs: "work_logs",
   /** Daily Production (Sukhsa): standard time per piece / ton of each job, for efficiency */
   cycleTimes: "cycle_times",
+  workOptions: "work_options",
   tools: "tools",
   toolIssues: "tool_issues",
   vendors: "vendors",
@@ -138,6 +139,19 @@ export interface StockMovement {
  * Never holds Quantity, Color or Brand: those are chosen for every order item.
  */
 /** Product Master: one choice added to an order-form list (Plate, Shaft, Pulley, Brand, Variant, …). */
+/** Production Setup: a department, operation or Chakki part added to Daily Production's lists. */
+export interface WorkOptionDoc {
+  _id?: import("mongodb").ObjectId;
+  kind: "department" | "operation" | "part";
+  department: string;
+  value: string;
+  /** Upper-case value: "hopper fit" and "Hopper Fit" are the same */
+  key: string;
+  parts?: boolean;
+  createdBy: string;
+  createdAt: Date;
+}
+
 export interface OrderOption {
   _id?: import("mongodb").ObjectId;
   field: string;
@@ -327,7 +341,7 @@ export interface AuditEntry {
   at: Date;
   actor: { id: string; email: string; role: string };
   action: string; // e.g. "employee.update"
-  entity: "employee" | "attendance" | "theka" | "tea" | "advance" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock" | "production" | "worklog" | "tool" | "vendor" | "rfq" | "po" | "option" | "cycle";
+  entity: "employee" | "attendance" | "theka" | "tea" | "advance" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock" | "production" | "worklog" | "tool" | "vendor" | "rfq" | "po" | "option" | "cycle" | "workoption";
   entityId: string;
   reason?: string;
   changes?: Record<string, { from: unknown; to: unknown }>;
@@ -761,7 +775,8 @@ export interface WorkLog {
   _id?: import("mongodb").ObjectId;
   date: string;
   month: string;
-  department: "welding" | "colour" | "fitting" | "spares";
+  /** welding, colour, fitting, spares, or a department added in Production Setup */
+  department: string;
   rows: WorkRow[];
   totalQty: number;
   totalHours: number;
@@ -778,7 +793,7 @@ export interface WorkLog {
 /** Daily Production (Sukhsa): the standard time of one piece (or one ton) of a job. See src/lib/cycle-times.ts. */
 export interface CycleTime {
   _id?: import("mongodb").ObjectId;
-  department: "welding" | "colour" | "fitting" | "spares";
+  department: string;
   /** "" = any (Colour: any colour) */
   operation: string;
   /** Chakki part or Spares option; "" = any */
@@ -1087,6 +1102,7 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
   ],
   [COLLECTIONS.orderOptions]: [[{ field: 1, key: 1 }, { unique: true, name: "field_key_unique" }]],
   [COLLECTIONS.cycleTimes]: [[{ department: 1, operation: 1, part: 1, employeeId: 1 }, { unique: true, name: "job_unique" }]],
+  [COLLECTIONS.workOptions]: [[{ kind: 1, department: 1, key: 1 }, { unique: true, name: "option_unique" }]],
   [COLLECTIONS.productModels]: [[{ code: 1 }, { unique: true, name: "code_unique" }], [{ size: 1, plate: 1 }, { name: "size_plate" }]],
   [COLLECTIONS.orders]: [
     [{ orderNo: 1 }, { unique: true, name: "orderNo_unique" }],

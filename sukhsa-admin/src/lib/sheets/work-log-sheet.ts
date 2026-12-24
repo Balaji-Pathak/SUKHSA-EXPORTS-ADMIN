@@ -7,6 +7,7 @@ import { daysInMonth, monthLabel } from "@/lib/dates";
 import { DEPARTMENTS, DEPT_LABEL, OPERATIONS, WORK_TYPE_LABEL, chakkiPartsFor, hasChakki, hasOption, noQty, noSize, parseHours, perPiece, r2, spareOptions, tonsWork, workProblem, type Department, type WorkType } from "@/lib/work-log";
 import { efficiency, employeeEfficiency, rowEfficiency, type CycleRule } from "@/lib/cycle-times";
 import { listCycleTimes } from "@/lib/services/cycle-times";
+import { loadWorkOptions } from "@/lib/services/work-options";
 import { assertEnabled, costOf, createWork, listWork, rowTotalCost, totalCostOf, workInput, type WorkInput } from "@/lib/services/work-log";
 import { parseDate, readGrids, text, type Grid } from "./import";
 import type { Cell, Column, SheetTab, Workbook } from "./layout";
@@ -80,6 +81,7 @@ async function sharedNames(): Promise<Set<string>> {
 
 export async function workLogWorkbook(month: string | null, template = false): Promise<Workbook> {
   assertEnabled();
+  await loadWorkOptions();
   const entries = template || !month ? [] : (await listWork({ month })).reverse(); // oldest first
   const cycles = entries.length ? await listCycleTimes() : [];
   let std = 0;
@@ -226,9 +228,9 @@ function employeesTab(entries: WorkLog[], month: string, cycles: CycleRule[]): S
   type Sum = { name: string; empCode: string; days: Set<string>; dept: Record<Department, number>; normal: number; theka: number; assist: number; qty: number; cost: number };
   const by = new Map<string, Sum>();
   const add = (e: WorkLog, w: { employeeId: string; name: string; empCode: string; hours: number }, theka: boolean, qty: number, cost: number, assistant: boolean) => {
-    const s = by.get(w.employeeId) ?? { name: w.name, empCode: w.empCode, days: new Set<string>(), dept: { welding: 0, colour: 0, fitting: 0, spares: 0 }, normal: 0, theka: 0, assist: 0, qty: 0, cost: 0 };
+    const s = by.get(w.employeeId) ?? { name: w.name, empCode: w.empCode, days: new Set<string>(), dept: {} as Record<Department, number>, normal: 0, theka: 0, assist: 0, qty: 0, cost: 0 };
     s.days.add(e.date);
-    s.dept[e.department] = r2(s.dept[e.department] + w.hours);
+    s.dept[e.department] = r2((s.dept[e.department] ?? 0) + w.hours);
     if (theka) s.theka = r2(s.theka + w.hours);
     else s.normal = r2(s.normal + w.hours);
     if (assistant) s.assist = r2(s.assist + w.hours);
@@ -315,7 +317,8 @@ const toNum = (v: unknown) => {
 /** The list's own spelling of what was typed ("dark blue" → "DARK BLUE"), or the text as typed. */
 const loose = (s: string) => s.toLowerCase().replace(/\s+/g, "");
 const pick = (list: string[], v: string) => list.find((x) => loose(x) === loose(v)) ?? v.trim();
-const DEPT_BY_TEXT = new Map<string, Department>(DEPARTMENTS.flatMap((d) => [[norm(d), d], [norm(DEPT_LABEL[d]), d]] as const).concat([["color", "colour"], ["wielding", "welding"], ["spare", "spares"]]));
+/** Department from a sheet's text: its id or name (and common misspellings); added departments included. */
+const deptByText = () => new Map<string, Department>(DEPARTMENTS.flatMap((d) => [[norm(d), d], [norm(DEPT_LABEL[d]!), d]] as [string, Department][]).concat([["color", "colour"], ["wielding", "welding"], ["spare", "spares"]]));
 
 /** Same entry = same date, department and rows of work. */
 export function workSignature(date: string, department: string, rows: { employeeId: string; operation: string; spareItem?: string | null; chakkiPart?: string | null; category?: string | null; size?: string | null; workType?: string; quantity: number; hours: number; helpers?: { employeeId: string; hours: number }[] }[]) {
@@ -396,7 +399,7 @@ async function plan(buf: Buffer, file: string) {
   const inputs: { row: number; input: WorkInput }[] = [];
   for (const d of drafts) {
     const date = parseDate(d.date as never) ?? "";
-    const dept = DEPT_BY_TEXT.get(norm(d.department));
+    const dept = deptByText().get(norm(d.department));
     const out: WorkImportRow = { row: d.row, date, department: dept ? DEPT_LABEL[dept] : d.department, work: [], status: "problem" };
     rows.push(out);
     const problems: string[] = [];

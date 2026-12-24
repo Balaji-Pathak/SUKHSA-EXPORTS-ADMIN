@@ -7,6 +7,7 @@ import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { DEFAULT_CYCLE_TIMES, cycleText, type CycleRule } from "@/lib/cycle-times";
 import { DEPARTMENTS, DEPT_LABEL, OPERATIONS, WORK_MANAGEMENT, chakkiPartsFor, hasChakki, spareOptions, tonsWork, type Department } from "@/lib/work-log";
 import { logChange } from "./audit";
+import { loadWorkOptions } from "./work-options";
 
 /**
  * Cycle times (Sukhsa Daily Production): the standard time of one piece (or one ton) of each job, used to work out
@@ -21,6 +22,7 @@ function assertEnabled() {
 
 let ready: Promise<unknown> | null = null;
 async function col() {
+  await loadWorkOptions(); // departments, operations and parts added in Production Setup
   const db = await getDb();
   const c = db.collection<CycleTime>(COLLECTIONS.cycleTimes);
   ready ??= (async () => {
@@ -78,7 +80,7 @@ export function cycleJobs() {
 }
 
 export const cycleInput = z.object({
-  department: z.enum(DEPARTMENTS, { error: "Choose the department" }),
+  department: z.string({ error: "Choose the department" }).trim().min(1, "Choose the department").max(40),
   operation: z.string().trim().max(60).default(""),
   part: z.string().trim().max(60).default(""),
   employeeId: z.string().trim().nullable().optional(),
@@ -89,7 +91,8 @@ export type CycleInput = z.infer<typeof cycleInput>;
 /** Checks the job exists; Loading / Unloading are per ton, everything else per piece. */
 async function checked(input: CycleInput) {
   const d = input.department;
-  const jobs = cycleJobs()[d];
+  if (!DEPARTMENTS.includes(d)) throw new ApiError(400, "Choose the department");
+  const jobs = cycleJobs()[d]!;
   if (d === "colour") input.operation = "";
   else if (!jobs.operations.includes(input.operation)) throw new ApiError(400, `Choose the ${d === "spares" ? "spare part" : "operation"}`);
   const perTon = tonsWork(d, input.operation);

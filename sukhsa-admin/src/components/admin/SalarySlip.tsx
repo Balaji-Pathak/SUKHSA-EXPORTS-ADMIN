@@ -1,5 +1,6 @@
 "use client";
 
+import { PdfFrame } from "@/components/ui/PdfFrame";
 import { useEffect, useState, useTransition } from "react";
 import { Download, ExternalLink, Eye, FileDown, Loader2 } from "lucide-react";
 import { btn } from "@/components/ui/ui";
@@ -59,7 +60,7 @@ export function SalarySlipButtons({ slip }: { slip: SalarySlip }) {
       <Modal open={!!pdf} onClose={() => setPdf(null)} title={`${slip.name} · Salary slip of ${slip.monthLabel}`} subtitle={name} size="xl">
         {pdf && (
           <div className="flex flex-col">
-            <iframe src={`${pdf}#view=FitH`} title={`Salary slip of ${slip.name}`} className="h-[72dvh] w-full border-0 bg-surface-2" />
+            <PdfFrame url={pdf} title={`Salary slip of ${slip.name}`} />
             <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-6 py-3">
               <a href={pdf} target="_blank" rel="noopener" className={`${btn.ghost} mr-auto`} title="Some phones can't show a PDF inside a pop-up">
                 <ExternalLink className="size-3.5" /> Open in new tab

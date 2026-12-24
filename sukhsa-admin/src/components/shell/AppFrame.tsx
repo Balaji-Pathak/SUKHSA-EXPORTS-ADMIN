@@ -92,7 +92,7 @@ function navFor(role: AppRole): Section[] {
       { href: "/admin/theka", label: "Theka work", short: "Theka", icon: Hammer },
       ...(COMPANY.productionCost ? [{ href: "/admin/production-cost", label: "Daily Production", short: "Daily Prod.", icon: Calculator }] : []),
       ...(COMPANY.workManagement ? [{ href: "/admin/work-management", label: "Daily Production", short: "Daily Prod.", icon: Wrench }] : []),
-      ...(COMPANY.workManagement ? [{ href: "/admin/cycle-times", label: "Cycle Times", short: "Cycle", icon: Timer }] : []),
+      ...(COMPANY.workManagement ? [{ href: "/admin/production-setup", label: "Production Setup", short: "Setup", icon: Timer }] : []),
     ],
   };
   const orders: Item = { href: "/orders", label: "Orders", icon: Package, badge: "orders" };

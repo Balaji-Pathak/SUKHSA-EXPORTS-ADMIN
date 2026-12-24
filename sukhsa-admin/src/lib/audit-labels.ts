@@ -20,6 +20,8 @@ export const ACTION_LABEL: Record<string, string> = {
   "theka.operation_update": "Changed a Theka operation",
   "worklog.add": "Added work (Daily Production)",
   "cycle.add": "Added a cycle time",
+  "workoption.add": "Added to Production Setup",
+  "workoption.delete": "Removed from Production Setup",
   "cycle.update": "Changed a cycle time",
   "cycle.delete": "Removed a cycle time",
   "worklog.update": "Edited work (Daily Production)",

@@ -37,6 +37,8 @@ import {
   MAX_TONS,
   type Department,
   type WorkType,
+  applyWorkOptions,
+  type WorkOption,
 } from "@/lib/work-log";
 import { EFF_TEXT, effBand, efficiency, fmtSeconds, rowEfficiency, type CycleRule } from "@/lib/cycle-times";
 import type { Person, WorkEntry } from "./WorkLogPanel";
@@ -92,6 +94,7 @@ const isBlank = (r: Row) =>
   r.helpers.every(helperBlank);
 
 const cell = `${field.input} !py-2 !text-sm`;
+const deptHint = (d: Department) => DEPT_HINT[d] ?? (hasChakki(d) ? "Operation + Chakki part" : "Operation");
 const DEPT_HINT: Record<Department, string> = {
   welding: "Operation",
   colour: "Colour + Chakki part",
@@ -109,6 +112,7 @@ export function WorkLogForm({
   employees,
   entry,
   cycles,
+  workOptions,
 }: {
   basePath: string;
   month: string;
@@ -116,7 +120,10 @@ export function WorkLogForm({
   entry?: WorkEntry;
   /** Cycle times, for the efficiency of each row */
   cycles: CycleRule[];
+  /** Departments, operations and parts added in Production Setup */
+  workOptions?: WorkOption[];
 }) {
+  applyWorkOptions(workOptions);
   const router = useRouter();
   // Saved entries keep showing employees who were switched off since
   const people = useMemo(() => {
@@ -469,7 +476,7 @@ export function WorkLogForm({
                 <span
                   className={`block text-[11px] ${dept === d ? "text-on-brand/80" : "text-ink-faint"}`}
                 >
-                  {DEPT_HINT[d]}
+                  {deptHint(d)}
                 </span>
               </button>
             ))}
@@ -741,7 +748,7 @@ export function WorkLogForm({
                             </span>
                           </span>
                         ) : (
-                          <span className="block pt-2 text-[11px] text-ink-faint" title={eff.rule ? "Enter the quantity and hours" : "No cycle time for this job (add it on Cycle Times)"}>
+                          <span className="block pt-2 text-[11px] text-ink-faint" title={eff.rule ? "Enter the quantity and hours" : "No cycle time for this job (add it in Production Setup)"}>
                             {r.operation && r.employeeId && !eff.rule ? (r.operation === "Other" ? "Other work" : "No cycle time") : "—"}
                           </span>
                         )}

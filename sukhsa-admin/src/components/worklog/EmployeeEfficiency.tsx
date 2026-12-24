@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, CalendarDays, Gauge } from "lucide-react";
 import { Badge, Card, EmptyState, MonthPicker, field, table } from "@/components/ui/ui";
 import { dayLabel, monthLabel } from "@/lib/dates";
-import { DEPT_LABEL, hoursLabel } from "@/lib/work-log";
+import { DEPT_LABEL, applyWorkOptions, hoursLabel, type WorkOption } from "@/lib/work-log";
 import { EFF_BAR, EFF_STROKE, EFF_TEXT, effBand, fmtSeconds, sumShares, type WorkShare } from "@/lib/cycle-times";
 import { DEPT_TONE } from "./WorkLogPanel";
 
@@ -20,13 +20,16 @@ export function EmployeeEfficiency({
   date,
   today,
   shares,
+  workOptions,
 }: {
   employee: { id: string; name: string; empCode: string; active: boolean };
   month: string;
   date: string | null;
   today: string;
   shares: WorkShare[];
+  workOptions?: WorkOption[];
 }) {
+  applyWorkOptions(workOptions);
   const router = useRouter();
   const base = `/admin/employees/${employee.id}/efficiency`;
   const sum = sumShares(shares);

@@ -1,5 +1,6 @@
 "use client";
 
+import { PdfFrame } from "@/components/ui/PdfFrame";
 import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -516,7 +517,7 @@ export function RfqDetail({ rfq, vendors, last, po, today, company, sender }: { 
       <Modal open={!!preview} onClose={() => setPreview(null)} title={preview ? `${rfq.rfqNo} · ${preview.v.name}'s copy` : ""} subtitle={preview?.name} size="xl">
         {preview && (
           <div className="flex flex-col">
-            <iframe src={`${preview.url}#view=FitH`} title={`PDF preview of ${rfq.rfqNo}`} className="h-[72dvh] w-full border-0 bg-surface-2" />
+            <PdfFrame url={preview.url} title={`PDF preview of ${rfq.rfqNo}`} />
             <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-6 py-3">
               <a href={preview.url} target="_blank" rel="noopener" className={`${btn.ghost} mr-auto`}>
                 <ExternalLink className="size-3.5" /> Open in new tab
