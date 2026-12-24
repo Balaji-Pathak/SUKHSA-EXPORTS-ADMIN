@@ -44,7 +44,7 @@ import {
   type Department,
   type WorkType,
 } from "@/lib/work-log";
-import { EFF_BAR, EFF_STROKE, EFF_TEXT, effBand, efficiency, employeeEfficiency, fmtSeconds, rowEfficiency, type CycleRule } from "@/lib/cycle-times";
+import { EFF_BAR, EFF_STROKE, EFF_TEXT, effBand, efficiency, employeeEfficiency, fmtSeconds, rowEfficiency, sumShares, workShares, type CycleRule } from "@/lib/cycle-times";
 
 /** Same shape as workView() on the server. */
 export interface WorkEntry {
@@ -227,6 +227,8 @@ export function WorkLogPanel({
 }) {
   const [dept, setDept] = useState<"" | Department>("");
   const [q, setQ] = useState("");
+  /** The table: one line per work, or one line per employee per day (with their efficiency) */
+  const [view, setView] = useState<"work" | "people">("work");
   const words = loose(q).split(" ").filter(Boolean);
   const matchRow = (r: WorkEntry["rows"][number]) =>
     !words.length ||
@@ -370,6 +372,18 @@ export function WorkLogPanel({
               </button>
             )}
           </span>
+          <div className="inline-flex rounded-xl border border-line bg-surface-2 p-1" role="radiogroup" aria-label="Table view">
+            {(
+              [
+                ["work", "Work"],
+                ["people", "Employee by day"],
+              ] as const
+            ).map(([v, l]) => (
+              <button key={v} type="button" role="radio" aria-checked={view === v} onClick={() => setView(v)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${view === v ? "bg-brand text-on-brand shadow-sm" : "text-ink-soft hover:text-ink"}`}>
+                {l}
+              </button>
+            ))}
+          </div>
           {/* Sheets only once the month has work: an empty sheet is of no use */}
           {entries.length > 0 && (
             <div className="ml-auto flex flex-wrap gap-2">
@@ -406,6 +420,8 @@ export function WorkLogPanel({
               ? "Try another department or clear the search."
               : "Use “Add Work” (or Import an Excel sheet) to record the work done. Then Excel, CSV and the Google Sheet appear here."}
           </EmptyState>
+        ) : view === "people" ? (
+          <EmployeeDayTable entries={shown} cycles={cycles} month={month} />
         ) : (
           <>
             {/* Phone: one card per entry */}
@@ -644,6 +660,99 @@ export function WorkLogPanel({
 
 /** One employee's day-by-day Daily Production for the month (Excel or CSV), like their attendance sheet. */
 /**
+ * One line per employee per day: everything they did that day (as worker or assistant, in any department), their
+ * hours, the standard time of the work that has a cycle time, and their efficiency that day.
+ */
+function EmployeeDayTable({ entries, cycles, month }: { entries: WorkEntry[]; cycles: CycleRule[]; month: string }) {
+  const shares = workShares(cycles, entries);
+  const groups = new Map<string, typeof shares>();
+  for (const s of shares) groups.set(`${s.date}|${s.employeeId}`, [...(groups.get(`${s.date}|${s.employeeId}`) ?? []), s]);
+  const lines = [...groups.values()]
+    .map((list) => ({ first: list[0]!, list, sum: sumShares(list) }))
+    .sort((a, b) => b.first.date.localeCompare(a.first.date) || a.first.name.localeCompare(b.first.name));
+  const all = sumShares(shares);
+  const work = (s: (typeof shares)[number]) =>
+    `${s.role === "Assistant" ? `Assisted ${s.of}: ` : ""}${s.operation}${s.spareItem ? ` ${s.spareItem}` : ""}${s.chakkiPart ? ` · ${s.chakkiPart}` : ""}${s.quantity ? ` × ${num(s.quantity)}` : ""}`;
+  return (
+    <div className={table.wrap}>
+      <table className={`${table.table} min-w-[860px]`}>
+        <thead>
+          <tr>
+            <th className={table.th}>Date</th>
+            <th className={table.th}>Employee</th>
+            <th className={table.th}>Work done</th>
+            <th className={table.thNum}>Hours</th>
+            <th className={table.thNum} title="Cycle time × quantity, for the work that has a cycle time">Standard time</th>
+            <th className={`${table.th} w-56`} title="Standard time ÷ the hours of that work">Efficiency</th>
+          </tr>
+        </thead>
+        <tbody>
+          {lines.map(({ first, list, sum }) => {
+            const b = sum.pct === null ? null : effBand(sum.pct);
+            const unmeasured = Math.round((sum.hours - sum.measuredHours) * 100) / 100;
+            return (
+              <tr key={`${first.date}|${first.employeeId}`} className="border-b border-line align-top hover:bg-surface-2/40">
+                <td className="whitespace-nowrap px-4 py-2.5 font-medium text-ink">{dayLabel(first.date)}</td>
+                <td className="whitespace-nowrap px-4 py-2.5">
+                  <Link href={`/admin/employees/${first.employeeId}/efficiency?month=${month}&date=${first.date}`} className="font-semibold text-ink hover:text-brand" title="See this employee's efficiency">
+                    {first.name}
+                  </Link>
+                  <span className="block text-xs text-ink-faint">{first.empCode}</span>
+                </td>
+                <td className="px-4 py-2.5 text-xs text-ink-soft">
+                  {list.map((s, i) => (
+                    <span key={i} className="block">
+                      <Badge tone={DEPT_TONE[s.department]}>{DEPT_LABEL[s.department]}</Badge> {work(s)} · {hoursLabel(s.hours)}
+                      {s.pct !== null ? <span className={`ml-1 font-semibold ${EFF_TEXT[effBand(s.pct).tone]}`}>{s.pct}%</span> : <span className="ml-1 text-ink-faint">· no cycle time</span>}
+                    </span>
+                  ))}
+                </td>
+                <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums text-ink">
+                  {hoursLabel(sum.hours)}
+                  {unmeasured > 0 && sum.measuredHours > 0 && <span className="block text-[11px] text-ink-faint">{hoursLabel(unmeasured)} not measured</span>}
+                </td>
+                <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums text-ink-soft">{sum.std ? fmtSeconds(sum.std) : "—"}</td>
+                <td className="px-4 py-2.5">
+                  {b && sum.pct !== null ? (
+                    <>
+                      <div className="flex items-baseline justify-between gap-2 text-sm">
+                        <b className={EFF_TEXT[b.tone]}>{sum.pct}%</b>
+                        <span className="text-xs text-ink-faint">{b.label}</span>
+                      </div>
+                      <div className="mt-1 h-2 overflow-hidden rounded-full bg-surface-2">
+                        <div className={`h-full rounded-full ${EFF_BAR[b.tone]}`} style={{ width: `${Math.min(sum.pct, 100)}%` }} />
+                      </div>
+                    </>
+                  ) : (
+                    <span className="text-xs text-ink-faint">No cycle time for this work</span>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+        <tfoot>
+          <tr className="bg-brand-soft/60">
+            <td className={table.tdStrong} colSpan={3}>
+              TOTAL · {lines.length} employee-day{lines.length === 1 ? "" : "s"}
+            </td>
+            <td className={table.num}>
+              <b>{hoursLabel(all.hours)}</b>
+            </td>
+            <td className={table.num}>
+              <b>{all.std ? fmtSeconds(all.std) : "—"}</b>
+            </td>
+            <td className={table.td}>
+              <EffText pct={all.pct} />
+            </td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  );
+}
+
+/**
  * Efficiency of the month: a ring for everyone together, then a bar per employee with what it means
  * (Excellent / Good / Average / Needs more work). Only work that has a cycle time counts.
  */
@@ -700,9 +809,9 @@ function EfficiencyCard({ team, teamPct, month, filtered }: { team: ReturnType<t
             return (
               <li key={p.employeeId}>
                 <div className="flex items-baseline justify-between gap-2 text-sm">
-                  <span className="min-w-0 truncate">
+                  <Link href={`/admin/employees/${p.employeeId}/efficiency?month=${month}`} className="min-w-0 truncate hover:text-brand" title="See this employee's efficiency">
                     <b className="text-ink">{p.name}</b> <span className="text-xs text-ink-faint">{p.empCode}</span>
-                  </span>
+                  </Link>
                   <span className="shrink-0 tabular-nums">
                     <b className={EFF_TEXT[b.tone]}>{p.pct}%</b> <span className="text-xs text-ink-faint">· {b.label}</span>
                   </span>

@@ -206,3 +206,52 @@ export function employeeEfficiency(rules: CycleRule[], entries: { department: De
     }
   return [...by.values()].map((p) => ({ ...p, pct: efficiency(p.std, p.hours) ?? 0 })).sort((a, b) => b.pct - a.pct);
 }
+
+export interface WorkShare {
+  date: string;
+  department: Department;
+  employeeId: string;
+  name: string;
+  empCode: string;
+  role: "Worker" | "Assistant";
+  /** Who they helped (assistants) */
+  of: string | null;
+  operation: string;
+  spareItem: string | null;
+  chakkiPart: string | null;
+  category: string | null;
+  size: string | null;
+  workType: string;
+  /** Quantity of the row (counted for the worker only) */
+  quantity: number;
+  /** Their own hours on the row */
+  hours: number;
+  /** Their share of the row's standard time (seconds), null when the job has no cycle time */
+  std: number | null;
+  /** The row's efficiency (the same for worker and assistants) */
+  pct: number | null;
+}
+/** Every person's part of every row (worker and assistants), with their share of the standard time. */
+export function workShares(
+  rules: CycleRule[],
+  entries: { date: string; department: Department; rows: (EffRow & { name: string; empCode: string; spareItem?: string | null; chakkiPart?: string | null; category?: string | null; size?: string | null; workType?: string })[] }[],
+): WorkShare[] {
+  const out: WorkShare[] = [];
+  for (const e of entries)
+    for (const r of e.rows) {
+      const f = rowEfficiency(rules, e.department, r);
+      const base = { date: e.date, department: e.department, operation: r.operation, spareItem: r.spareItem ?? null, chakkiPart: r.chakkiPart ?? null, category: r.category ?? null, size: r.size ?? null, workType: r.workType ?? "normal", pct: f.pct };
+      const share = (h: number) => (f.std && f.hours > 0 ? f.std * (h / f.hours) : null);
+      out.push({ ...base, employeeId: r.employeeId, name: r.name, empCode: r.empCode, role: "Worker", of: null, quantity: r.quantity, hours: r.hours, std: share(r.hours) });
+      for (const h of r.helpers ?? []) out.push({ ...base, employeeId: h.employeeId, name: h.name ?? "", empCode: h.empCode ?? "", role: "Assistant", of: r.name, quantity: 0, hours: h.hours, std: share(h.hours) });
+    }
+  return out;
+}
+
+/** Totals of some shares: all hours, the hours that have a cycle time, their standard time and the efficiency. */
+export function sumShares(list: WorkShare[]) {
+  const measured = list.filter((s) => s.std);
+  const std = measured.reduce((t, s) => t + s.std!, 0);
+  const measuredHours = measured.reduce((t, s) => t + s.hours, 0);
+  return { hours: list.reduce((t, s) => t + s.hours, 0), measuredHours, std, quantity: list.reduce((t, s) => t + s.quantity, 0), pct: efficiency(std || null, measuredHours) };
+}

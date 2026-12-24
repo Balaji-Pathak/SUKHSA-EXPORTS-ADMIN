@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, CalendarCheck, Download, ExternalLink, FileSpreadsheet, IndianRupee, Clock, Hourglass, Lock, Timer } from "lucide-react";
+import { ArrowLeft, CalendarCheck, Download, ExternalLink, FileSpreadsheet, Gauge, IndianRupee, Clock, Hourglass, Lock, Timer } from "lucide-react";
+import { WORK_MANAGEMENT } from "@/lib/work-log";
 import { ApiError } from "@/lib/api/errors";
 import { getEmployee, listDepartments } from "@/lib/services/employees";
 import { employeeSheet } from "@/lib/services/employee-sheet";
@@ -79,6 +80,12 @@ export async function EmployeePage({ id, month: wanted, viewer }: { id: string; 
         e={admin ? e : { empCode: e.empCode, name: e.name, department: e.department, category: e.category, active: e.active, breakMinutes: e.breakMinutes }}
         actions={
           admin && <>
+            {/* Daily Production efficiency (Sukhsa) */}
+            {WORK_MANAGEMENT && (
+              <Link href={`/admin/employees/${e._id}/efficiency?month=${month}`} className={btn.secondary}>
+                <Gauge className="size-4" /> Work efficiency
+              </Link>
+            )}
             <EmployeeDialog departments={departments} employee={{ _id: e._id, empCode: e.empCode, name: e.name, department: e.department, category: e.category, hourlyRate: e.hourlyRate, breakMinutes: e.breakMinutes, basicPay: e.basicPay ?? 0, fatherName: e.fatherName ?? "", payslip: e.payslip }} />
             <ToggleActiveButton id={e._id} active={e.active} name={e.name} />
             <DeleteEmployeeButton id={e._id} empCode={e.empCode} name={e.name} records={totalRecords} />
