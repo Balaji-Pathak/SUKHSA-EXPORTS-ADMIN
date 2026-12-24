@@ -180,6 +180,40 @@ export function Pagination({ page, pages, basePath, params = {} }: { page: numbe
   );
 }
 
+/**
+ * Page buttons for a list paged in the browser (no page in the URL): "Showing 16–30 of 166", ‹ 1 … 4 5 [6] 7 8 … 12 ›.
+ * Looks like <Pagination>.
+ */
+export function PageButtons({ page, pages, total, per, onPage, what = "entries" }: { page: number; pages: number; total: number; per: number; onPage: (p: number) => void; what?: string }) {
+  if (pages <= 1) return null;
+  const nums = [...new Set([1, page - 2, page - 1, page, page + 1, page + 2, pages])].filter((n) => n >= 1 && n <= pages).sort((a, b) => a - b);
+  const item = "grid h-9 min-w-9 place-items-center rounded-xl px-2.5 text-sm font-semibold transition disabled:opacity-40";
+  const go = (p: number) => onPage(Math.min(Math.max(1, p), pages));
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-5 py-3">
+      <span className="text-xs text-ink-soft">
+        Showing {(page - 1) * per + 1}–{Math.min(page * per, total)} of {total} {what}
+      </span>
+      <nav aria-label="Pages" className="flex flex-wrap items-center gap-1">
+        <button type="button" onClick={() => go(page - 1)} disabled={page <= 1} className={`${item} text-ink-soft hover:bg-surface-2 hover:text-ink`} aria-label="Previous page">
+          <ChevronLeft className="size-4" />
+        </button>
+        {nums.map((n, i) => (
+          <span key={n} className="flex items-center gap-1">
+            {i > 0 && n - nums[i - 1]! > 1 && <span className="px-1 text-ink-faint">…</span>}
+            <button type="button" onClick={() => go(n)} aria-current={n === page ? "page" : undefined} className={`${item} ${n === page ? "bg-brand text-on-brand" : "text-ink-soft hover:bg-surface-2 hover:text-ink"}`}>
+              {n}
+            </button>
+          </span>
+        ))}
+        <button type="button" onClick={() => go(page + 1)} disabled={page >= pages} className={`${item} text-ink-soft hover:bg-surface-2 hover:text-ink`} aria-label="Next page">
+          <ChevronRight className="size-4" />
+        </button>
+      </nav>
+    </div>
+  );
+}
+
 /** Table styling shared by every list page. */
 export const table = {
   wrap: "overflow-x-auto",

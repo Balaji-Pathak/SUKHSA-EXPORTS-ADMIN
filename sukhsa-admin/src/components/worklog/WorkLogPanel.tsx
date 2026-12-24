@@ -28,6 +28,7 @@ import {
   Card,
   EmptyState,
   MonthPicker,
+  PageButtons,
   btn,
   field,
   table,
@@ -93,6 +94,8 @@ export interface Person {
 
 /** Whole rupees: ₹556 */
 const rupees = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+/** Entries (or employee-days) per page in the Daily Production table */
+const PER = 15;
 const num = (n: number, d = 2) =>
   n.toLocaleString("en-IN", { maximumFractionDigits: d });
 const chip = (on: boolean) =>
@@ -240,6 +243,14 @@ export function WorkLogPanel({
   const [q, setQ] = useState("");
   /** The table: one line per work, or one line per employee per day (with their efficiency) */
   const [view, setView] = useState<"work" | "people">("work");
+  /** The work table shows PER entries a page; a new filter or search starts at page 1 */
+  const [page, setPage] = useState(1);
+  // A new department or search starts again at page 1
+  const [lastFilter, setLastFilter] = useState(`${dept}|${q}`);
+  if (lastFilter !== `${dept}|${q}`) {
+    setLastFilter(`${dept}|${q}`);
+    setPage(1);
+  }
   const words = loose(q).split(" ").filter(Boolean);
   const matchRow = (r: WorkEntry["rows"][number]) =>
     !words.length ||
@@ -254,6 +265,9 @@ export function WorkLogPanel({
     .filter((e) => !dept || e.department === dept)
     .map((e) => ({ ...e, rows: e.rows.filter(matchRow) }))
     .filter((e) => e.rows.length > 0);
+  const pages = Math.max(1, Math.ceil(shown.length / PER));
+  const pg = Math.min(page, pages);
+  const pageEntries = shown.slice((pg - 1) * PER, pg * PER);
   const allRows = shown.flatMap((e) => e.rows);
   const totalQty = r2(allRows.reduce((s, r) => s + r.quantity, 0));
   const totalHours = r2(allRows.reduce((s, r) => s + rowHours(r), 0));
@@ -390,7 +404,7 @@ export function WorkLogPanel({
                 ["people", "Employee by day"],
               ] as const
             ).map(([v, l]) => (
-              <button key={v} type="button" role="radio" aria-checked={view === v} onClick={() => setView(v)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${view === v ? "bg-brand text-on-brand shadow-sm" : "text-ink-soft hover:text-ink"}`}>
+              <button key={v} type="button" role="radio" aria-checked={view === v} onClick={() => (setView(v), setPage(1))} className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${view === v ? "bg-brand text-on-brand shadow-sm" : "text-ink-soft hover:text-ink"}`}>
                 {l}
               </button>
             ))}
@@ -432,12 +446,12 @@ export function WorkLogPanel({
               : "Use “Add Work” (or Import an Excel sheet) to record the work done. Then Excel, CSV and the Google Sheet appear here."}
           </EmptyState>
         ) : view === "people" ? (
-          <EmployeeDayTable entries={shown} cycles={cycles} month={month} />
+          <EmployeeDayTable key={`${dept}|${q}`} entries={shown} cycles={cycles} month={month} />
         ) : (
           <>
             {/* Phone: one card per entry */}
             <ul className="divide-y divide-line md:hidden">
-              {shown.map((e) => {
+              {pageEntries.map((e) => {
                 const s = sumRows(e.rows);
                 return (
                   <li key={e.id} className="space-y-2 px-4 py-3">
@@ -523,7 +537,7 @@ export function WorkLogPanel({
                   </tr>
                 </thead>
                 {/* One body per entry: a line per work, then the entry's total when it has more than one */}
-                {shown.map((e) => {
+                {pageEntries.map((e) => {
                   const s = sumRows(e.rows);
                   const many = e.rows.length > 1;
                   const lines = e.rows.length + (many ? 1 : 0);
@@ -641,6 +655,7 @@ export function WorkLogPanel({
                       TOTAL · {shown.length} entr
                       {shown.length === 1 ? "y" : "ies"} · {people} employee
                       {people === 1 ? "" : "s"}
+                      {pages > 1 && <span className="ml-1 text-xs font-normal text-ink-soft">(all pages)</span>}
                     </td>
                     <td className={table.num}>
                       <b>{num(totalQty)}</b>
@@ -662,6 +677,7 @@ export function WorkLogPanel({
                 </tfoot>
               </table>
             </div>
+            <PageButtons page={pg} pages={pages} total={shown.length} per={PER} onPage={(p) => (setPage(p), window.scrollTo({ top: 0, behavior: "smooth" }))} />
           </>
         )}
       </Card>
@@ -682,6 +698,9 @@ function EmployeeDayTable({ entries, cycles, month }: { entries: WorkEntry[]; cy
     .map((list) => ({ first: list[0]!, list, sum: sumShares(list) }))
     .sort((a, b) => b.first.date.localeCompare(a.first.date) || a.first.name.localeCompare(b.first.name));
   const all = sumShares(shares);
+  const [page, setPage] = useState(1);
+  const pages = Math.max(1, Math.ceil(lines.length / PER));
+  const pg = Math.min(page, pages);
   const work = (s: (typeof shares)[number]) =>
     `${s.role === "Assistant" ? `Assisted ${s.of}: ` : ""}${s.operation}${s.spareItem ? ` ${s.spareItem}` : ""}${s.chakkiPart ? ` · ${s.chakkiPart}` : ""}${s.quantity ? ` × ${num(s.quantity)}` : ""}`;
   return (
@@ -698,7 +717,7 @@ function EmployeeDayTable({ entries, cycles, month }: { entries: WorkEntry[]; cy
           </tr>
         </thead>
         <tbody>
-          {lines.map(({ first, list, sum }) => {
+          {lines.slice((pg - 1) * PER, pg * PER).map(({ first, list, sum }) => {
             const b = sum.pct === null ? null : effBand(sum.pct);
             const unmeasured = Math.round((sum.hours - sum.measuredHours) * 100) / 100;
             return (
@@ -746,6 +765,7 @@ function EmployeeDayTable({ entries, cycles, month }: { entries: WorkEntry[]; cy
           <tr className="bg-brand-soft/60">
             <td className={table.tdStrong} colSpan={3}>
               TOTAL · {lines.length} employee-day{lines.length === 1 ? "" : "s"}
+              {pages > 1 && <span className="ml-1 text-xs font-normal text-ink-soft">(all pages)</span>}
             </td>
             <td className={table.num}>
               <b>{hoursLabel(all.hours)}</b>
@@ -759,6 +779,7 @@ function EmployeeDayTable({ entries, cycles, month }: { entries: WorkEntry[]; cy
           </tr>
         </tfoot>
       </table>
+      <PageButtons page={pg} pages={pages} total={lines.length} per={PER} what="employee-days" onPage={setPage} />
     </div>
   );
 }
@@ -769,30 +790,44 @@ function EmployeeDayTable({ entries, cycles, month }: { entries: WorkEntry[]; cy
  */
 function EfficiencyCard({ team, teamPct, month, filtered }: { team: ReturnType<typeof employeeEfficiency>; teamPct: number | null; month: string; filtered: boolean }) {
   const [all, setAll] = useState(false);
+  /** The whole card can be folded to its header line */
+  const [open, setOpen] = useState(true);
   if (!team.length || teamPct === null) return null;
   const band = effBand(teamPct);
   const ring = Math.min(teamPct, 100);
   const R = 52;
   const C = 2 * Math.PI * R;
-  const shown = all ? team : team.slice(0, 8);
+  const FIRST = 6;
+  const shown = all ? team : team.slice(0, FIRST);
   const count = (t: string) => team.filter((p) => effBand(p.pct).tone === t).length;
   return (
     <Card>
-      <div className="flex items-center justify-between border-b border-line px-5 py-3">
-        <span className="flex items-center gap-2 text-sm font-bold text-ink">
+      <div className={`flex flex-wrap items-center justify-between gap-2 px-5 py-3 ${open ? "border-b border-line" : ""}`}>
+        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-2 text-sm font-bold text-ink">
           <Gauge className="size-4 text-brand" /> Employee efficiency
-        </span>
-        <span className="text-xs text-ink-faint">
-          {monthLabel(month)}
-          {filtered ? " · this filter" : ""} · standard time ÷ hours worked ·{" "}
-          <Link href="/admin/production-setup" className="font-semibold text-brand hover:underline">
-            Production Setup
-          </Link>
+          {!open && (
+            <span className={`text-sm font-extrabold ${EFF_TEXT[band.tone]}`}>
+              {teamPct}% <span className="text-xs font-semibold">· {band.label}</span>
+            </span>
+          )}
+        </button>
+        <span className="flex items-center gap-3 text-xs text-ink-faint">
+          <span className="hidden sm:inline">
+            {monthLabel(month)}
+            {filtered ? " · this filter" : ""} · standard time ÷ hours worked ·{" "}
+            <Link href="/admin/production-setup" className="font-semibold text-brand hover:underline">
+              Production Setup
+            </Link>
+          </span>
+          <button type="button" onClick={() => setOpen(!open)} className="rounded-lg px-2 py-1 font-semibold text-brand hover:bg-surface-2">
+            {open ? "Hide ▴" : "Show ▾"}
+          </button>
         </span>
       </div>
-      <div className="grid gap-6 p-5 md:grid-cols-[220px_1fr]">
-        <div className="flex flex-col items-center gap-2 text-center">
-          <svg viewBox="0 0 120 120" className="size-40" role="img" aria-label={`Team efficiency ${teamPct}%`}>
+      {open && (
+      <div className="grid gap-5 p-5 md:grid-cols-[180px_1fr]">
+        <div className="flex flex-col items-center gap-1.5 text-center">
+          <svg viewBox="0 0 120 120" className="size-28" role="img" aria-label={`Team efficiency ${teamPct}%`}>
             <circle cx="60" cy="60" r={R} fill="none" strokeWidth="10" className="stroke-surface-2" />
             <circle cx="60" cy="60" r={R} fill="none" strokeWidth="10" strokeLinecap="round" strokeDasharray={`${(ring / 100) * C} ${C}`} transform="rotate(-90 60 60)" className={EFF_STROKE[band.tone]} />
             <text x="60" y="58" textAnchor="middle" className="fill-ink text-[22px] font-extrabold">
@@ -814,7 +849,8 @@ function EfficiencyCard({ team, teamPct, month, filtered }: { team: ReturnType<t
             )}
           </div>
         </div>
-        <ul className="space-y-3">
+        <div>
+        <ul className="grid gap-x-6 gap-y-3 lg:grid-cols-2">
           {shown.map((p) => {
             const b = effBand(p.pct);
             return (
@@ -827,26 +863,26 @@ function EfficiencyCard({ team, teamPct, month, filtered }: { team: ReturnType<t
                     <b className={EFF_TEXT[b.tone]}>{p.pct}%</b> <span className="text-xs text-ink-faint">· {b.label}</span>
                   </span>
                 </div>
-                <div className="relative mt-1 h-2.5 overflow-hidden rounded-full bg-surface-2" title={`Standard ${fmtSeconds(p.std)} in ${hoursLabel(p.hours)} · ${p.rows} work${p.rows === 1 ? "" : "s"}`}>
+                <div className="relative mt-1 h-2 overflow-hidden rounded-full bg-surface-2" title={`${b.advice} · standard ${fmtSeconds(p.std)} in ${hoursLabel(p.hours)} · ${p.rows} work${p.rows === 1 ? "" : "s"}`}>
                   <div className={`h-full rounded-full ${EFF_BAR[b.tone]}`} style={{ width: `${Math.min(p.pct, 100)}%` }} />
                   {/* 100% = the standard time */}
                   <span className="absolute inset-y-0 right-0 w-px bg-ink-faint/40" />
                 </div>
                 <div className="mt-0.5 text-[11px] text-ink-faint">
-                  {b.advice} · standard {fmtSeconds(p.std)} in {hoursLabel(p.hours)}
+                  standard {fmtSeconds(p.std)} in {hoursLabel(p.hours)}
                 </div>
               </li>
             );
           })}
-          {team.length > 8 && (
-            <li>
-              <button type="button" onClick={() => setAll(!all)} className="text-xs font-semibold text-brand hover:underline">
-                {all ? "Show fewer" : `Show all ${team.length} employees`}
-              </button>
-            </li>
-          )}
         </ul>
+        {team.length > FIRST && (
+          <button type="button" onClick={() => setAll(!all)} className="mt-3 text-xs font-semibold text-brand hover:underline">
+            {all ? "Show less ▴" : `Show all ${team.length} employees ▾`}
+          </button>
+        )}
+        </div>
       </div>
+      )}
     </Card>
   );
 }
