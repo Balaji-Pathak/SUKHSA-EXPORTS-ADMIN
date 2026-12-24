@@ -33,6 +33,8 @@ export const COLLECTIONS = {
   stockMovements: "stock_movements",
   productionCosts: "production_costs",
   workLogs: "work_logs",
+  /** Daily Production (Sukhsa): standard time per piece / ton of each job, for efficiency */
+  cycleTimes: "cycle_times",
   tools: "tools",
   toolIssues: "tool_issues",
   vendors: "vendors",
@@ -325,7 +327,7 @@ export interface AuditEntry {
   at: Date;
   actor: { id: string; email: string; role: string };
   action: string; // e.g. "employee.update"
-  entity: "employee" | "attendance" | "theka" | "tea" | "advance" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock" | "production" | "worklog" | "tool" | "vendor" | "rfq" | "po" | "option";
+  entity: "employee" | "attendance" | "theka" | "tea" | "advance" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock" | "production" | "worklog" | "tool" | "vendor" | "rfq" | "po" | "option" | "cycle";
   entityId: string;
   reason?: string;
   changes?: Record<string, { from: unknown; to: unknown }>;
@@ -773,6 +775,25 @@ export interface WorkLog {
   updatedBy?: string;
 }
 
+/** Daily Production (Sukhsa): the standard time of one piece (or one ton) of a job. See src/lib/cycle-times.ts. */
+export interface CycleTime {
+  _id?: import("mongodb").ObjectId;
+  department: "welding" | "colour" | "fitting" | "spares";
+  /** "" = any (Colour: any colour) */
+  operation: string;
+  /** Chakki part or Spares option; "" = any */
+  part: string;
+  /** Only for this employee; null = everyone */
+  employeeId: string | null;
+  employeeName: string | null;
+  seconds: number;
+  per: "piece" | "ton";
+  createdBy: string;
+  createdAt: Date;
+  updatedAt: Date;
+  updatedBy?: string;
+}
+
 export interface ProductionCost {
   _id?: import("mongodb").ObjectId;
   /** "YYYY-MM-DD" production date, and its "YYYY-MM" */
@@ -1065,6 +1086,7 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
     [{ "by.id": 1, at: -1 }, { name: "by_person" }],
   ],
   [COLLECTIONS.orderOptions]: [[{ field: 1, key: 1 }, { unique: true, name: "field_key_unique" }]],
+  [COLLECTIONS.cycleTimes]: [[{ department: 1, operation: 1, part: 1, employeeId: 1 }, { unique: true, name: "job_unique" }]],
   [COLLECTIONS.productModels]: [[{ code: 1 }, { unique: true, name: "code_unique" }], [{ size: 1, plate: 1 }, { name: "size_plate" }]],
   [COLLECTIONS.orders]: [
     [{ orderNo: 1 }, { unique: true, name: "orderNo_unique" }],

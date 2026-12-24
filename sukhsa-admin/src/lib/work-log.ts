@@ -7,7 +7,7 @@
  *     Colour:  the colour (the order form's colours) + the Chakki part
  *     Fitting: the operation (Kachhi / Complete Fitting / Grinding) + the Chakki part
  *     Spares:  the spare part + its option, as on the order form ("Other" is typed in);
- *              Loading / Unloading (Salt, Chakki or Spares) have no category or size;
+ *              Loading / Unloading (Salt, Chakki or Spares) have no category; their Size is the tons moved;
  *              Handi Kasae and Panni Lagana have no option
  *   Every row is Normal or Theka work.
  *   A row can have assistants (helpers): other employees who helped on the same work. They share the row's work
@@ -46,8 +46,18 @@ export const HOURS_ONLY_WORK = ["Other"];
 export const SPARE_TEXT_MAX = 1000;
 /** This row has no quantity (saved as 0): only hours. */
 export const noQty = (d: Department, operation: string) => d === "spares" && HOURS_ONLY_WORK.includes(operation);
-/** This row has no category or size. */
+/** This row has no category or size list (Loading / Unloading type the tons in Size instead). */
 export const noSize = (d: Department, operation: string) => d === "spares" && (LOADING_WORK.includes(operation) || HOURS_ONLY_WORK.includes(operation));
+/** Spares Loading / Unloading: Size = the tons moved (all the row's vehicles together), Quantity = vehicles. */
+export const tonsWork = (d: Department, operation: string) => d === "spares" && LOADING_WORK.includes(operation);
+export const MAX_TONS = 1000;
+/** Tons as typed ("6", "5.5"); null = empty or not a number. */
+export const parseTons = (v: string | null | undefined) => {
+  const t = (v ?? "").trim();
+  if (!t) return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : NaN;
+};
 
 export const WORK_TYPES = ["normal", "theka"] as const;
 export type WorkType = (typeof WORK_TYPES)[number];
@@ -56,13 +66,18 @@ export const WORK_TYPE_LABEL: Record<WorkType, string> = { normal: "Normal", the
 /** Spares: the options of a spare part (as on the order form). Empty = typed in ("Other"). */
 export const spareOptions = (part: string) => (part === "Other" ? [] : LOADING_WORK.includes(part) ? LOADING_OPTIONS : (SPARE_PARTS.find((p) => p.label === part)?.options ?? []));
 
-export const CHAKKI_PARTS = ["Chakki", "Hopper", "Handle", "Handi", "Garari", "Jaam", "Runner", "Tappa", "Pulley", "Ready", "Kasai", "Load", "Unload", "Gata"];
+/** Colour's Chakki parts. */
+export const CHAKKI_PARTS = ["Chakki", "Hopper", "Handle", "Handi", "Garari", "Tappa", "Pulley", "Gata"];
+/** Fitting's Chakki parts: the hopper is two jobs ("Hopper Kasae", "Hopper Ready"), plus Patti. */
+const FITTING_PARTS = ["Chakki", "Hopper Kasae", "Hopper Ready", "Handle", "Garari", "Jaam", "Runner", "Pulley", "Patti", "Handi"];
 /**
- * Chakki parts of a department. Colour: the list above. Fitting: Hopper, Ready and Kasai are two jobs instead
- * ("Hopper Kasae", "Hopper Ready"), plus Patti.
+ * Chakki parts of a department. `keep`: a part saved on old work that has since been taken off the list
+ * (Ready, Kasai, Load, Unload, …): it stays valid there, so old entries can still be edited.
  */
-const FITTING_PARTS = ["Chakki", "Hopper Kasae", "Hopper Ready", "Handle", "Garari", "Jaam", "Runner", "Tappa", "Pulley", "Load", "Unload", "Gata", "Patti"];
-export const chakkiPartsFor = (d: Department) => (d === "fitting" ? FITTING_PARTS : CHAKKI_PARTS);
+export const chakkiPartsFor = (d: Department, keep?: string | null) => {
+  const list = d === "fitting" ? FITTING_PARTS : CHAKKI_PARTS;
+  return keep && !list.includes(keep) ? [...list, keep] : list;
+};
 /** Colour and Fitting rows also name the Chakki part. */
 export const hasChakki = (d: Department) => d === "colour" || d === "fitting";
 
@@ -130,7 +145,7 @@ export const hoursLabel = (h: number) => {
 export const MAX_HOURS_A_DAY = 24;
 
 /** What is wrong with the work part of a row (null = fine). Used by the server and the sheet import. */
-export function workProblem(d: Department, r: { operation: string; spareItem?: string | null; chakkiPart?: string | null; category?: string | null; size?: string | null }): string | null {
+export function workProblem(d: Department, r: { operation: string; spareItem?: string | null; chakkiPart?: string | null; category?: string | null; size?: string | null }, keepParts?: Set<string>): string | null {
   if (!OPERATIONS[d].includes(r.operation)) return `choose the ${OP_LABEL[d].toLowerCase()} from the ${DEPT_LABEL[d]} list`;
   if (d === "spares" && hasOption(r.operation)) {
     const opts = spareOptions(r.operation);
@@ -138,7 +153,11 @@ export function workProblem(d: Department, r: { operation: string; spareItem?: s
     if (!item) return opts.length ? `choose the ${r.operation} option` : "type which spare part";
     if (opts.length && !opts.includes(item)) return `choose a ${r.operation} option from the list (${opts.slice(0, 4).join(", ")}${opts.length > 4 ? ", …" : ""})`;
   }
-  if (hasChakki(d) && !chakkiPartsFor(d).includes(r.chakkiPart ?? "")) return "choose the Chakki part";
+  if (hasChakki(d) && !chakkiPartsFor(d, keepParts?.has(r.chakkiPart ?? "") ? r.chakkiPart : null).includes(r.chakkiPart ?? "")) return "choose the Chakki part";
+  if (tonsWork(d, r.operation)) {
+    const t = parseTons(r.size);
+    if (t !== null && (Number.isNaN(t) || t <= 0 || t > MAX_TONS)) return `tons must be a number from 0 to ${MAX_TONS}`;
+  }
   if (!noSize(d, r.operation)) {
     if (!WORK_CATEGORIES.includes(r.category ?? "")) return `choose the category (${WORK_CATEGORIES.join(", ")})`;
     if (!sizesFor(r.category!, d).includes(r.size ?? "")) return r.size ? `${r.category} has no size ${r.size}` : "choose the size";

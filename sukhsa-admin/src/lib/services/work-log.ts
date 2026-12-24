@@ -5,7 +5,7 @@ import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, INDEXES, type Employee, type WorkLog, type WorkRow } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { DATE_RE, todayIST } from "@/lib/dates";
-import { DEPARTMENTS, DEPT_LABEL, MAX_HOURS_A_DAY, SPARE_TEXT_MAX, WORK_MANAGEMENT, WORK_TYPES, WORK_TYPE_LABEL, MAX_HELPERS, hasChakki, hasOption, noQty, noSize, rowCost, workFigures, workProblem } from "@/lib/work-log";
+import { DEPARTMENTS, DEPT_LABEL, MAX_HOURS_A_DAY, SPARE_TEXT_MAX, WORK_MANAGEMENT, WORK_TYPES, WORK_TYPE_LABEL, MAX_HELPERS, hasChakki, hasOption, noQty, noSize, parseTons, rowCost, tonsWork, workFigures, workProblem } from "@/lib/work-log";
 import { diff, logChange } from "./audit";
 
 /**
@@ -77,17 +77,21 @@ async function build(input: WorkInput, before: WorkLog | null) {
   const byId = new Map(people.map((p) => [p._id, p]));
   const savedRate = new Map((before?.rows ?? []).flatMap((r) => [[r.employeeId, r.hourlyRate] as const, ...(r.helpers ?? []).map((h) => [h.employeeId, h.hourlyRate] as const)]));
 
+  // Chakki parts taken off the lists since stay valid on the entry that already has them
+  const keepParts = new Set((before?.rows ?? []).map((r) => r.chakkiPart).filter((x): x is string => !!x));
   const rows = input.rows.map((r, n) => {
     const at = `Row ${n + 1}: `;
     const p = byId.get(r.employeeId);
     if (!p) throw new ApiError(400, `${at}this employee no longer exists`);
     if (!p.active && !savedRate.has(p._id)) throw new ApiError(400, `${at}${p.name} is no longer active`);
-    const wrong = workProblem(dept, r);
+    const wrong = workProblem(dept, r, keepParts);
     if (wrong) throw new ApiError(400, at + wrong);
     const spareItem = dept === "spares" && hasOption(r.operation) ? r.spareItem!.trim() : null;
     const sized = !noSize(dept, r.operation);
     const category = sized ? r.category! : null;
-    const size = sized ? r.size! : null;
+    // Loading / Unloading: Size holds the tons (optional)
+    const tons = tonsWork(dept, r.operation) ? parseTons(r.size) : null;
+    const size = sized ? r.size! : tons ? String(tons) : null;
     const seen = new Set([p._id]);
     const helpers = (r.helpers ?? []).map((h) => {
       const hp = byId.get(h.employeeId);
@@ -130,7 +134,7 @@ export const costOf = (r: WorkRow) => r.cost ?? rowCost(r.hours, r.hourlyRate);
 export const rowTotalCost = (r: WorkRow) => costOf(r) + (r.helpers ?? []).reduce((s, h) => s + h.cost, 0);
 export const totalCostOf = (w: WorkLog) => w.totalCost ?? w.rows.reduce((s, r) => s + rowTotalCost(r), 0);
 const rowText = (r: WorkRow) =>
-  `${r.name}: ${r.operation}${r.spareItem ? ` ${r.spareItem}` : ""}${r.chakkiPart ? ` (${r.chakkiPart})` : ""}${r.size ? ` ${r.size} ${r.category}` : ""} × ${r.quantity}, ${r.hours}h × ₹${r.hourlyRate} = ₹${costOf(r)}${(r.helpers ?? []).map((h) => ` + assistant ${h.name} ${h.hours}h × ₹${h.hourlyRate} = ₹${h.cost}`).join("")}, ${WORK_TYPE_LABEL[r.workType ?? "normal"]}`;
+  `${r.name}: ${r.operation}${r.spareItem ? ` ${r.spareItem}` : ""}${r.chakkiPart ? ` (${r.chakkiPart})` : ""}${r.size ? ` ${r.size} ${r.category ?? "ton"}` : ""} × ${r.quantity}, ${r.hours}h × ₹${r.hourlyRate} = ₹${costOf(r)}${(r.helpers ?? []).map((h) => ` + assistant ${h.name} ${h.hours}h × ₹${h.hourlyRate} = ₹${h.cost}`).join("")}, ${WORK_TYPE_LABEL[r.workType ?? "normal"]}`;
 const auditView = (w: WorkLog) => ({
   date: w.date,
   department: DEPT_LABEL[w.department],

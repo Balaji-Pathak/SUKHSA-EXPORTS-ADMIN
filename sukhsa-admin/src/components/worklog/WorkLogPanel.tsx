@@ -5,6 +5,7 @@ import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   Calculator,
+  Gauge,
   CheckCircle2,
   Clock,
   Download,
@@ -43,6 +44,7 @@ import {
   type Department,
   type WorkType,
 } from "@/lib/work-log";
+import { EFF_BAR, EFF_STROKE, EFF_TEXT, effBand, efficiency, employeeEfficiency, fmtSeconds, rowEfficiency, type CycleRule } from "@/lib/cycle-times";
 
 /** Same shape as workView() on the server. */
 export interface WorkEntry {
@@ -185,7 +187,16 @@ const HelperLines = ({ r }: { r: WRow }) =>
   ) : null;
 
 const rowLabel = (r: WorkEntry["rows"][number]) =>
-  `${r.operation}${r.spareItem ? ` ${r.spareItem}` : ""}${r.chakkiPart ? ` · ${r.chakkiPart}` : ""}${r.size ? ` · ${r.size} ${r.category}` : ""}`;
+  `${r.operation}${r.spareItem ? ` ${r.spareItem}` : ""}${r.chakkiPart ? ` · ${r.chakkiPart}` : ""}${r.size ? ` · ${r.size} ${r.category ?? "ton"}` : ""}`;
+/** "86%" in its band's colour, with what it means on hover; "—" when the job has no cycle time. */
+const EffText = ({ pct, std, hours }: { pct: number | null; std?: number | null; hours?: number }) =>
+  pct === null ? (
+    <span className="text-ink-faint">—</span>
+  ) : (
+    <span className={`font-semibold ${EFF_TEXT[effBand(pct).tone]}`} title={`${effBand(pct).label}: ${effBand(pct).advice}${std ? ` (standard ${fmtSeconds(std)} in ${hoursLabel(hours ?? 0)})` : ""}`}>
+      {pct}%
+    </span>
+  );
 /** Small "Theka" tag on Theka rows (Normal shows nothing). */
 const ThekaTag = ({ r }: { r: WorkEntry["rows"][number] }) =>
   r.workType === "theka" ? (
@@ -203,10 +214,12 @@ export function WorkLogPanel({
   basePath,
   entries,
   google,
+  cycles,
 }: {
   month: string;
   basePath: string;
   entries: WorkEntry[];
+  cycles: CycleRule[];
   google: {
     connected: boolean;
     link: { url: string; syncedAt: string } | null;
@@ -234,6 +247,9 @@ export function WorkLogPanel({
   const totalCost = allRows.reduce((s, r) => s + rowTotal(r), 0);
   const people = new Set(allRows.flatMap((r) => [r.employeeId, ...r.helpers.map((h) => h.employeeId)])).size;
   const avgPiece = perPiece(totalCost, totalQty);
+  const effOf = (d: Department, r: WRow) => rowEfficiency(cycles, d, r);
+  const team = employeeEfficiency(cycles, shown);
+  const teamPct = efficiency(team.reduce((s, p) => s + p.std, 0) || null, team.reduce((s, p) => s + p.hours, 0));
   const countOf = (d: Department) =>
     entries.filter((e) => e.department === d).length;
   const sumRows = (rows: WorkEntry["rows"]) => ({
@@ -306,6 +322,8 @@ export function WorkLogPanel({
           featured
         />
       </div>
+
+      <EfficiencyCard team={team} teamPct={teamPct} month={month} filtered={!!dept || !!q} />
 
       <Card>
         <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-4">
@@ -423,6 +441,11 @@ export function WorkLogPanel({
                           <span className="shrink-0 text-right tabular-nums text-ink-soft">
                             Qty {num(r.quantity)} · {hoursLabel(rowHours(r))} ·{" "}
                             {rupees(rowTotal(r))}
+                            {effOf(e.department, r).pct !== null && (
+                              <span className="block">
+                                Efficiency <EffText {...effOf(e.department, r)} />
+                              </span>
+                            )}
                             {pcText(rowTotal(r), r.quantity) && <span className="block font-semibold text-brand">{pcText(rowTotal(r), r.quantity)}</span>}
                           </span>
                         </li>
@@ -465,6 +488,9 @@ export function WorkLogPanel({
                     </th>
                     <th className={table.thNum} title="Cost ÷ quantity">
                       Per piece
+                    </th>
+                    <th className={table.thNum} title="Standard time (cycle time × quantity) ÷ hours worked by the worker and assistants">
+                      Efficiency
                     </th>
                     <th className={table.th} />
                   </tr>
@@ -535,6 +561,9 @@ export function WorkLogPanel({
                           <td className={`${n} font-semibold text-brand`}>
                             {pc(rowTotal(r), r.quantity)}
                           </td>
+                          <td className={n}>
+                            <EffText {...effOf(e.department, r)} />
+                          </td>
                           {i === 0 && (
                             <td
                               rowSpan={lines}
@@ -568,6 +597,12 @@ export function WorkLogPanel({
                           <td className={`${n} text-brand`}>
                             {pc(s.cost, s.qty)}
                           </td>
+                          <td className={n}>
+                            {(() => {
+                              const fs = e.rows.map((r) => effOf(e.department, r)).filter((f) => f.std);
+                              return <EffText pct={efficiency(fs.reduce((t, f) => t + f.std!, 0) || null, fs.reduce((t, f) => t + f.hours, 0))} />;
+                            })()}
+                          </td>
                         </tr>
                       )}
                     </tbody>
@@ -592,6 +627,9 @@ export function WorkLogPanel({
                     <td className={table.num}>
                       <b>{avgPiece === null ? "—" : `₹${num(avgPiece)}`}</b>
                     </td>
+                    <td className={table.num}>
+                      <EffText pct={teamPct} />
+                    </td>
                     <td className={table.td} />
                   </tr>
                 </tfoot>
@@ -605,6 +643,94 @@ export function WorkLogPanel({
 }
 
 /** One employee's day-by-day Daily Production for the month (Excel or CSV), like their attendance sheet. */
+/**
+ * Efficiency of the month: a ring for everyone together, then a bar per employee with what it means
+ * (Excellent / Good / Average / Needs more work). Only work that has a cycle time counts.
+ */
+function EfficiencyCard({ team, teamPct, month, filtered }: { team: ReturnType<typeof employeeEfficiency>; teamPct: number | null; month: string; filtered: boolean }) {
+  const [all, setAll] = useState(false);
+  if (!team.length || teamPct === null) return null;
+  const band = effBand(teamPct);
+  const ring = Math.min(teamPct, 100);
+  const R = 52;
+  const C = 2 * Math.PI * R;
+  const shown = all ? team : team.slice(0, 8);
+  const count = (t: string) => team.filter((p) => effBand(p.pct).tone === t).length;
+  return (
+    <Card>
+      <div className="flex items-center justify-between border-b border-line px-5 py-3">
+        <span className="flex items-center gap-2 text-sm font-bold text-ink">
+          <Gauge className="size-4 text-brand" /> Employee efficiency
+        </span>
+        <span className="text-xs text-ink-faint">
+          {monthLabel(month)}
+          {filtered ? " · this filter" : ""} · standard time ÷ hours worked ·{" "}
+          <Link href="/admin/cycle-times" className="font-semibold text-brand hover:underline">
+            Cycle Times
+          </Link>
+        </span>
+      </div>
+      <div className="grid gap-6 p-5 md:grid-cols-[220px_1fr]">
+        <div className="flex flex-col items-center gap-2 text-center">
+          <svg viewBox="0 0 120 120" className="size-40" role="img" aria-label={`Team efficiency ${teamPct}%`}>
+            <circle cx="60" cy="60" r={R} fill="none" strokeWidth="10" className="stroke-surface-2" />
+            <circle cx="60" cy="60" r={R} fill="none" strokeWidth="10" strokeLinecap="round" strokeDasharray={`${(ring / 100) * C} ${C}`} transform="rotate(-90 60 60)" className={EFF_STROKE[band.tone]} />
+            <text x="60" y="58" textAnchor="middle" className="fill-ink text-[22px] font-extrabold">
+              {teamPct}%
+            </text>
+            <text x="60" y="76" textAnchor="middle" className="fill-ink-faint text-[9px]">
+              everyone
+            </text>
+          </svg>
+          <b className={`text-sm ${EFF_TEXT[band.tone]}`}>{band.label}</b>
+          <p className="text-xs text-ink-soft">{band.advice}</p>
+          <div className="flex flex-wrap justify-center gap-1 text-[11px]">
+            {(["green", "blue", "amber", "red"] as const).map((t) =>
+              count(t) ? (
+                <span key={t} className="inline-flex items-center gap-1 rounded-full bg-surface-2 px-2 py-0.5 text-ink-soft">
+                  <span className={`size-2 rounded-full ${EFF_BAR[t]}`} /> {count(t)} {effBand(t === "green" ? 100 : t === "blue" ? 90 : t === "amber" ? 75 : 0).label}
+                </span>
+              ) : null,
+            )}
+          </div>
+        </div>
+        <ul className="space-y-3">
+          {shown.map((p) => {
+            const b = effBand(p.pct);
+            return (
+              <li key={p.employeeId}>
+                <div className="flex items-baseline justify-between gap-2 text-sm">
+                  <span className="min-w-0 truncate">
+                    <b className="text-ink">{p.name}</b> <span className="text-xs text-ink-faint">{p.empCode}</span>
+                  </span>
+                  <span className="shrink-0 tabular-nums">
+                    <b className={EFF_TEXT[b.tone]}>{p.pct}%</b> <span className="text-xs text-ink-faint">· {b.label}</span>
+                  </span>
+                </div>
+                <div className="relative mt-1 h-2.5 overflow-hidden rounded-full bg-surface-2" title={`Standard ${fmtSeconds(p.std)} in ${hoursLabel(p.hours)} · ${p.rows} work${p.rows === 1 ? "" : "s"}`}>
+                  <div className={`h-full rounded-full ${EFF_BAR[b.tone]}`} style={{ width: `${Math.min(p.pct, 100)}%` }} />
+                  {/* 100% = the standard time */}
+                  <span className="absolute inset-y-0 right-0 w-px bg-ink-faint/40" />
+                </div>
+                <div className="mt-0.5 text-[11px] text-ink-faint">
+                  {b.advice} · standard {fmtSeconds(p.std)} in {hoursLabel(p.hours)}
+                </div>
+              </li>
+            );
+          })}
+          {team.length > 8 && (
+            <li>
+              <button type="button" onClick={() => setAll(!all)} className="text-xs font-semibold text-brand hover:underline">
+                {all ? "Show fewer" : `Show all ${team.length} employees`}
+              </button>
+            </li>
+          )}
+        </ul>
+      </div>
+    </Card>
+  );
+}
+
 function EmployeeSheet({ month, entries }: { month: string; entries: WorkEntry[] }) {
   const [open, setOpen] = useState(false);
   const [id, setId] = useState("");

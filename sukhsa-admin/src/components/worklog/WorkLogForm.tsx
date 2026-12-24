@@ -32,9 +32,13 @@ import {
   spareOptions,
   hasOption,
   perPiece,
+  parseTons,
+  tonsWork,
+  MAX_TONS,
   type Department,
   type WorkType,
 } from "@/lib/work-log";
+import { EFF_TEXT, effBand, efficiency, fmtSeconds, rowEfficiency, type CycleRule } from "@/lib/cycle-times";
 import type { Person, WorkEntry } from "./WorkLogPanel";
 
 /** Whole rupees: ₹556 */
@@ -104,11 +108,14 @@ export function WorkLogForm({
   month,
   employees,
   entry,
+  cycles,
 }: {
   basePath: string;
   month: string;
   employees: Person[];
   entry?: WorkEntry;
+  /** Cycle times, for the efficiency of each row */
+  cycles: CycleRule[];
 }) {
   const router = useRouter();
   // Saved entries keep showing employees who were switched off since
@@ -140,6 +147,9 @@ export function WorkLogForm({
     [entry],
   );
   const rateOf = (id: string) => savedRate.get(id) ?? byId.get(id)?.hourlyRate ?? 0;
+  // Chakki parts since taken off the lists stay valid on the entry being edited
+  const keepParts = useMemo(() => new Set((entry?.rows ?? []).map((r) => r.chakkiPart).filter((x): x is string => !!x)), [entry]);
+  const partsOf = (d: Department, r: Row) => chakkiPartsFor(d, keepParts.has(r.chakkiPart) ? r.chakkiPart : null);
   const hoursOf = (r: Row) => parseHours(r.hours);
 
   const [date, setDate] = useState(
@@ -204,8 +214,12 @@ export function WorkLogForm({
       if (opts.length && !opts.includes(r.spareItem))
         return `Choose the ${r.operation} option`;
     }
-    if (chakki && !chakkiPartsFor(d).includes(r.chakkiPart))
+    if (chakki && !partsOf(d, r).includes(r.chakkiPart))
       return "Choose the Chakki part";
+    if (tonsWork(d, r.operation)) {
+      const t = parseTons(r.size);
+      if (t !== null && (Number.isNaN(t) || t <= 0 || t > MAX_TONS)) return "Tons must be a number";
+    }
     if (!noSize(d, r.operation)) {
       if (!WORK_CATEGORIES.includes(r.category)) return "Choose the category";
       if (!sizesFor(r.category, d).includes(r.size)) return "Choose the size";
@@ -265,6 +279,21 @@ export function WorkLogForm({
   /** The worker's cost plus every assistant's */
   const rowTotal = (r: Row) => costOf(r) + helpersOf(r).reduce((s, x) => s + (x.employeeId ? helperCost(x) : 0), 0);
   const totalCost = ok.reduce((s, r) => s + rowTotal(r), 0);
+  /** Efficiency of a row: standard time (cycle time × quantity or tons) ÷ worker + assistants' hours. */
+  const effOf = (d: Department, r: Row) =>
+    rowEfficiency(cycles, d, {
+      employeeId: r.employeeId,
+      operation: r.operation,
+      chakkiPart: r.chakkiPart,
+      spareItem: r.spareItem,
+      quantity: Number(r.qty) || 0,
+      size: r.size,
+      hours: hoursOf(r) ?? 0,
+      helpers: helpersOf(r).map((x) => ({ employeeId: x.employeeId, hours: parseHours(x.hours) ?? 0 })),
+    });
+  // The whole entry: standard time of the rows that have a cycle time ÷ their hours
+  const effAll = parts.flatMap(({ d, ok: list }) => list.map((r) => effOf(d, r))).filter((f) => f.std);
+  const entryEff = efficiency(effAll.reduce((s, f) => s + f.std!, 0) || null, effAll.reduce((s, f) => s + f.hours, 0));
   const valid =
     !!date && ok.length > 0 && wrongCount === 0 && overworked.length === 0;
 
@@ -284,6 +313,8 @@ export function WorkLogForm({
   const setOperation = (r: Row, operation: string) =>
     setRow(r.key, {
       operation,
+      // Size holds the tons for Loading / Unloading: start it empty when switching to or from them
+      ...(tonsWork(dept, operation) !== tonsWork(dept, r.operation) ? { size: "" } : {}),
       ...(spares && operation !== r.operation ? { spareItem: "" } : {}),
       ...(spares && noQty("spares", operation) ? { qty: "" } : {}),
     });
@@ -337,7 +368,7 @@ export function WorkLogForm({
             spareItem: d === "spares" ? r.spareItem.trim() : null,
             chakkiPart: hasChakki(d) ? r.chakkiPart : null,
             category: noSize(d, r.operation) ? null : r.category,
-            size: noSize(d, r.operation) ? null : r.size,
+            size: tonsWork(d, r.operation) ? r.size.trim() || null : noSize(d, r.operation) ? null : r.size,
             workType: r.workType,
             quantity: noQty(d, r.operation) ? 0 : Number(r.qty),
             hours: hoursOf(r),
@@ -456,7 +487,7 @@ export function WorkLogForm({
         <div className="overflow-hidden rounded-2xl border border-line bg-surface">
           <div className="max-h-[60dvh] overflow-auto">
             <table
-              className={`w-full text-left text-sm ${spares || chakki ? "min-w-[1420px]" : "min-w-[1240px]"}`}
+              className={`w-full text-left text-sm ${spares || chakki ? "min-w-[1540px]" : "min-w-[1360px]"}`}
             >
               <thead className="sticky top-0 z-10 bg-surface-2">
                 <tr className="text-xs font-semibold uppercase tracking-wider text-ink-faint">
@@ -473,6 +504,7 @@ export function WorkLogForm({
                   <th className="w-36 px-2 py-2.5 text-right">Time (h · m)</th>
                   <th className="w-28 px-2 py-2.5 text-right">Cost</th>
                   <th className="w-28 px-2 py-2.5 text-right" title="Worker + assistants cost ÷ quantity">Per piece</th>
+                  <th className="w-32 px-2 py-2.5 text-right" title="Standard time (cycle time × quantity) ÷ hours worked by the worker and assistants">Efficiency</th>
                   <th className="w-28 px-2 py-2.5">Work type</th>
                   <th className="w-20 px-2 py-2.5" />
                 </tr>
@@ -485,6 +517,8 @@ export function WorkLogForm({
                   const sized = !noSize(dept, r.operation);
                   const workCols = 1 + (spares ? 1 : 0) + (chakki ? 1 : 0) + 2 + 1;
                   const each = perPiece(rowTotal(r), Number(r.qty) || 0);
+                  const eff = effOf(dept, r);
+                  const tons = tonsWork(dept, r.operation);
                   return (
                     <Fragment key={r.key}>
                     <tr
@@ -583,7 +617,7 @@ export function WorkLogForm({
                             aria-label={`Chakki part of row ${i + 1}`}
                           >
                             <option value="">Choose…</option>
-                            {chakkiPartsFor(dept).map((o) => (
+                            {partsOf(dept, r).map((o) => (
                               <option key={o} value={o}>
                                 {o}
                               </option>
@@ -591,7 +625,25 @@ export function WorkLogForm({
                           </select>
                         </td>
                       )}
-                      {!sized ? (
+                      {tons ? (
+                        <td colSpan={2} className="px-2 py-1.5">
+                          <span className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              min={0}
+                              step="any"
+                              value={r.size}
+                              onChange={(e) => setRow(r.key, { size: e.target.value })}
+                              placeholder="Tons"
+                              className={`${cell} text-right tabular-nums`}
+                              aria-label={`Tons of row ${i + 1}`}
+                            />
+                            <span className="text-xs text-ink-faint">ton</span>
+                          </span>
+                          <span className="mt-0.5 block text-[11px] text-ink-faint">All vehicles together</span>
+                        </td>
+                      ) : !sized ? (
                         <td colSpan={2} className="px-2 py-1.5">
                           <span className="flex h-9 items-center rounded-xl border border-dashed border-line px-3 text-xs text-ink-faint">
                             {noQty(dept, r.operation) ? "Only hours for Other" : `No category or size for ${r.operation}`}
@@ -643,7 +695,7 @@ export function WorkLogForm({
                           onChange={(e) =>
                             setRow(r.key, { qty: e.target.value })
                           }
-                          placeholder={noQty(dept, r.operation) ? "—" : "0"}
+                          placeholder={noQty(dept, r.operation) ? "—" : tons ? "Vehicles" : "0"}
                           title={noQty(dept, r.operation) ? "Other: only the hours are recorded" : undefined}
                           className={`${cell} text-right tabular-nums disabled:cursor-not-allowed disabled:opacity-50`}
                           aria-label={`Quantity of row ${i + 1}`}
@@ -678,6 +730,20 @@ export function WorkLogForm({
                           </b>
                         ) : (
                           <span className="block pt-2 text-ink-faint">—</span>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums">
+                        {eff.pct !== null ? (
+                          <span title={`${effBand(eff.pct).label}: ${effBand(eff.pct).advice}`}>
+                            <b className={`block pt-2 ${EFF_TEXT[effBand(eff.pct).tone]}`}>{eff.pct}%</b>
+                            <span className="block text-[11px] text-ink-faint">
+                              {fmtSeconds(eff.std!)} of {hoursLabel(eff.hours)}
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="block pt-2 text-[11px] text-ink-faint" title={eff.rule ? "Enter the quantity and hours" : "No cycle time for this job (add it on Cycle Times)"}>
+                            {r.operation && r.employeeId && !eff.rule ? "No cycle time" : "—"}
+                          </span>
                         )}
                       </td>
                       <td className="px-2 py-1.5">
@@ -760,6 +826,7 @@ export function WorkLogForm({
                               <span className="block pt-2 text-ink-faint">—</span>
                             )}
                           </td>
+                          <td />
                           <td />
                           <td className="px-2 py-1.5 text-xs text-ink-faint">
                             <span className="block pt-2">{WORK_TYPE_LABEL[r.workType]}</span>
@@ -848,6 +915,14 @@ export function WorkLogForm({
               <div className="text-xs text-ink-faint">Per piece</div>
               <div className="font-semibold tabular-nums text-brand">
                 ₹{num(perPiece(totalCost, totalQty)!)}
+              </div>
+            </div>
+          )}
+          {entryEff !== null && (
+            <div title={effBand(entryEff).advice}>
+              <div className="text-xs text-ink-faint">Efficiency</div>
+              <div className={`font-semibold tabular-nums ${EFF_TEXT[effBand(entryEff).tone]}`}>
+                {entryEff}% · {effBand(entryEff).label}
               </div>
             </div>
           )}

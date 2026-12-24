@@ -4,7 +4,9 @@ import { COLLECTIONS, type Employee, type WorkLog } from "@/lib/schema";
 import { ApiError, type Actor } from "@/lib/api/errors";
 import { COMPANY } from "@/lib/company";
 import { daysInMonth, monthLabel } from "@/lib/dates";
-import { DEPARTMENTS, DEPT_LABEL, OPERATIONS, WORK_TYPE_LABEL, chakkiPartsFor, hasChakki, hasOption, noQty, noSize, parseHours, perPiece, r2, spareOptions, workProblem, type Department, type WorkType } from "@/lib/work-log";
+import { DEPARTMENTS, DEPT_LABEL, OPERATIONS, WORK_TYPE_LABEL, chakkiPartsFor, hasChakki, hasOption, noQty, noSize, parseHours, perPiece, r2, spareOptions, tonsWork, workProblem, type Department, type WorkType } from "@/lib/work-log";
+import { efficiency, employeeEfficiency, rowEfficiency, type CycleRule } from "@/lib/cycle-times";
+import { listCycleTimes } from "@/lib/services/cycle-times";
 import { assertEnabled, costOf, createWork, listWork, rowTotalCost, totalCostOf, workInput, type WorkInput } from "@/lib/services/work-log";
 import { parseDate, readGrids, text, type Grid } from "./import";
 import type { Cell, Column, SheetTab, Workbook } from "./layout";
@@ -16,7 +18,10 @@ import type { Cell, Column, SheetTab, Workbook } from "./layout";
  * quantity and days worked. The import reads tab 1 back.
  *
  *   Entry | Date | Department | Employee name | Role | Work type | Operation / Colour / Spare part | Option | Chakki part |
- *   Category | Size | Quantity | Hours | Cost (₹) | Total cost (₹) | Cost per piece (₹) | Note
+ *   Category | Size | Quantity | Hours | Cost (₹) | Total cost (₹) | Cost per piece (₹) | Standard time | Efficiency % | Note
+ *
+ * Standard time = cycle time x quantity (Loading / Unloading: x the tons in Size); Efficiency = standard time ÷ the
+ * hours of the worker and assistants. Both are on the worker's row; empty when the job has no cycle time.
  *
  * Role: Worker, or Assistant for someone who helped on the worker's row above (same work; only their hours and cost;
  * no quantity). Cost = hours x the employee's hourly rate, rounded off to whole rupees. Total cost (on the worker's row)
@@ -43,6 +48,8 @@ export const WORK_COLUMNS: Column[] = [
   { header: "Cost (₹)", kind: "rupees", width: 11 },
   { header: "Total cost (₹)", kind: "rupees", width: 13 },
   { header: "Cost per piece (₹)", kind: "money", width: 15 },
+  { header: "Standard time", kind: "hm", width: 13 },
+  { header: "Efficiency %", kind: "int", width: 12 },
   { header: "Note", kind: "text", width: 24 },
 ];
 
@@ -74,6 +81,9 @@ async function sharedNames(): Promise<Set<string>> {
 export async function workLogWorkbook(month: string | null, template = false): Promise<Workbook> {
   assertEnabled();
   const entries = template || !month ? [] : (await listWork({ month })).reverse(); // oldest first
+  const cycles = entries.length ? await listCycleTimes() : [];
+  let std = 0;
+  let stdHours = 0;
   const shared = entries.length ? await sharedNames() : new Set<string>();
   const who = (p: { name: string; empCode: string }) => (shared.has(nameKey(p.name)) ? `${p.name} (${p.empCode})` : p.name);
   const rows: Cell[][] = [];
@@ -85,9 +95,14 @@ export async function workLogWorkbook(month: string | null, template = false): P
       const first = j === 0;
       const work = [WORK_TYPE_LABEL[r.workType ?? "normal"], r.operation, r.spareItem ?? "", r.chakkiPart ?? "", r.category ?? "", r.size ?? ""];
       const total = rowTotalCost(r);
-      rows.push([n + 1, e.date, DEPT_LABEL[e.department], who(r), "Worker", ...work, r.quantity, r.hours, costOf(r), total, perPiece(total, r.quantity), first ? (e.note ?? "") : ""]);
+      const f = rowEfficiency(cycles, e.department, r);
+      if (f.std) {
+        std += f.std;
+        stdHours += f.hours;
+      }
+      rows.push([n + 1, e.date, DEPT_LABEL[e.department], who(r), "Worker", ...work, r.quantity, r.hours, costOf(r), total, perPiece(total, r.quantity), f.std ? r2(f.std / 3600) : null, f.pct, first ? (e.note ?? "") : ""]);
       // Assistants: the same work on their own rows, with only their hours and cost
-      for (const h of r.helpers ?? []) rows.push([n + 1, e.date, DEPT_LABEL[e.department], who(h), "Assistant", ...work, null, h.hours, h.cost, null, null, ""]);
+      for (const h of r.helpers ?? []) rows.push([n + 1, e.date, DEPT_LABEL[e.department], who(h), "Assistant", ...work, null, h.hours, h.cost, null, null, null, null, ""]);
     });
     qty = r2(qty + e.totalQty);
     hours = r2(hours + e.totalHours);
@@ -97,18 +112,18 @@ export async function workLogWorkbook(month: string | null, template = false): P
     ? [
         `${COMPANY.name} · WORK MANAGEMENT (template)`,
         "One row per work. Rows of one entry share the Entry number; Date and Department on its first row. Department: Welding, Colour, Fitting or Spares. Work type: Normal or Theka.",
-        "Welding / Fitting: Operation · Colour: the colour in Operation · Spares: the spare part in Operation and its choice in Option. Colour and Fitting also need the Chakki part. Category JT, BT, VT or RT, Size e.g. 16 (Colour also Export). Hours: 4:15 or 4.25 (4 hours 15 minutes). Role: Worker (or empty), or Assistant on the row under the worker they helped: only Employee name and Hours are needed.",
+        "Welding / Fitting: Operation · Colour: the colour in Operation · Spares: the spare part in Operation and its choice in Option. Colour and Fitting also need the Chakki part. Category JT, BT, VT or RT, Size e.g. 16 (Colour also Export). Spares Loading / Unloading: no Category, Size = tons (all vehicles), Quantity = vehicles. Hours: 4:15 or 4.25 (4 hours 15 minutes). Role: Worker (or empty), or Assistant on the row under the worker they helped: only Employee name and Hours are needed.",
       ]
-    : [`${COMPANY.name} · WORK MANAGEMENT ${monthLabel(month!).toUpperCase()}`, "One row per work; assistants on the rows under it (Role: Assistant) · Hours as hours:minutes (4:15 = 4 h 15 m) · Cost = hours × hourly rate, rounded off · Total cost = worker + assistants · Cost per piece = Total cost ÷ Quantity", `${entries.length} entries`];
+    : [`${COMPANY.name} · WORK MANAGEMENT ${monthLabel(month!).toUpperCase()}`, "One row per work; assistants on the rows under it (Role: Assistant) · Hours as hours:minutes (4:15 = 4 h 15 m) · Cost = hours × hourly rate, rounded off · Total cost = worker + assistants · Cost per piece = Total cost ÷ Quantity · Efficiency = Standard time (cycle time × quantity) ÷ hours of worker + assistants", `${entries.length} entries`];
   const tab: SheetTab = {
     name: template ? "Daily Production" : `Work ${month}`,
     title,
     // The template keeps plain hours (4.25 or 4:15 both import); filled sheets show hours:minutes
     columns: template ? WORK_COLUMNS.map((c) => (c.kind === "hm" ? { ...c, kind: "hours" as const } : c)) : WORK_COLUMNS,
     rows,
-    footer: entries.length ? [{ cells: ["", "TOTAL", "", "", "", "", "", "", "", "", "", qty, hours, cost, cost, perPiece(cost, qty), ""], style: "total" }] : [],
+    footer: entries.length ? [{ cells: ["", "TOTAL", "", "", "", "", "", "", "", "", "", qty, hours, cost, cost, perPiece(cost, qty), std ? r2(std / 3600) : null, efficiency(std || null, stdHours), ""], style: "total" }] : [],
   };
-  return { title: tab.name, tabs: template ? [tab] : [tab, employeesTab(entries, month!)] };
+  return { title: tab.name, tabs: template ? [tab] : [tab, employeesTab(entries, month!, cycles)] };
 }
 
 /**
@@ -207,7 +222,7 @@ export async function employeeWorkLogWorkbook(month: string, employeeId: string)
 }
 
 /** One line per employee: their hours in each department, Normal / Theka hours, quantity and days worked. */
-function employeesTab(entries: WorkLog[], month: string): SheetTab {
+function employeesTab(entries: WorkLog[], month: string, cycles: CycleRule[]): SheetTab {
   type Sum = { name: string; empCode: string; days: Set<string>; dept: Record<Department, number>; normal: number; theka: number; assist: number; qty: number; cost: number };
   const by = new Map<string, Sum>();
   const add = (e: WorkLog, w: { employeeId: string; name: string; empCode: string; hours: number }, theka: boolean, qty: number, cost: number, assistant: boolean) => {
@@ -228,6 +243,12 @@ function employeesTab(entries: WorkLog[], month: string): SheetTab {
     }
   const list = [...by.values()].sort((a, b) => a.name.localeCompare(b.name));
   const sum = (f: (s: Sum) => number) => r2(list.reduce((t, s) => t + f(s), 0));
+  // Efficiency per employee (only work that has a cycle time)
+  const eff = new Map(employeeEfficiency(cycles, entries).map((p) => [p.employeeId, p]));
+  const effIds = [...by.keys()];
+  const effOf = (i: number) => eff.get(effIds[i]!) ?? null;
+  const allStd = [...eff.values()].reduce((t, p) => t + p.std, 0);
+  const allStdHours = [...eff.values()].reduce((t, p) => t + p.hours, 0);
   const hoursOf = (s: Sum) => r2(s.normal + s.theka);
   return {
     name: "Employees",
@@ -243,9 +264,14 @@ function employeesTab(entries: WorkLog[], month: string): SheetTab {
       { header: "As assistant (hours)", kind: "hm", width: 17 },
       { header: "Quantity", kind: "qty", width: 10 },
       { header: "Total cost (₹)", kind: "rupees", width: 14 },
+      { header: "Standard time", kind: "hm", width: 13 },
+      { header: "Efficiency %", kind: "int", width: 12 },
     ],
-    rows: list.map((s) => [s.empCode, s.name, s.days.size, ...DEPARTMENTS.map((d) => s.dept[d] || null), s.normal || null, s.theka || null, hoursOf(s), s.assist || null, s.qty, s.cost]),
-    footer: list.length ? [{ cells: ["", "TOTAL", null, ...DEPARTMENTS.map((d) => sum((s) => s.dept[d])), sum((s) => s.normal), sum((s) => s.theka), sum(hoursOf), sum((s) => s.assist), sum((s) => s.qty), sum((s) => s.cost)], style: "total" }] : [],
+    rows: list.map((s) => {
+      const p = effOf([...by.values()].indexOf(s));
+      return [s.empCode, s.name, s.days.size, ...DEPARTMENTS.map((d) => s.dept[d] || null), s.normal || null, s.theka || null, hoursOf(s), s.assist || null, s.qty, s.cost, p ? r2(p.std / 3600) : null, p?.pct ?? null];
+    }),
+    footer: list.length ? [{ cells: ["", "TOTAL", null, ...DEPARTMENTS.map((d) => sum((s) => s.dept[d])), sum((s) => s.normal), sum((s) => s.theka), sum(hoursOf), sum((s) => s.assist), sum((s) => s.qty), sum((s) => s.cost), allStd ? r2(allStd / 3600) : null, efficiency(allStd || null, allStdHours)], style: "total" }] : [],
   };
 }
 
@@ -362,6 +388,8 @@ async function plan(buf: Buffer, file: string) {
   // Names as they were when an entry was saved (the employee can be renamed later)
   const oldName = new Map(existing.flatMap((e) => e.rows.map((r) => [nameKey(r.name), r.employeeId] as const)));
   const saved = new Set(existing.map(savedSignature));
+  // Chakki parts since taken off the lists (on saved work) still read, so re-importing an old sheet adds nothing
+  const keepParts = new Set(existing.flatMap((e) => e.rows.map((r) => r.chakkiPart)).filter((x): x is string => !!x));
   const seen = new Set<string>();
 
   const rows: WorkImportRow[] = [];
@@ -409,9 +437,10 @@ async function plan(buf: Buffer, file: string) {
       const r = {
         operation,
         spareItem: dept === "spares" && hasOption(operation) ? pick(spareOptions(operation), l.option) : null,
-        chakkiPart: dept && hasChakki(dept) ? pick(chakkiPartsFor(dept), l.chakki) : null,
+        chakkiPart: dept && hasChakki(dept) ? pick([...chakkiPartsFor(dept), ...keepParts], l.chakki) : null,
         category: dept && noSize(dept, operation) ? null : (joined ? joined[2]! : l.category).toUpperCase().trim(),
-        size: dept && noSize(dept, operation) ? null : String(joined ? joined[1] : l.size).trim(),
+        // Loading / Unloading: Size = tons
+        size: dept && tonsWork(dept, operation) ? (String(l.size).trim().replace(/\s*tons?$/i, "") || null) : dept && noSize(dept, operation) ? null : String(joined ? joined[1] : l.size).trim(),
       };
       out.work.push(`${p?.name ?? (l.name || l.code)}: ${[r.operation, r.spareItem, r.chakkiPart, r.size && `${r.size} ${r.category}`].filter(Boolean).join(" · ")} × ${qty ?? 0}, ${hours ?? 0}h${workType === "theka" ? " (Theka)" : ""}`);
       if (!p) problems.push(notFound);
@@ -419,7 +448,7 @@ async function plan(buf: Buffer, file: string) {
       else if (qty === null || !Number.isFinite(qty) || qty < 0) problems.push(`${at}enter the quantity`);
       else if (hours === null || !Number.isFinite(hours) || hours <= 0) problems.push(`${at}enter the hours ${p.name} worked`);
       else if (dept) {
-        const wrong = workProblem(dept, r);
+        const wrong = workProblem(dept, r, keepParts);
         if (wrong) problems.push(at + wrong);
         else {
           owner = { employeeId: p._id, ...r, workType, quantity: Math.round(qty * 100) / 100, hours: Math.round(hours * 100) / 100, helpers: [] };
