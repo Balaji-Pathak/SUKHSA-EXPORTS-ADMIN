@@ -62,6 +62,12 @@ export const t = (s: string | null | undefined) =>
     .replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]/g, "?");
 export const qty = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 3 });
 
+/** Font of the boxes the vendor types into: same as the table text. */
+const FIELD_PT = 9;
+const FIELD_DA = `(/Helv ${FIELD_PT} Tf ${INK.map((c) => (c / 255).toFixed(3)).join(" ")} rg)`;
+const FIELD_DR = "<< /Font << /Helv << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> >> >>";
+type Kv = { getKeyValueListForStream: () => { key: string; value: string }[] };
+
 export function buildRfqPdf(r: PdfRfq, vendor: PdfVendor | null, company: PdfCompany, logo?: PdfLogo | null) {
   const doc = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
   const W = doc.internal.pageSize.getWidth();
@@ -75,10 +81,21 @@ export function buildRfqPdf(r: PdfRfq, vendor: PdfVendor | null, company: PdfCom
     f.y = cell.y + 0.7;
     f.width = cell.width - 1.4;
     f.height = cell.height - 1.4;
-    f.fontSize = 9;
+    f.fontSize = FIELD_PT;
     f.textAlign = o.align ?? "left";
     f.multiline = !!o.multi;
+    // jsPDF leaves the font size out of text boxes, so viewers auto-size the
+    // typed text (huge in a tall box). Write it in: Helvetica 9 pt, the
+    // table's own font, in the table's text colour.
+    const own = (f as unknown as Kv).getKeyValueListForStream.bind(f);
+    (f as unknown as Kv).getKeyValueListForStream = () => [...own(), { key: "DA", value: FIELD_DA }];
     doc.addField(f);
+    const root = (doc.internal as unknown as { acroformPlugin?: { acroFormDictionaryRoot?: Kv & { _sukhsaFont?: boolean } } }).acroformPlugin?.acroFormDictionaryRoot;
+    if (root && !root._sukhsaFont) {
+      root._sukhsaFont = true;
+      const rootOwn = root.getKeyValueListForStream.bind(root);
+      root.getKeyValueListForStream = () => [...rootOwn(), { key: "DR", value: FIELD_DR }, { key: "DA", value: FIELD_DA }];
+    }
   };
   doc.setProperties({ title: `${r.rfqNo} - Request for Quotation${vendor ? ` - ${t(vendor.name)}` : ""}`, subject: "Request for Quotation", author: company.name, creator: `${company.name} Admin Panel` });
 
