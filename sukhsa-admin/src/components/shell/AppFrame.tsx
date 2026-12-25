@@ -15,6 +15,7 @@ import {
   BadgeCheck,
   Boxes,
   CalendarCheck,
+  CalendarOff,
   ChevronDown,
   ClipboardCheck,
   FileCheck2,
@@ -78,6 +79,7 @@ function navFor(role: AppRole): Section[] {
       { href: "/gate", label: "Gate Desk", short: "Gate", icon: DoorOpen },
       { href: "/admin/employees", label: "Employees", icon: Users },
       { href: "/admin/attendance", label: "Attendance", short: "Attend.", icon: CalendarCheck },
+      { href: "/admin/leaves", label: "Leaves", icon: CalendarOff, badge: "leaves" },
       { href: "/admin/payroll", label: "Payroll", icon: IndianRupee, badge: "payroll" },
       { href: "/admin/sheets", label: "Sheets & Export", short: "Sheets", icon: FileSpreadsheet },
     ],
@@ -163,6 +165,7 @@ function navFor(role: AppRole): Section[] {
     {
       items: [
         { href: "/supervisor/attendance", label: "Build attendance", short: "Attend.", icon: CalendarCheck, also: ["/supervisor/employees"] },
+        { href: "/supervisor/leaves", label: "Leaves", icon: CalendarOff },
         {
           ...production,
           items: [

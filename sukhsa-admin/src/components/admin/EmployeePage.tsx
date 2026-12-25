@@ -10,7 +10,7 @@ import { salarySlips } from "@/lib/services/salary-slips";
 import { FROZEN, allRuns } from "@/lib/services/locks";
 import { TEA_RATE_PER_CUP } from "@/lib/payroll";
 import { listAudit } from "@/lib/services/audit";
-import { fmtRate, fmtRupees, isValidMonth, monthLabel } from "@/lib/dates";
+import { fmtRate, fmtRupees, isValidMonth, monthLabel, todayIST } from "@/lib/dates";
 import { Badge, Card, CardHeader, EmptyState, MonthPicker, StatCard, btn, table } from "@/components/ui/ui";
 import { DeleteEmployeeButton, EmployeeDialog, ToggleActiveButton } from "@/components/admin/EmployeeDialog";
 import { PrivateDetails, ProfileCard } from "@/components/admin/EmployeeProfile";
@@ -22,6 +22,8 @@ import { openSheetHref } from "@/lib/sheet-link";
 import { BuildEmployeeSheet } from "@/components/admin/BuildEmployeeSheet";
 import { AdvanceBox } from "@/components/admin/AdvanceBox";
 import { COMPANY } from "@/lib/company";
+import { balanceOf, listLeaves } from "@/lib/services/leaves";
+import { LeaveBox } from "@/components/hr/LeaveBox";
 
 /** Everything the page needs, in one database round trip (the queries run side by side). */
 async function load(id: string, month: string | undefined) {
@@ -35,6 +37,8 @@ async function load(id: string, month: string | undefined) {
       allRuns(),
       listAudit({ entity: "tea", entityId: id, limit: 20 }),
       listAudit({ entity: "advance", entityId: id, limit: 20 }),
+      balanceOf(id, Number(todayIST().slice(0, 4))),
+      listLeaves({ employeeId: id, year: Number(todayIST().slice(0, 4)) }, 50),
     ]);
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) notFound();
@@ -52,7 +56,7 @@ const h2 = (n: number | null) => (n === null ? "—" : `${n.toFixed(2)}h`);
 export async function EmployeePage({ id, month: wanted, viewer }: { id: string; month?: string; viewer: "admin" | "supervisor" }) {
   const admin = viewer === "admin";
   const base = `/${viewer}`;
-  const [e, sheet, departments, history, thekaHistory, runs, teaHistory, advanceHistory] = await load(id, isValidMonth(wanted) ? wanted : undefined);
+  const [e, sheet, departments, history, thekaHistory, runs, teaHistory, advanceHistory, leaveBalance, leaves] = await load(id, isValidMonth(wanted) ? wanted : undefined);
   const month = sheet.month ?? new Date().toISOString().slice(0, 7);
   // The month's payroll figures (the same numbers as the Payroll page), and the salary slip for permanent staff.
   const payroll = admin ? await monthlyPayroll(month) : null;
@@ -354,6 +358,10 @@ export async function EmployeePage({ id, month: wanted, viewer }: { id: string; 
         </Card>
 
         <div className="space-y-6">
+          <Card>
+            <CardHeader title={`Leaves · ${leaveBalance.year}`} action={<Link href={`${base}/leaves?q=${encodeURIComponent(e.empCode)}`} className="text-xs font-semibold text-brand">All leaves</Link>} />
+            <LeaveBox balance={leaveBalance} leaves={leaves.slice(0, 5).map((l) => ({ id: String(l._id), type: l.type, from: l.from, to: l.to, totalDays: l.totalDays, unpaidDays: l.unpaidDays, status: l.status }))} />
+          </Card>
           <Card>
             <CardHeader title={`Advance · ${monthLabel(month)}`} />
             <div className="p-5">

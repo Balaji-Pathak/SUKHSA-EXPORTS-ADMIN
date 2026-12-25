@@ -41,6 +41,8 @@ export const COLLECTIONS = {
   vendors: "vendors",
   rfqs: "rfqs",
   purchaseOrders: "purchase_orders",
+  /** HR › Leaves: leave requests, their approval and the yearly PL / SL balance (src/lib/leave.ts) */
+  leaves: "leave_requests",
 } as const;
 
 // ---------- Products & Inventory (rules and fixed lists: src/lib/inventory/catalog.ts) ----------
@@ -963,6 +965,47 @@ export interface AdvanceCut {
   updatedAt: Date;
 }
 
+/**
+ * A leave request (HR › Leaves). Supervisor, Admin or the CEO enters it; Admin or the CEO approves or rejects it.
+ * days = the working days it covers (no Sundays). paidDays come off the PL / SL balance of the year; unpaidDays are
+ * absent days (not paid). Only pending and approved requests count against the balance.
+ */
+export interface LeaveRequest {
+  _id?: import("mongodb").ObjectId;
+  /** e.g. "LV-0001" */
+  leaveNo: string;
+  employeeId: string;
+  empCode: string;
+  employeeName: string;
+  department: string;
+  type: import("@/lib/leave").LeaveType;
+  from: string;
+  to: string;
+  halfDay: boolean;
+  /** Calendar year of the leave (from and to are in the same year) */
+  year: number;
+  /** Working days covered, "YYYY-MM-DD" */
+  days: string[];
+  /** Months the days fall in, "YYYY-MM" (for month filters) */
+  months: string[];
+  totalDays: number;
+  paidDays: number;
+  unpaidDays: number;
+  reason: string;
+  status: import("@/lib/leave").LeaveStatus;
+  createdById: string;
+  createdBy: string;
+  createdByName: string;
+  createdByRole: string;
+  createdAt: Date;
+  decidedBy?: string | null;
+  decidedByName?: string | null;
+  decidedAt?: Date | null;
+  /** Why it was rejected or cancelled */
+  decisionNote?: string | null;
+  updatedAt: Date;
+}
+
 /** A paid leave (PL) or holiday day of a permanent employee (Sarvottam): paid one day of minimum wages, no hours. */
 export interface PlDay {
   _id: string; // "<date>_<employeeId>"
@@ -1174,6 +1217,13 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
     [{ rfqId: 1 }, { unique: true, name: "one_issued_per_rfq", partialFilterExpression: { status: "issued" } }],
     [{ status: 1, date: -1 }, { name: "status_date" }],
     [{ "vendor.vendorId": 1, date: -1 }, { name: "vendor" }],
+  ],
+  [COLLECTIONS.leaves]: [
+    [{ leaveNo: 1 }, { name: "leave_no", unique: true }],
+    [{ status: 1, from: -1 }, { name: "by_status" }],
+    [{ employeeId: 1, year: 1, status: 1 }, { name: "balance" }],
+    [{ employeeId: 1, days: 1 }, { name: "employee_days" }],
+    [{ months: 1 }, { name: "by_month" }],
   ],
   [COLLECTIONS.toolIssues]: [
     [{ returned: 1, date: -1 }, { name: "open_first" }],

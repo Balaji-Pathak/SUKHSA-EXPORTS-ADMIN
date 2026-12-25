@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { getDb } from "@/lib/mongodb";
-import { COLLECTIONS, type Order, type PayrollRun, type Product } from "@/lib/schema";
+import { COLLECTIONS, type LeaveRequest, type Order, type PayrollRun, type Product } from "@/lib/schema";
 import { CRITICAL } from "@/lib/inventory/stock-filters";
 import { todayIST } from "@/lib/dates";
 import type { AppRole } from "@/lib/access";
@@ -29,7 +29,7 @@ async function loadBadges(role: AppRole) {
     // The menu badges, counted in parallel (one round trip instead of two in a row).
     const db = await getDb();
     const runs = db.collection<PayrollRun>(COLLECTIONS.payrollRuns);
-    const [payroll, orders, lowStock, waitingOrders] = await Promise.all([
+    const [payroll, orders, lowStock, waitingOrders, waitingLeaves] = await Promise.all([
       user.role === "super_admin"
         ? runs.countDocuments({ status: "submitted" })
         : user.role === "admin"
@@ -42,7 +42,10 @@ async function loadBadges(role: AppRole) {
       db.collection<Product>(COLLECTIONS.products).countDocuments(CRITICAL),
       // Orders a Supervisor entered, waiting for an Admin or the CEO to approve them.
       user.role === "supervisor" ? Promise.resolve(0) : db.collection<Order>(COLLECTIONS.orders).countDocuments({ "approval.status": "pending" }),
+      // Leave requests waiting for Admin or the CEO to approve them.
+      user.role === "supervisor" ? Promise.resolve(0) : db.collection<LeaveRequest>(COLLECTIONS.leaves).countDocuments({ status: "pending" }),
     ]);
+    if (user.role !== "supervisor") badges.leaves = waitingLeaves;
     if (user.role === "super_admin") badges.approvals = payroll + waitingOrders;
     if (user.role === "admin") badges.payroll = payroll;
     // Admin has no Approvals page: their Orders badge also counts orders waiting for approval.

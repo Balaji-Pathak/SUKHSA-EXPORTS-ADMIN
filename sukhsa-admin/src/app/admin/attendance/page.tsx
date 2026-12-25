@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { CalendarCheck, Lock } from "lucide-react";
+import { CalendarCheck, CalendarOff, Lock } from "lucide-react";
 import { listAttendance } from "@/lib/services/attendance";
 import { listEmployees } from "@/lib/services/employees";
 import { getLock } from "@/lib/services/locks";
@@ -14,6 +14,8 @@ import { monthSheets } from "@/lib/sheets/google-sync";
 import { pageTitle } from "@/lib/company";
 import { thekaByDay } from "@/lib/services/theka";
 import { FULL_DAY_MINUTES, dayPaidMinutes } from "@/lib/payroll";
+import { leaveByDay } from "@/lib/services/leaves";
+import { LEAVE_TYPES, daysText, rangeText } from "@/lib/leave";
 
 export const metadata: Metadata = { title: pageTitle("Attendance", " Admin") };
 
@@ -27,13 +29,14 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
   const status = sp.status && sp.status in STATUSES ? (sp.status as keyof typeof STATUSES) : undefined;
   // "Open shifts" from the Overview alert look across all months.
   const month = isValidMonth(sp.month) ? sp.month : status === "open" ? undefined : currentMonthIST();
-  const [records, employees, lock, google, sheets, dayTheka] = await Promise.all([
+  const [records, employees, lock, google, sheets, dayTheka, onLeave] = await Promise.all([
     listAttendance({ month, employeeId: sp.employeeId || undefined, status }),
     listEmployees({}),
     month ? getLock(month) : Promise.resolve(null),
     googleStatus(),
     monthSheets(month ?? currentMonthIST()),
     thekaByDay({ month }),
+    month ? leaveByDay(month, sp.employeeId || undefined).then((r) => r.leaves) : Promise.resolve([]),
   ]);
   const thekaOf = (r: { employeeId: string; date: string }) => dayTheka.get(`${r.employeeId}|${r.date}`) ?? 0;
   const iso = (l: { url: string; syncedAt: Date } | null) => (l ? { url: l.url, syncedAt: new Date(l.syncedAt).toISOString() } : null);
@@ -78,6 +81,23 @@ export default async function AttendancePage({ searchParams }: { searchParams: P
         <div className="mb-4 flex items-center gap-2 rounded-2xl border border-line bg-surface-2 px-4 py-3 text-sm text-ink-soft">
           <Lock className="size-4" /> {monthLabel(month!)} payroll is {lock.status === "submitted" ? "waiting for the CEO&apos;s approval" : lock.status}. Records can&apos;t be changed until it is sent back or reopened.
         </div>
+      )}
+
+      {/* Approved leave of the month (HR › Leaves): these days are L, not absent. */}
+      {onLeave.length > 0 && month && (
+        <Card className="mb-4">
+          <div className="flex flex-wrap items-center gap-2 px-4 py-3 text-sm">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-ink"><CalendarOff className="size-4 text-brand" /> On leave (L) · {monthLabel(month)}</span>
+            {onLeave.slice(0, 12).map((l) => (
+              <span key={String(l._id)} className="rounded-full border border-line bg-surface-2 px-2.5 py-1 text-xs text-ink-soft" title={l.reason}>
+                <b className="text-ink">{l.employeeName}</b> · {LEAVE_TYPES[l.type].short} · {rangeText(l.from, l.to, false)} · {daysText(l.totalDays)}
+                {l.type !== "UL" && l.unpaidDays > 0 && <span className="font-semibold text-red-600"> ({daysText(l.unpaidDays)} unpaid)</span>}
+              </span>
+            ))}
+            {onLeave.length > 12 && <span className="text-xs text-ink-faint">+{onLeave.length - 12} more</span>}
+            <Link href={`/admin/leaves?status=approved&month=${month}`} className="ml-auto text-xs font-semibold text-brand">All leaves →</Link>
+          </div>
+        </Card>
       )}
 
       <Card>
