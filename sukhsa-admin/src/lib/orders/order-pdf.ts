@@ -4,9 +4,11 @@
  *   1. Header: company, "ORDER SHEET", order no. and date
  *   2. Order details: address, email, how it came in, products, total quantity, next delivery, status
  *   3. Products at a glance: one row per product (model, size, qty, brand, color, delivery, status) + total
- *   4. Product specifications: a block per product with every spec, special requirements and the note
- *   5. Sign-off: Prepared by / Approved by (with the names, when known)
+ *   4. Spares: the loose parts wanted with the order (only when there are any)
+ *   5. Product specifications: a block per product with every spec, special requirements and the note
+ *   6. Sign-off: Prepared by / Approved by (with the names, when known)
  * Every page: footer with the order no., when it was generated, and "Page x of y".
+ * Margins: 32 mm on the left (room for punching and ring binding), 8 mm on the right.
  * File name: "<address>_<order date DD-MM-YYYY>.pdf", e.g. "Ganganagar_03-12-2026.pdf".
  */
 import { jsPDF } from "jspdf";
@@ -69,7 +71,9 @@ const LINE: [number, number, number] = [227, 224, 216];
 const ROW: [number, number, number] = [248, 247, 243];
 const RED: [number, number, number] = [200, 30, 30];
 
-const M = 14; // page margin (mm)
+/** Page margins (mm). The left one is wider: printed orders are punched and ring-bound on the left. */
+const ML = 32;
+const MR = 8;
 
 /** The order date (India time) as DD-MM-YYYY. */
 const orderDate = (iso: string) => {
@@ -124,38 +128,38 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
   if (logo) {
     // The logo already carries the company name and tagline: 19 mm tall, width kept in proportion.
     const h = 19;
-    doc.addImage(logo.data, "PNG", M, 6.5, (h * logo.width) / logo.height, h, "company-logo", "FAST");
+    doc.addImage(logo.data, "PNG", ML, 6.5, (h * logo.width) / logo.height, h, "company-logo", "FAST");
   } else {
     doc.setFont("helvetica", "bold");
     doc.setFontSize(17);
     doc.setTextColor(...INK);
-    doc.text(t(company), M, 17);
+    doc.text(t(company), ML, 17);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9);
     doc.setTextColor(...FAINT);
-    doc.text("Order sheet", M, 22.5);
+    doc.text("Order sheet", ML, 22.5);
   }
   doc.setFont("helvetica", "bold");
   doc.setFontSize(9);
   doc.setTextColor(...BRAND);
-  doc.text("ORDER", W - M, 12.5, { align: "right" });
+  doc.text("ORDER", W - MR, 12.5, { align: "right" });
   doc.setFontSize(16);
   doc.setTextColor(...INK);
-  doc.text(o.orderNo, W - M, 19, { align: "right" });
+  doc.text(o.orderNo, W - MR, 19, { align: "right" });
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
   doc.setTextColor(...SOFT);
-  doc.text(`Order date: ${orderDate(o.createdAt).replace(/-/g, "/")}`, W - M, 24, { align: "right" });
+  doc.text(`Order date: ${orderDate(o.createdAt).replace(/-/g, "/")}`, W - MR, 24, { align: "right" });
   doc.setDrawColor(...LINE);
   doc.setLineWidth(0.3);
-  doc.line(M, 28, W - M, 28);
+  doc.line(ML, 28, W - MR, 28);
 
   // ---- 2. Order details (label / value pairs)
   const status = delivered === o.items.length ? "All products delivered" : delivered ? `${delivered} of ${o.items.length} products delivered` : "Pending";
   const label = (s: string) => ({ content: s, styles: { textColor: FAINT, fontStyle: "normal" as const } });
   autoTable(doc, {
     startY: 32,
-    margin: { left: M, right: M },
+    margin: { left: ML, right: MR },
     theme: "plain",
     styles: { font: "helvetica", fontSize: 9.5, textColor: INK, cellPadding: { top: 1.6, bottom: 1.6, left: 2.5, right: 2.5 }, fontStyle: "bold", overflow: "linebreak" },
     columnStyles: { 0: { cellWidth: 30 }, 2: { cellWidth: 30 } },
@@ -178,12 +182,12 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
     doc.setFont("helvetica", "bold");
     doc.setFontSize(11);
     doc.setTextColor(...BRAND);
-    doc.text(text, M, y);
+    doc.text(text, ML, y);
     return y + 2.5;
   };
   autoTable(doc, {
     startY: heading("Products at a glance", lastY() + 9),
-    margin: { left: M, right: M },
+    margin: { left: ML, right: MR },
     theme: "grid",
     styles: { font: "helvetica", fontSize: 9, textColor: INK, lineColor: LINE, lineWidth: 0.25, cellPadding: 2, valign: "middle" },
     headStyles: { fillColor: BRAND, textColor: [255, 255, 255], fontStyle: "bold" },
@@ -201,8 +205,44 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
     },
   });
 
-  // ---- 4. Product specifications: one block per product (moved to the next page whole when it doesn't fit)
-  let y = heading("Product specifications", lastY() + 10);
+  // ---- 4. Spares: loose parts wanted with the products, one row each, right under the products (only when the order has any)
+  const spares = o.items.flatMap((it) => it.spares ?? []);
+  if (spares.length) {
+    let sy = lastY() + 10;
+    if (sy + 30 > H - 18) {
+      doc.addPage();
+      sy = 22;
+    }
+    const spareQty = spares.reduce((a, s) => a + s.qty, 0);
+    autoTable(doc, {
+      startY: heading("Spares (loose parts with the order)", sy),
+      margin: { left: ML, right: MR, top: 16, bottom: 18 },
+      theme: "grid",
+      styles: { font: "helvetica", fontSize: 9, textColor: INK, lineColor: LINE, lineWidth: 0.25, cellPadding: 2, valign: "middle", overflow: "linebreak" },
+      headStyles: { fillColor: AMBER, textColor: [255, 255, 255], fontStyle: "bold" },
+      footStyles: { fillColor: AMBER_SOFT, textColor: INK, fontStyle: "bold" },
+      alternateRowStyles: { fillColor: ROW },
+      columnStyles: { 0: { cellWidth: 9, halign: "center" }, 1: { cellWidth: 40 }, 3: { cellWidth: 35 }, 4: { halign: "right", cellWidth: 22, fontStyle: "bold" } },
+      head: [["#", "Part", "Option", "For size", { content: "Qty", styles: { halign: "right" } }]],
+      body: spares.map((s, i) => [
+        String(i + 1),
+        s.part === SPARE_OTHER ? "Other" : (SPARE_PARTS.find((p) => p.key === s.part)?.label ?? s.part),
+        { content: t(s.value), styles: { fontStyle: "bold" } },
+        s.size || "Any",
+        s.qty.toLocaleString("en-IN"),
+      ]),
+      foot: [[{ content: "Total", colSpan: 4 }, { content: spareQty.toLocaleString("en-IN"), styles: { halign: "right" } }]],
+    });
+  }
+
+
+  // ---- 5. Product specifications: one block per product (moved to the next page whole when it doesn't fit)
+  let y = lastY() + 10;
+  if (y + 30 > H - 18) {
+    doc.addPage();
+    y = 22;
+  }
+  y = heading("Product specifications", y);
   o.items.forEach((it, i) => {
     // (Size is in the block's title and the table above; 12 specs fill 4 rows of three)
     const specs: [string, string][] = it.productName
@@ -251,7 +291,7 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
       const n = it.spares.reduce((s, x) => s + x.qty, 0);
       rows.push([
         { content: "Spares", styles: { textColor: AMBER, fontStyle: "bold", fillColor: AMBER_SOFT } },
-        { content: `${it.spares.length} spare${it.spares.length === 1 ? "" : "s"} · ${n.toLocaleString("en-IN")} pcs  -  see the Spares table below`, colSpan: 5, styles: { fontStyle: "bold", fillColor: AMBER_SOFT } },
+        { content: `${it.spares.length} spare${it.spares.length === 1 ? "" : "s"} · ${n.toLocaleString("en-IN")} pcs  -  see the Spares table above`, colSpan: 5, styles: { fontStyle: "bold", fillColor: AMBER_SOFT } },
       ]);
     }
     // A filled note is highlighted like special requirements; an empty one stays light.
@@ -267,7 +307,7 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
     const when = it.delivered ? `Delivered${it.deliveredAt ? ` ${new Date(it.deliveredAt).toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric" })}` : ""}` : `Delivery ${ddmmyyyy(it.expectedDelivery)}`;
     autoTable(doc, {
       startY: y,
-      margin: { left: M, right: M, top: 16, bottom: 18 },
+      margin: { left: ML, right: MR, top: 16, bottom: 18 },
       pageBreak: "avoid",
       theme: "grid",
       styles: { font: "helvetica", fontSize: 9, textColor: INK, lineColor: LINE, lineWidth: 0.25, cellPadding: 2, valign: "middle", overflow: "linebreak" },
@@ -284,36 +324,6 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
     y = lastY() + 6;
   });
 
-  // ---- 5. Spares: loose parts wanted with the products, one row each (only when the order has any)
-  const spares = o.items.flatMap((it) => it.spares ?? []);
-  if (spares.length) {
-    if (y + 30 > H - 18) {
-      doc.addPage();
-      y = 22;
-    }
-    const spareQty = spares.reduce((a, s) => a + s.qty, 0);
-    autoTable(doc, {
-      startY: heading("Spares (loose parts with the order)", y + 4),
-      margin: { left: M, right: M, top: 16, bottom: 18 },
-      theme: "grid",
-      styles: { font: "helvetica", fontSize: 9, textColor: INK, lineColor: LINE, lineWidth: 0.25, cellPadding: 2, valign: "middle", overflow: "linebreak" },
-      headStyles: { fillColor: AMBER, textColor: [255, 255, 255], fontStyle: "bold" },
-      footStyles: { fillColor: AMBER_SOFT, textColor: INK, fontStyle: "bold" },
-      alternateRowStyles: { fillColor: ROW },
-      columnStyles: { 0: { cellWidth: 9, halign: "center" }, 1: { cellWidth: 40 }, 3: { cellWidth: 35 }, 4: { halign: "right", cellWidth: 22, fontStyle: "bold" } },
-      head: [["#", "Part", "Option", "For size", { content: "Qty", styles: { halign: "right" } }]],
-      body: spares.map((s, i) => [
-        String(i + 1),
-        s.part === SPARE_OTHER ? "Other" : (SPARE_PARTS.find((p) => p.key === s.part)?.label ?? s.part),
-        { content: t(s.value), styles: { fontStyle: "bold" } },
-        s.size || "Any",
-        s.qty.toLocaleString("en-IN"),
-      ]),
-      foot: [[{ content: "Total", colSpan: 4 }, { content: spareQty.toLocaleString("en-IN"), styles: { halign: "right" } }]],
-    });
-    y = lastY() + 6;
-  }
-
   // ---- 6. Sign-off
   y += 12;
   if (y + 8 > H - 16) {
@@ -321,11 +331,11 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
     y = 30;
   }
   // The names sit just above the signature line; "Approved by" stays empty until an Admin or the CEO approves.
-  const colW = (W - 2 * M - 24) / 2;
+  const colW = (W - ML - MR - 24) / 2;
   const approved = o.approval?.status === "approved" ? personLabel(o.approval.by) : "";
   const approvedOn = o.approval?.status === "approved" && o.approval.at ? new Date(o.approval.at).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric" }) : "";
   ([["Prepared by", preparedLabel(o), ""], ["Approved by", approved, approvedOn]] as const).forEach(([s, who, on], c) => {
-    const x = M + c * (colW + 24);
+    const x = ML + c * (colW + 24);
     if (who) {
       doc.setFont("helvetica", "bold");
       doc.setFontSize(9.5);
@@ -348,13 +358,13 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
     doc.setPage(p);
     doc.setDrawColor(...LINE);
     doc.setLineWidth(0.3);
-    doc.line(M, H - 12, W - M, H - 12);
+    doc.line(ML, H - 12, W - MR, H - 12);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8);
     doc.setTextColor(...FAINT);
-    doc.text(`${t(company)}  ·  ${o.orderNo}`, M, H - 7.5);
+    doc.text(`${t(company)}  ·  ${o.orderNo}`, ML, H - 7.5);
     doc.text(`Generated ${generated}`, W / 2, H - 7.5, { align: "center" });
-    doc.text(`Page ${p} of ${pages}`, W - M, H - 7.5, { align: "right" });
+    doc.text(`Page ${p} of ${pages}`, W - MR, H - 7.5, { align: "right" });
   }
 
   return doc;
