@@ -21,6 +21,7 @@ export function ItemPicker({
   onType,
   label,
   placeholder,
+  emptyHint = "Not in Inventory? Use Create new product.",
 }: {
   products: ProductOption[];
   /** Every product, to show the one already chosen (it may be outside the current filter) */
@@ -31,6 +32,8 @@ export function ItemPicker({
   onType: (text: string) => void;
   label: string;
   placeholder: string;
+  /** Said after "No product matches …" */
+  emptyHint?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
@@ -114,7 +117,7 @@ export function ItemPicker({
               <span className="shrink-0 rounded-md bg-surface-2 px-1.5 py-0.5 text-[11px] font-semibold text-ink-soft">{p.uom}</span>
             </li>
           ))}
-          {!matches.length && <li className="px-3 py-2 text-sm text-ink-faint">{q.trim() ? `No product matches "${q.trim()}". Not in Inventory? Use Create new product.` : "No products here"}</li>}
+          {!matches.length && <li className="px-3 py-2 text-sm text-ink-faint">{q.trim() ? `No product matches "${q.trim()}". ${emptyHint}` : "No products here"}</li>}
         </ul>
       )}
     </div>

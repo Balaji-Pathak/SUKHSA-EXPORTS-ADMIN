@@ -43,6 +43,7 @@ export const COLLECTIONS = {
   purchaseOrders: "purchase_orders",
   /** HR › Leaves: leave requests, their approval and the yearly PL / SL balance (src/lib/leave.ts) */
   leaves: "leave_requests",
+  boms: "boms",
 } as const;
 
 // ---------- Products & Inventory (rules and fixed lists: src/lib/inventory/catalog.ts) ----------
@@ -343,7 +344,7 @@ export interface AuditEntry {
   at: Date;
   actor: { id: string; email: string; role: string };
   action: string; // e.g. "employee.update"
-  entity: "employee" | "attendance" | "theka" | "tea" | "advance" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock" | "production" | "worklog" | "tool" | "vendor" | "rfq" | "po" | "option" | "cycle" | "workoption";
+  entity: "employee" | "attendance" | "theka" | "tea" | "advance" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock" | "production" | "worklog" | "tool" | "vendor" | "rfq" | "po" | "option" | "cycle" | "workoption" | "bom";
   entityId: string;
   reason?: string;
   changes?: Record<string, { from: unknown; to: unknown }>;
@@ -970,6 +971,44 @@ export interface AdvanceCut {
  * days = the working days it covers (no Sundays). paidDays come off the PL / SL balance of the year; unpaidDays are
  * absent days (not paid). Only pending and approved requests count against the balance.
  */
+/** One part in a BOM's sub-BOM list (Channel Leg, Angle, Rivet…) */
+export interface BomPart {
+  /** Short id inside the BOM */
+  id: string;
+  name: string;
+  size: string | null;
+  /** Qty per piece (per chakki) */
+  qty: number | null;
+  /** Weight in kg, as written in the BOM sheet */
+  weight: number | null;
+  /** old = an earlier version (kept on record, not counted) */
+  status: "active" | "old";
+  note: string | null;
+  /** Linked Inventory product (Raw Material / bought part), for stock and buying later */
+  productId: string | null;
+}
+
+/** Bill of Materials: a main part of the chakki (Frame, Faba, Tapa, Hopper…) and the parts it is made of. */
+export interface Bom {
+  _id?: import("mongodb").ObjectId;
+  /** "BOM-001": short, unique, never reused */
+  code: string;
+  /** Sr.No. in the BOM sheet: the order BOMs are listed in */
+  no: number | null;
+  name: string;
+  /** bomKey(name): duplicate check, unique */
+  nameKey: string;
+  note: string | null;
+  /** Linked Inventory product for the ready main part (Semi-Finished), e.g. a ready Hopper */
+  productId: string | null;
+  parts: BomPart[];
+  source: "import" | "manual";
+  createdBy: string;
+  createdAt: Date;
+  updatedBy: string;
+  updatedAt: Date;
+}
+
 export interface LeaveRequest {
   _id?: import("mongodb").ObjectId;
   /** e.g. "LV-0001" */
@@ -1217,6 +1256,12 @@ export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][
     [{ rfqId: 1 }, { unique: true, name: "one_issued_per_rfq", partialFilterExpression: { status: "issued" } }],
     [{ status: 1, date: -1 }, { name: "status_date" }],
     [{ "vendor.vendorId": 1, date: -1 }, { name: "vendor" }],
+  ],
+  [COLLECTIONS.boms]: [
+    [{ code: 1 }, { name: "bom_code", unique: true }],
+    [{ nameKey: 1 }, { name: "bom_name", unique: true }],
+    [{ no: 1, name: 1 }, { name: "bom_order" }],
+    [{ "parts.productId": 1 }, { name: "bom_part_product" }],
   ],
   [COLLECTIONS.leaves]: [
     [{ leaveNo: 1 }, { name: "leave_no", unique: true }],

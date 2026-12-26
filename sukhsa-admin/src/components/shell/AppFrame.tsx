@@ -21,7 +21,7 @@ import {
   FileCheck2,
   Building2,
   DoorOpen,
-  ListChecks,
+  ListChecks, ListTree,
   Factory,
   FileSpreadsheet,
   Hammer,
@@ -108,6 +108,8 @@ function navFor(role: AppRole): Section[] {
       { href: "/inventory/products", label: "Products", icon: PackageSearch, also: ["/inventory/import"] },
       // Order-form choices (Size, Plate, Shaft, Pulley, Brand, …): machine orders only
       ...(COMPANY.stoneOrders ? [] : [{ href: "/inventory/product-master", label: "Product Master", short: "Master", icon: ListChecks }]),
+      // Bill of Materials of the chakki: main parts and the parts they are made of
+      ...(COMPANY.stoneOrders ? [] : [{ href: "/inventory/bom", label: "BOM", icon: ListTree }]),
       { href: "/inventory/categories", label: "Categories", icon: Layers },
       { href: "/inventory/record", label: "Record Stock", short: "Record", icon: ArrowDownToLine },
       { href: "/inventory/stock", label: "Stock Levels", short: "Stock", icon: Warehouse, badge: "lowStock" },
@@ -175,7 +177,7 @@ function navFor(role: AppRole): Section[] {
           ],
         },
         orders,
-        { ...inventory, items: pick(["/inventory/products", "/inventory/product-master", "/inventory/record", "/inventory/stock", "/inventory/movements", "/inventory/rejected"]) },
+        { ...inventory, items: pick(["/inventory/products", "/inventory/product-master", "/inventory/bom", "/inventory/record", "/inventory/stock", "/inventory/movements", "/inventory/rejected"]) },
         store,
       ],
     },

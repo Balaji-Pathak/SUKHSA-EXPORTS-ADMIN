@@ -118,6 +118,13 @@ export const ACTION_LABEL: Record<string, string> = {
   "model.update": "Edited a product model",
   "model.delete": "Deleted a product model",
   "model.import": "Added models from the product sheet",
+  "bom.create": "Made a BOM",
+  "bom.update": "Edited a BOM",
+  "bom.delete": "Deleted a BOM",
+  "bom.part_add": "Added a part to a BOM",
+  "bom.part_update": "Edited a part of a BOM",
+  "bom.part_remove": "Removed a part from a BOM",
+  "bom.import": "Added BOMs from the BOM sheet",
   "option.add": "Added a choice in Product Master",
   "option.remove": "Removed a choice from Product Master",
 };
