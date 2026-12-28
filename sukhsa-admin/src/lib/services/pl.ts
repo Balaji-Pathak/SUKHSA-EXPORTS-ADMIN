@@ -3,15 +3,16 @@ import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, INDEXES, type Employee, type PlDay } from "@/lib/schema";
 import { ApiError, type Actor } from "@/lib/api/errors";
 import { COMPANY } from "@/lib/company";
-import { isSundayDate, plDayRate } from "@/lib/payroll";
+import { plDayRate } from "@/lib/payroll";
 import { todayIST } from "@/lib/dates";
 import { logChange } from "./audit";
 import { basicPayFor } from "./payroll";
 
 /**
  * PL / holiday days (Sarvottam): a permanent employee's day off that is still paid one day of minimum wages
- * (plDayRate). Ticked in Build attendance instead of Present; no in / out times. The day also counts for PF / ESI.
- * A day that also has attendance is paid as attendance only.
+ * (plDayRate). Ticked in Build attendance; no in / out times. The day also counts for PF / ESI (once, even when also Present).
+ * A PL day may also be ticked Present (e.g. working on a holiday): both are paid, the PL day and the hours worked.
+ * A PL day may be a Sunday too (e.g. Diwali on a Sunday); it is paid, but Sundays never count as PF / ESI days.
  */
 
 export const PL_ENABLED = !!COMPANY.plHalfDay;
@@ -50,10 +51,11 @@ export async function plRateFor(emp: Pick<Employee, "_id" | "category">, month: 
 }
 
 /**
- * Check the month's PL dates before anything is saved. `attendanceDates` = the days that will have attendance after the save.
+ * Check the month's PL dates before anything is saved. `_attendanceDates` = the days that will have attendance after the save
+ * (a PL day may also be Present).
  * Returns the cleaned, sorted list.
  */
-export async function checkPlDates(emp: Employee, month: string, dates: string[], attendanceDates: Set<string>) {
+export async function checkPlDates(emp: Employee, month: string, dates: string[], _attendanceDates: Set<string>) {
   if (!PL_ENABLED) throw new ApiError(400, "PL days are not used in this company");
   const list = [...new Set(dates)].sort();
   if (!list.length) return list;
@@ -62,9 +64,7 @@ export async function checkPlDates(emp: Employee, month: string, dates: string[]
   const today = todayIST();
   for (const d of list) {
     if (d.slice(0, 7) !== month) throw new ApiError(400, `${d} is not in ${month}`);
-    if (isSundayDate(d)) throw new ApiError(400, `${d} is a Sunday. PL is paid only for Monday to Saturday.`);
     if (d > today) throw new ApiError(400, `${d} is in the future`);
-    if (attendanceDates.has(d)) throw new ApiError(400, `${d} is ticked as both Present and PL. Choose one.`);
   }
   return list;
 }

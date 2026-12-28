@@ -239,7 +239,7 @@ export async function buildMonth(employeeId: string, input: z.infer<typeof build
   const toRemove = input.removeDates.filter((d) => d.slice(0, 7) === input.month && !dates.has(d) && existing.has(d));
   for (const d of toRemove) changes.set(d, 0);
   await assertAttendanceKeepsTheka(employeeId, input.month, changes);
-  // PL days are checked before anything is saved: never on a day that will have attendance.
+  // PL days are checked before anything is saved (a PL day may also be Present: both are paid).
   let pl: string[] | null = null;
   if (input.plDates !== undefined) {
     const after = new Set([...[...existing.keys()].filter((d) => !toRemove.includes(d)), ...dates]);

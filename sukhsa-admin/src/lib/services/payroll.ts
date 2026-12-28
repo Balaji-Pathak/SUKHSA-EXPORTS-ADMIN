@@ -1,7 +1,7 @@
 import "server-only";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type AttendanceRecord, type Employee, type MonthlyTheka, type PayrollRun } from "@/lib/schema";
-import { calculateMonth, calculateStatutory, countPayDays, inHandSalary, minutesToHours, pfEsiMinFor, plDayRate } from "@/lib/payroll";
+import { calculateMonth, calculateStatutory, countPayDays, inHandSalary, isSundayDate, minutesToHours, pfEsiMinFor, plDayRate } from "@/lib/payroll";
 import { monthLabel } from "@/lib/dates";
 import { getRun, STATUS_LABEL } from "./locks";
 import { effectiveTheka, thekaTotals, type ThekaTotal } from "./theka";
@@ -74,7 +74,7 @@ export async function monthlyPayrolls(months: string[], category?: "permanent" |
   const db = await getDb();
   const [records, theka, runs, allEmployees, entryTotals, tea, advances, pl] = await Promise.all([
     // Large batches: months of attendance arrive in one reply instead of several follow-up round trips.
-    db.collection<AttendanceRecord>(COLLECTIONS.attendance).find({ month: { $in: months } }, { projection: { employeeId: 1, calc: 1, month: 1 }, batchSize: 20000 }).toArray(),
+    db.collection<AttendanceRecord>(COLLECTIONS.attendance).find({ month: { $in: months } }, { projection: { employeeId: 1, calc: 1, month: 1, date: 1 }, batchSize: 20000 }).toArray(),
     db.collection<MonthlyTheka>(COLLECTIONS.monthlyTheka).find({ month: { $in: months } }).toArray(),
     db.collection<PayrollRun>(COLLECTIONS.payrollRuns).find({ _id: { $in: months } }).toArray(),
     db.collection<Employee>(COLLECTIONS.employees).find(category ? { category } : {}).sort({ empCode: 1 }).toArray(),
@@ -125,13 +125,16 @@ function buildPayroll(month: string, category: "permanent" | "temporary" | undef
     const th = effectiveTheka(entryTotals.get(`${e._id}|${month}`), thekaBy.get(e._id));
     const m = calculateMonth(month, done, th.minutes, rate, th.contractPay);
     const basic = e.category === "permanent" ? (frozenBasics?.[e._id] ?? e.basicPay ?? 0) : 0;
-    // PL days: paid one day of minimum wages each (permanent staff only); a day that also has attendance counts as attendance.
-    const worked = new Set(recs.map((r) => r.date));
-    const plDays = e.category === "permanent" ? (pl.get(`${e._id}|${month}`) ?? []).filter((d) => !worked.has(d)).length : 0;
+    // PL days: paid one day of minimum wages each (permanent staff only). A PL day that is also Present (working on a
+    // holiday) is paid both: the PL day and the hours. For PF / ESI it is still one day.
+    const plList = e.category === "permanent" ? (pl.get(`${e._id}|${month}`) ?? []) : [];
+    const plDays = plList.length;
+    const counted = new Set(recs.filter((r) => r.calc && countPayDays([r.calc], pfEsiMin) > 0).map((r) => r.date));
     const plRate = plDays ? plDayRate(month, basic) : 0;
     const plPay = plDays * plRate;
     const payable = Math.round((m.payableAmount + plPay) * 100) / 100;
-    const payDays = countPayDays(done, pfEsiMin) + plDays;
+    // (a PL Sunday is paid but, like any Sunday, is not a PF / ESI day)
+    const payDays = countPayDays(done, pfEsiMin) + plList.filter((d) => !counted.has(d) && !isSundayDate(d)).length;
     const st = calculateStatutory(month, payDays, basic);
     const t = tea.get(`${e._id}|${month}`);
     const advance = advances.get(`${e._id}|${month}`) ?? 0;

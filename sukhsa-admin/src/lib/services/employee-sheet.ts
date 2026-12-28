@@ -45,12 +45,8 @@ export async function employeeSheet(employeeId: string, month?: string) {
   const rateFor = (m: string) => frozen.get(m) ?? emp.hourlyRate;
   const frozenBasic = new Map(runs.map((r) => [r._id, r.basics ? (r.basics[employeeId] ?? 0) : undefined]));
   const basicFor = (m: string) => (emp.category === "permanent" ? (frozenBasic.get(m) ?? emp.basicPay ?? 0) : 0);
-  /** PL / holiday dates of a month (Sarvottam, permanent staff); a day that also has attendance counts as attendance. */
-  const plFor = (m: string) => {
-    if (emp.category !== "permanent") return [];
-    const worked = new Set((byMonth.get(m) ?? []).map((r) => r.date));
-    return (pl.get(`${employeeId}|${m}`) ?? []).filter((d) => !worked.has(d));
-  };
+  /** PL / holiday dates of a month (Sarvottam, permanent staff); a PL day that is also Present is paid both. */
+  const plFor = (m: string) => (emp.category === "permanent" ? (pl.get(`${employeeId}|${m}`) ?? []) : []);
 
   const summarize = (m: string) => {
     const recs = byMonth.get(m) ?? [];

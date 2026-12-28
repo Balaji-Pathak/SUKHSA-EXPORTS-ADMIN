@@ -238,7 +238,7 @@ export async function pfEsiTab(month: string, category?: "permanent" | "temporar
     name: `Payroll ${month}`,
     title: [
       `${COMPANY.name} · Payroll of ${p.label} · ${category ? CATEGORY[category] : "All employees"}`,
-      `Total Days = Mon–Sat days with ${p.pfEsiMinMinutes / 60} h+ worked (after break) · Amount = Minimum Wages × Total Days ÷ ${dim} (month without Sundays) · ESI 0.75% · PF 12% · Net Payable = Hourly Pay + Contract Pay${PL ? " + PL Pay (½ day of minimum wages per PL day; PL days count in Total Days)" : ""} · Tea Expense = Tea Cups × Rate per Cup · In-hand = Net Payable − PF − ESI − Tea Expense − Advance Cut · Payroll ${STATUS_LABEL[p.run.status]}`,
+      `Total Days = Mon–Sat days with ${p.pfEsiMinMinutes / 60} h+ worked (after break) · Amount = Minimum Wages × Total Days ÷ ${dim} (month without Sundays) · ESI 0.75% · PF 12% · Net Payable = Hourly Pay + Contract Pay${PL ? " + PL Pay (one day of minimum wages per PL day; Mon–Sat PL days count in Total Days)" : ""} · Tea Expense = Tea Cups × Rate per Cup · In-hand = Net Payable − PF − ESI − Tea Expense − Advance Cut · Payroll ${STATUS_LABEL[p.run.status]}`,
       generated(),
     ],
     columns: PF_ESI_COLUMNS,

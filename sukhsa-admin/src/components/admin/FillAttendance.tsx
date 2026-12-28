@@ -147,8 +147,6 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
 
   const update = (date: string, patch: Partial<Row>) => {
     setRows((rs) => rs.map((r) => (r.date === date ? { ...r, ...patch } : r)));
-    // Present and PL are never both ticked
-    if (patch.present) togglePl(date, false);
   };
   const togglePl = (date: string, on: boolean) => {
     setPlSet((s) => {
@@ -158,7 +156,6 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
       else n.delete(date);
       return n;
     });
-    if (on) setRows((rs) => rs.map((r) => (r.date === date ? { ...r, present: false } : r)));
   };
 
   /** Fill every day up to today (Sundays only if ticked) with the default times. */
@@ -315,7 +312,7 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
                   <th className="px-2 py-2.5">Day</th>
                   <th className="px-2 py-2.5 text-center">Present</th>
                   {pl.enabled && (
-                    <th className="px-2 py-2.5 text-center" title={`Paid leave / holiday: paid one day of minimum wages (${fmtRupees(pl.dayRate)}), no hours. Mon–Sat only.`}>
+                    <th className="px-2 py-2.5 text-center" title={`Paid leave / holiday: paid one day of minimum wages (${fmtRupees(pl.dayRate)}). Sundays too (e.g. Diwali). Tick Present too if they worked that day: both are paid.`}>
                       PL
                     </th>
                   )}
@@ -354,7 +351,7 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
                           <input
                             type="checkbox"
                             checked={plSet.has(r.date)}
-                            disabled={future || r.isSunday}
+                            disabled={future}
                             onChange={(e) => togglePl(r.date, e.target.checked)}
                             className="size-4 accent-[var(--accent)]"
                             aria-label={`PL on ${r.date}`}
@@ -379,7 +376,9 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
                         />
                       </td>
                       <td className="whitespace-nowrap px-2 py-2 text-right font-semibold tabular-nums text-ink">
-                        {plSet.has(r.date) ? <span className="rounded bg-accent-soft px-1.5 py-0.5 text-xs font-semibold text-accent">PL · {fmtRupees(pl.dayRate)}</span> : !r.present ? <span className="font-normal text-ink-faint">Off</span> : c ? `${minutesToHours(c.netMinutes).toFixed(2)}h` : <span className="text-red-600">check times</span>}
+                        {/* A PL day can also be Present (working on a holiday): both are paid */}
+                        {plSet.has(r.date) && <span className={`rounded bg-accent-soft px-1.5 py-0.5 text-xs font-semibold text-accent ${r.present ? "mr-1.5" : ""}`}>PL · {fmtRupees(pl.dayRate)}</span>}
+                        {!r.present ? (plSet.has(r.date) ? null : <span className="font-normal text-ink-faint">Off</span>) : c ? `${minutesToHours(c.netMinutes).toFixed(2)}h` : <span className="text-red-600">check times</span>}
                         {r.present && c?.inUsed && (c.inUsed !== r.inTime || c.outUsed !== r.outTime) && (
                           <span className="block text-[11px] font-normal text-ink-faint" title="Counted times: In within 10 min of a slot goes back to it, later goes to the next slot; Out goes back to its slot">{c.inUsed}–{c.outUsed}</span>
                         )}
