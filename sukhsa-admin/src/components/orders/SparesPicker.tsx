@@ -1,11 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { Cog, ImageIcon, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Cog, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
 import { MAX_REPLACEMENTS, MAX_SPARES, QTY_MAX, REASON_MAX, SPARE_OTHER, SPARE_PARTS, SPARE_SIZES, spareLabel, type Replacement } from "@/lib/orders/fields";
-import { ReplacementPhoto } from "./ReplacementPhoto";
+import { ReplacementPhoto, ViewPhotoButton } from "./ReplacementPhoto";
 
 /** One line in the pop-up, as typed. Replacements also have a reason and a photo. */
 type Row = { id: number; part: string; value: string; size: string; qty: string; reason: string; photoId: string; uploading?: boolean };
@@ -125,7 +125,7 @@ export function SparesPicker({
               title={s.reason || undefined}
             >
               {isRep ? <RefreshCw className="size-3 opacity-70" /> : <Cog className="size-3 text-ink-faint" />} {spareLabel(s)} <span className={isRep ? "opacity-80" : "text-ink-soft"}>× {s.qty}</span>
-              {s.photoId && <ImageIcon className="size-3 opacity-70" aria-label="has a photo" />}
+              {s.photoId && <ViewPhotoButton photoId={s.photoId} title={`${spareLabel(s)} × ${s.qty}`} reason={s.reason} />}
             </span>
           ))}
           <span className="self-center text-xs text-ink-faint">

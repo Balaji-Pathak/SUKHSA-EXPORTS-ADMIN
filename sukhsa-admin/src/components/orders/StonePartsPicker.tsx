@@ -1,12 +1,12 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Gem, ImageIcon, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Gem, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
 import { MAX_REPLACEMENTS, MAX_SPARES, QTY_MAX, REASON_MAX, SPARE_STONE, spareLabel, type Replacement } from "@/lib/orders/fields";
 import { STONE_BRANDS, STONE_COLORS, STONE_PACKING, type StoneOption } from "@/lib/orders/stone";
-import { ReplacementPhoto } from "./ReplacementPhoto";
+import { ReplacementPhoto, ViewPhotoButton } from "./ReplacementPhoto";
 
 /** One line in the pop-up, as typed. */
 type Row = { id: number; type: string; size: string; productId: string; brand: string; brandOther: boolean; color: string; packing: string; qty: string; reason: string; photoId: string; uploading?: boolean };
@@ -162,7 +162,7 @@ export function StonePartsPicker({
               title={r.reason || undefined}
             >
               {isRep ? <RefreshCw className="size-3 opacity-70" /> : <Gem className="size-3 text-ink-faint" />} {spareLabel(r)} <span className={isRep ? "opacity-80" : "text-ink-soft"}>× {r.qty}</span>
-              {r.photoId && <ImageIcon className="size-3 opacity-70" aria-label="has a photo" />}
+              {r.photoId && <ViewPhotoButton photoId={r.photoId} title={`${spareLabel(r)} × ${r.qty}`} reason={r.reason} />}
             </span>
           ))}
           <span className="self-center text-xs text-ink-faint">

@@ -13,6 +13,7 @@ import { idProofText } from "@/lib/inventory/dispatch";
 import { pageTitle } from "@/lib/company";
 import { Badge, Card, btn } from "@/components/ui/ui";
 import { DueBadge, OrderStatus, fmtDate, fmtDay, pendingDue } from "@/components/orders/OrderUi";
+import { ViewPhotoButton } from "@/components/orders/ReplacementPhoto";
 import { ApproveOrder, CopyOrderText, DeleteOrderButton, DeliveredToggle, ExportOrderPdf, MarkOrderDelivered, PreviewOrderPdf, SaveItemAsModel, UndoDispatchButton } from "@/components/orders/OrderActions";
 
 export const dynamic = "force-dynamic";
@@ -222,12 +223,7 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
                   <ul className="mt-2 space-y-2">
                     {it.replacements.map((r, j) => (
                       <li key={j} className="flex items-start gap-3 rounded-xl border border-line bg-surface px-3 py-2">
-                        {r.photoId ? (
-                          <a href={`/api/v1/order-photos/${r.photoId}`} target="_blank" rel="noreferrer" className="shrink-0" title="Open the photo">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={`/api/v1/order-photos/${r.photoId}`} alt={`Photo: ${spareLabel(r)}`} className="size-14 rounded-lg border border-line object-cover" loading="lazy" />
-                          </a>
-                        ) : null}
+                        {r.photoId ? <ViewPhotoButton thumb photoId={r.photoId} title={`${spareLabel(r)} × ${r.qty}`} reason={r.reason} /> : null}
                         <div className="min-w-0">
                           <div className="font-semibold text-ink">
                             {spareLabel(r)} <span className="text-ink-soft">× {r.qty}</span>

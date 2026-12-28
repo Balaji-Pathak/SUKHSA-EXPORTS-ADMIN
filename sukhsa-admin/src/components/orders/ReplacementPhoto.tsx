@@ -1,7 +1,8 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Camera, Loader2 } from "lucide-react";
+import { Camera, ExternalLink, ImageIcon, Loader2 } from "lucide-react";
+import { Modal } from "@/components/ui/Modal";
 import { btn } from "@/components/ui/ui";
 import { shrinkPhoto } from "@/lib/client/shrink-photo";
 
@@ -67,5 +68,48 @@ export function ReplacementPhoto({ photoId, onChange, onBusy, label }: { photoId
       )}
       {error && <span className="mt-1 block text-xs text-red-600">{error}</span>}
     </div>
+  );
+}
+
+/**
+ * "View photo": opens the replacement's photo in a pop-up (with its reason), from the chips on the order form and the
+ * order page. `thumb` shows a small picture instead of the words.
+ */
+export function ViewPhotoButton({ photoId, title, reason, thumb = false }: { photoId: string; title: string; reason?: string; thumb?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [broken, setBroken] = useState(false);
+  return (
+    <>
+      {thumb ? (
+        <button type="button" onClick={() => setOpen(true)} className="shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40" title="View photo" aria-label={`View photo: ${title}`}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={photoUrl(photoId)} alt="" className="size-14 rounded-lg border border-line object-cover" loading="lazy" />
+        </button>
+      ) : (
+        <button type="button" onClick={() => setOpen(true)} className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] font-bold underline-offset-2 hover:bg-black/5 hover:underline dark:hover:bg-white/10" aria-label={`View photo: ${title}`}>
+          <ImageIcon className="size-3" /> View photo
+        </button>
+      )}
+      <Modal open={open} onClose={() => { setOpen(false); setBroken(false); }} title={title} subtitle={reason ? `Reason: ${reason}` : "No reason given"} size="lg">
+        {open && (
+          <div className="space-y-3">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            {broken ? (
+              <p className="rounded-xl border border-line px-4 py-10 text-center text-sm text-ink-faint">The photo could not be loaded. Check the connection, or sign in again.</p>
+            ) : (
+              <img src={photoUrl(photoId)} alt={`Photo: ${title}`} onError={() => setBroken(true)} className="mx-auto max-h-[65dvh] w-auto rounded-xl border border-line object-contain" />
+            )}
+            <div className="flex justify-end gap-2">
+              <a href={photoUrl(photoId)} target="_blank" rel="noreferrer" className={btn.secondary}>
+                <ExternalLink className="size-4" /> Open full size
+              </a>
+              <button type="button" onClick={() => setOpen(false)} className={btn.primary}>
+                Close
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </>
   );
 }
