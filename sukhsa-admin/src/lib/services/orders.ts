@@ -6,8 +6,9 @@ import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, INDEXES, type Order, type OrderItem, type OrderPerson, type User } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { DATE_RE, todayIST } from "@/lib/dates";
-import { CHOICE_FIELDS, GLASS_OPTIONS, MAX_PRODUCTS, MAX_SPARES, NA, NA_FIELDS, QTY_MAX, SPARE_OTHER, SPARE_PARTS, VARIANT_CODES, isBT, isOpenVariant, naAllowed, sparesText, type ChoiceKey } from "@/lib/orders/fields";
+import { CHOICE_FIELDS, GLASS_OPTIONS, MAX_PRODUCTS, MAX_REPLACEMENTS, MAX_SPARES, NA, REASON_MAX, NA_FIELDS, QTY_MAX, SPARE_OTHER, SPARE_PARTS, VARIANT_CODES, isBT, isOpenVariant, naAllowed, replacementsText, sparesText, type ChoiceKey } from "@/lib/orders/fields";
 import { logChange } from "./audit";
+import { checkPhotos, dropUnusedPhotos, photoIdsOf } from "./order-photos";
 import { checkAgainstModel } from "./product-models";
 import { notifyRoles, notifyUser } from "./notifications";
 import { APPROVER_ROLES, ROLE_LABEL, preparedLabel } from "@/lib/orders/approval";
@@ -32,6 +33,15 @@ const choiceShape = Object.fromEntries(
   }),
 ) as unknown as Record<ChoiceKey, z.ZodString>;
 
+/** One spare line: a listed part and option (or "Other", typed), the machine size it is for, and a quantity. */
+const spareShape = {
+  part: z.string().refine((v) => v === SPARE_OTHER || SPARE_PARTS.some((p) => p.key === v), "Choose a listed part"),
+  value: z.string().trim().min(1, "Choose the spare").max(80, "Spare is too long"),
+  size: z.string().trim().refine((v) => v === "" || CHOICE_FIELDS.find((f) => f.key === "size")!.options.includes(v), "Choose a listed size").default(""),
+  qty: z.coerce.number({ message: "Enter the spare quantity" }).int("Spare quantity must be a whole number").min(1, "Spare quantity must be at least 1").max(QTY_MAX, `Spare quantity can be at most ${QTY_MAX}`),
+};
+const listedOption = (s: { part: string; value: string }) => s.part === SPARE_OTHER || SPARE_PARTS.find((p) => p.key === s.part)!.options.includes(s.value);
+
 export const productInput = z.object({
   ...choiceShape,
   /** E / L / H / R, or "" */
@@ -50,16 +60,22 @@ export const productInput = z.object({
   /** Loose parts wanted with this product: a listed part and option (or "Other", typed) and a quantity */
   spares: z
     .array(
-      z
-        .object({
-          part: z.string().refine((v) => v === SPARE_OTHER || SPARE_PARTS.some((p) => p.key === v), "Choose a listed part"),
-          value: z.string().trim().min(1, "Choose the spare").max(80, "Spare is too long"),
-          size: z.string().trim().refine((v) => v === "" || CHOICE_FIELDS.find((f) => f.key === "size")!.options.includes(v), "Choose a listed size").default(""),
-          qty: z.coerce.number({ message: "Enter the spare quantity" }).int("Spare quantity must be a whole number").min(1, "Spare quantity must be at least 1").max(QTY_MAX, `Spare quantity can be at most ${QTY_MAX}`),
-        })
-        .refine((s) => s.part === SPARE_OTHER || SPARE_PARTS.find((p) => p.key === s.part)!.options.includes(s.value), { message: "Choose one of the listed options", path: ["value"] }),
+      z.object(spareShape).refine(listedOption, { message: "Choose one of the listed options", path: ["value"] }),
     )
     .max(MAX_SPARES, `At most ${MAX_SPARES} spares per product`)
+    .default([]),
+  /** Parts sent to replace faulty ones: the same as a spare, plus an optional reason and photo (staff only) */
+  replacements: z
+    .array(
+      z
+        .object({
+          ...spareShape,
+          reason: z.string().trim().max(REASON_MAX, `Reason can be at most ${REASON_MAX} characters`).default(""),
+          photoId: z.string().regex(/^[0-9a-f]{24}$/, "The photo is missing. Please add it again.").nullable().default(null),
+        })
+        .refine(listedOption, { message: "Choose one of the listed options", path: ["value"] }),
+    )
+    .max(MAX_REPLACEMENTS, `At most ${MAX_REPLACEMENTS} replacements per product`)
     .default([]),
   /** BT sizes only */
   glass: z.string().trim().nullable().optional(),
@@ -90,6 +106,7 @@ type BuiltItem = Omit<OrderItem, "id" | "sent" | "delivered" | "deliveredAt" | "
  * Machines: products picked from a saved model must match it (and keep its code).
  */
 async function buildItems(input: OrderInput, before: (OrderItem | null)[]): Promise<BuiltItem[]> {
+  await checkPhotos(input.items.flatMap((p) => (p.replacements ?? []).map((r) => r.photoId ?? "").filter(Boolean)));
   if (STONE_ORDERS) return stoneItems((input as StoneOrderInput).items, before);
   const m = input as MachineOrderInput;
   const codes = await Promise.all(m.items.map((p, i) => (p.modelId ? checkAgainstModel(i, p, p.modelId) : Promise.resolve(null))));
@@ -143,6 +160,8 @@ export async function createOrder(input: OrderInput, by: Actor | null, ipHash: s
     const recent = await c.countDocuments({ ipHash, createdAt: { $gt: new Date(Date.now() - 10 * 60_000) } });
     if (recent >= 5) throw new ApiError(429, "Too many orders from this connection. Please wait a few minutes and try again.");
   }
+  // Replacements (with their photos) are entered by staff only, never on the public link.
+  if (!by) for (const p of input.items) p.replacements = [];
   const now = new Date();
   const items: OrderItem[] = (await buildItems(input, [])).map((p) => ({ id: randomBytes(4).toString("hex"), ...p, delivered: false, deliveredAt: null }));
   // Admin / CEO orders are approved by whoever entered them; Supervisor and vendor-link orders wait for approval.
@@ -312,6 +331,8 @@ export async function updateOrder(orderId: string, input: OrderInput, itemIds: (
       if ((a === "" ? null : a) !== (b === "" ? null : b)) changes[`product ${i + 1} ${k}`] = { from: a, to: b };
     }
     if (sparesText(old.spares) !== sparesText(it.spares)) changes[`product ${i + 1} spares`] = { from: sparesText(old.spares) || null, to: sparesText(it.spares) || null };
+    if (replacementsText(old.replacements) !== replacementsText(it.replacements) || photoIdsOf([old]).join() !== photoIdsOf([it]).join())
+      changes[`product ${i + 1} replacements`] = { from: replacementsText(old.replacements) || null, to: replacementsText(it.replacements) || null };
     if (o.items.indexOf(old) !== i) changes[`product ${o.items.indexOf(old) + 1} moved`] = { from: o.items.indexOf(old) + 1, to: i + 1 };
   });
   o.items.filter((x) => !items.some((it) => it.id === x.id)).forEach((x) => (changes[`product ${o.items.indexOf(x) + 1} removed`] = { from: label(x), to: null }));
@@ -321,6 +342,7 @@ export async function updateOrder(orderId: string, input: OrderInput, itemIds: (
   const r = await c.updateOne({ _id: o._id, updatedAt: o.updatedAt }, { $set: set });
   if (!r.matchedCount) throw new ApiError(409, CHANGED);
   await logChange(actor, { action: "order.update", entity: "order", entityId: o.orderNo, changes });
+  await dropUnusedPhotos(photoIdsOf(o.items).filter((x) => !photoIdsOf(items).includes(x)));
   return { ...o, ...set };
 }
 
@@ -369,6 +391,7 @@ export async function deleteOrder(orderId: string, actor: Actor) {
   if (!o) throw notFound("Order");
   if (o.items.some((i) => itemSent(i))) throw new ApiError(409, "Goods of this order were already sent. Undo its dispatches first, so the stock comes back.");
   await c.deleteOne({ _id: o._id });
+  await dropUnusedPhotos(photoIdsOf(o.items));
   await logChange(actor, {
     action: "order.delete",
     entity: "order",

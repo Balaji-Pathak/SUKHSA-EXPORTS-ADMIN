@@ -138,8 +138,17 @@ export interface Spare {
   /** Machine size it is for (a Size option, e.g. "16JT"), or "" / missing when it doesn't matter */
   size?: string;
   qty: number;
+  /** Stone orders (Sarvottam, part "stone"): the inventory product (or "<jaam>+<runner>" pair), and the same Brand, Color and Packing as an order line */
+  productId?: string | null;
+  brand?: string;
+  color?: string;
+  packing?: string;
 }
 export const SPARE_OTHER = "other";
+/** A stone order's replacement (Sarvottam): value is the stone product's name, productId the product (or "<jaam>+<runner>" pair) */
+export const SPARE_STONE = "stone";
+/** "30 BT Jaam, Red · Sarvottam · Blue · Loose" */
+const stoneSpareLabel = (s: Spare) => [s.value, s.brand, s.color, s.packing].filter(Boolean).join(" · ");
 const realOptions = (k: ChoiceKey) => fieldOf(k).options.filter((o) => o !== NA && o !== "NONE");
 export const SPARE_PARTS: { key: string; label: string; options: string[] }[] = [
   ...(["plate", "angle", "khuta", "pulley", "stone", "belt", "shaft", "handi", "hoper"] as ChoiceKey[]).map((k) => ({ key: k, label: fieldOf(k).label, options: realOptions(k) })),
@@ -147,10 +156,24 @@ export const SPARE_PARTS: { key: string; label: string; options: string[] }[] = 
   { key: "tapa", label: "Tapa", options: ["Light Color", "Light without color", "Heavy Color", "Heavy without color", "SS with Chamak", "SS original"] },
 ];
 export const SPARE_SIZES = () => fieldOf("size").options;
-export const spareLabel = (s: Spare) => `${s.part === SPARE_OTHER ? s.value : `${SPARE_PARTS.find((p) => p.key === s.part)?.label ?? s.part} ${s.value}`}${s.size ? ` (${s.size})` : ""}`;
+export const spareLabel = (s: Spare): string => s.part === SPARE_STONE ? stoneSpareLabel(s) : `${s.part === SPARE_OTHER ? s.value : `${SPARE_PARTS.find((p) => p.key === s.part)?.label ?? s.part} ${s.value}`}${s.size ? ` (${s.size})` : ""}`;
 /** "Pulley 10" 2 B × 2, Shaft 40MM × 1" */
 export const sparesText = (list?: Spare[] | null) => (list ?? []).map((s) => `${spareLabel(s)} × ${s.qty}`).join(", ");
 export const MAX_SPARES = 30;
+
+/**
+ * Replacements: parts sent to replace faulty ones the customer has (same fields as a spare), with an optional reason
+ * and an optional photo of the faulty part (an id in order_photos).
+ */
+export interface Replacement extends Spare {
+  reason?: string;
+  photoId?: string | null;
+}
+export const MAX_REPLACEMENTS = 30;
+export const REASON_MAX = 300;
+/** "Shaft 1" (14JT) × 1 (bent shaft) [photo]" */
+export const replacementsText = (list?: Replacement[] | null) =>
+  (list ?? []).map((r) => `${spareLabel(r)} × ${r.qty}${r.reason ? ` (${r.reason})` : ""}${r.photoId ? " [photo]" : ""}`).join(", ");
 
 export const QTY_MAX = 100000;
 /** Plenty for one order (the Google Form stopped at 5). */
@@ -172,6 +195,8 @@ export type ProductInput = Record<ChoiceKey, string> & {
   note: string;
   /** Loose parts wanted with this product */
   spares?: Spare[];
+  /** Parts sent to replace faulty ones */
+  replacements?: Replacement[];
   /** Stone orders (Sarvottam): the product's name, its type and the packing */
   productName?: string | null;
   pairProductId?: string | null;
@@ -204,6 +229,8 @@ export function orderDescription(o: { address: string; email?: string | null; it
         `Packing: ${p.packing ?? ""}`,
         p.pairProductId ? `Qty: ${p.quantity} pairs (${p.quantity} Jaam + ${p.quantity} Runner)` : `Qty: ${p.quantity}`,
         `Delivery Date: ${ddmmyyyy(p.expectedDelivery)}`,
+        ...(p.spares?.length ? [`Spares: ${sparesText(p.spares)}`] : []),
+        ...(p.replacements?.length ? [`Replacements: ${replacementsText(p.replacements)}`] : []),
         `Special note: ${p.note || "No note"}`,
       );
       return;
@@ -230,6 +257,7 @@ export function orderDescription(o: { address: string; email?: string | null; it
       `Delivery Date: ${ddmmyyyy(p.expectedDelivery)}`,
       ...(p.specialRequirements ? [`Special requirements: ${p.specialRequirements}`] : []),
       ...(p.spares?.length ? [`Spares: ${sparesText(p.spares)}`] : []),
+      ...(p.replacements?.length ? [`Replacements: ${replacementsText(p.replacements)}`] : []),
       `Note: ${p.note || "No note"}`,
     );
   });

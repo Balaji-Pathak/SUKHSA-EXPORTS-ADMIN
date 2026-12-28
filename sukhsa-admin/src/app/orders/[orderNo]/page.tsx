@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { ArrowLeft, BadgeCheck, CalendarDays, Cog, Hash, Mail, MapPin, Package, Pencil, StickyNote, Truck, UserRound, Wrench } from "lucide-react";
+import { ArrowLeft, BadgeCheck, CalendarDays, Cog, Hash, Mail, MapPin, Package, Pencil, RefreshCw, StickyNote, Truck, UserRound, Wrench } from "lucide-react";
 import { auth } from "@/auth";
 import { getOrder, orderView } from "@/lib/services/orders";
 import { personLabel, preparedLabel, waitingApproval } from "@/lib/orders/approval";
@@ -211,6 +211,32 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
                       </span>
                     ))}
                   </div>
+                </div>
+              </div>
+            )}
+            {!!it.replacements?.length && (
+              <div className="flex items-start gap-2 border-t border-line bg-amber-50/60 px-5 py-3 text-sm dark:bg-amber-500/10">
+                <RefreshCw className="mt-0.5 size-4 shrink-0 text-amber-600" />
+                <div className="min-w-0 flex-1">
+                  <b className="text-ink">Replacements</b> <span className="text-ink-faint">· parts sent to replace faulty ones</span>
+                  <ul className="mt-2 space-y-2">
+                    {it.replacements.map((r, j) => (
+                      <li key={j} className="flex items-start gap-3 rounded-xl border border-line bg-surface px-3 py-2">
+                        {r.photoId ? (
+                          <a href={`/api/v1/order-photos/${r.photoId}`} target="_blank" rel="noreferrer" className="shrink-0" title="Open the photo">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={`/api/v1/order-photos/${r.photoId}`} alt={`Photo: ${spareLabel(r)}`} className="size-14 rounded-lg border border-line object-cover" loading="lazy" />
+                          </a>
+                        ) : null}
+                        <div className="min-w-0">
+                          <div className="font-semibold text-ink">
+                            {spareLabel(r)} <span className="text-ink-soft">× {r.qty}</span>
+                          </div>
+                          <div className={`text-xs ${r.reason ? "text-ink-soft" : "text-ink-faint"}`}>{r.reason ? <>Reason: {r.reason}</> : "No reason given"}</div>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               </div>
             )}

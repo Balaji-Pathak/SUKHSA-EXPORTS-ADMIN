@@ -5,10 +5,11 @@ import { useRouter } from "next/navigation";
 import { CheckCircle2, Copy, Gem, PackagePlus, Plus, Save, Send, Trash2 } from "lucide-react";
 import { btn, field } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
-import { MAX_PRODUCTS, QTY_MAX, ddmmyyyy } from "@/lib/orders/fields";
+import { MAX_PRODUCTS, QTY_MAX, ddmmyyyy, type Replacement, type Spare } from "@/lib/orders/fields";
 import { STONE_BRANDS, STONE_COLORS, STONE_PACKING, pairId, stoneParts, type StoneOption } from "@/lib/orders/stone";
 import { todayIST } from "@/lib/dates";
 import { cameFromApp } from "@/lib/client/nav-history";
+import { StonePartsPicker } from "./StonePartsPicker";
 import { CommonDelivery, SharedDateNote, checkSharedDate, itemDateError, sharedDate, withDate } from "./CommonDelivery";
 
 /** A saved stone order, as the edit form receives it. */
@@ -29,6 +30,8 @@ export interface StoneOrderToEdit {
     packing?: string | null;
     expectedDelivery: string;
     note: string;
+    spares?: Spare[] | null;
+    replacements?: Replacement[] | null;
     delivered: boolean;
   }[];
 }
@@ -45,6 +48,10 @@ type Draft = {
   packing: string;
   expectedDelivery: string;
   note: string;
+  /** Loose stones wanted with this line */
+  spares: Spare[];
+  /** Stones sent to replace faulty ones (staff only) */
+  replacements: Replacement[];
   /** Editing: the saved line's id and delivery date, delivered or not */
   itemId?: string;
   savedDate?: string;
@@ -53,7 +60,7 @@ type Draft = {
 type Errors = Record<string, string>;
 
 let nextKey = 1;
-const emptyLine = (key = nextKey++): Draft => ({ key, type: "", size: "", productId: "", quantity: "", brand: "", color: "", packing: "", expectedDelivery: "", note: "" });
+const emptyLine = (key = nextKey++): Draft => ({ key, type: "", size: "", productId: "", quantity: "", brand: "", color: "", packing: "", expectedDelivery: "", note: "", spares: [], replacements: [] });
 const contentOf = (address: string, email: string, items: Draft[]) =>
   JSON.stringify([address.trim(), email.trim(), items.map(({ key: _k, savedDate: _d, delivered: _v, ...p }) => p)]);
 
@@ -165,6 +172,8 @@ export function StoneOrderForm({ mode, catalog, edit }: { mode: "public" | "pane
             packing: it.packing ?? "",
             expectedDelivery: it.expectedDelivery,
             note: it.note ?? "",
+            spares: it.spares ?? [],
+            replacements: it.replacements ?? [],
             itemId: it.id,
             savedDate: it.expectedDelivery,
             delivered: it.delivered,
@@ -277,7 +286,7 @@ export function StoneOrderForm({ mode, catalog, edit }: { mode: "public" | "pane
   };
   const remove = async (i: number) => {
     const p = items[i]!;
-    const filled = p.type || p.quantity || p.brand || p.color || p.packing || p.expectedDelivery || p.note;
+    const filled = p.type || p.quantity || p.brand || p.color || p.packing || p.expectedDelivery || p.note || p.spares.length || p.replacements.length;
     if (filled && !(await confirmDialog({ title: `Remove product ${i + 1}?`, message: "What you entered for this product will be cleared.", tone: "danger", confirmLabel: "Remove" }))) return;
     setItems((all) => all.filter((_, j) => j !== i));
     setErrors({});
@@ -316,6 +325,8 @@ export function StoneOrderForm({ mode, catalog, edit }: { mode: "public" | "pane
           packing: p.packing,
           expectedDelivery: p.expectedDelivery,
           note: p.note.trim(),
+          spares: p.spares.map((r) => ({ productId: r.productId, brand: r.brand, color: r.color, packing: r.packing, qty: r.qty })),
+          replacements: p.replacements.map((r) => ({ productId: r.productId, brand: r.brand, color: r.color, packing: r.packing, qty: r.qty, reason: r.reason ?? "", photoId: r.photoId ?? null })),
         })),
       };
       const res = await fetch(edit ? `/api/v1/orders/${edit.id}` : mode === "public" ? "/api/public/orders" : "/api/v1/orders", { method: edit ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -470,6 +481,13 @@ export function StoneOrderForm({ mode, catalog, edit }: { mode: "public" | "pane
                   {p.expectedDelivery && !err(k("expectedDelivery")) && <span className={field.hint}>{ddmmyyyy(p.expectedDelivery)}</span>}
                   <Err msg={err(k("expectedDelivery"))} />
                 </label>}
+              </div>
+              {/* Spares: loose stones with this line. Replacements (with photos) are for staff; the public order link doesn't show them. */}
+              <div className="space-y-4 border-t border-line pt-4">
+                <StonePartsPicker kind="spares" value={p.spares} onChange={(v) => update(i, { spares: v }, [])} title={`Spares for product ${i + 1}${chosen ? ` · ${chosen.name}` : ""}`} catalog={options} line={{ productId: p.productId, brand: p.brand, color: p.color, packing: p.packing }} />
+                {mode === "panel" && (
+                  <StonePartsPicker kind="replacements" value={p.replacements} onChange={(v) => update(i, { replacements: v }, [])} title={`Replacements for product ${i + 1}${chosen ? ` · ${chosen.name}` : ""}`} catalog={options} line={{ productId: p.productId, brand: p.brand, color: p.color, packing: p.packing }} />
+                )}
               </div>
             </div>
           </section>

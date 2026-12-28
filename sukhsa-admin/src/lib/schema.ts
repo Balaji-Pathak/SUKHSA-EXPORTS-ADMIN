@@ -20,6 +20,8 @@ export const COLLECTIONS = {
   productModels: "product_models",
   /** Product Master: order-form choices added on top of the built-in lists */
   orderOptions: "order_options",
+  /** Photos of faulty parts on order replacements (small JPEGs, shrunk in the browser) */
+  orderPhotos: "order_photos",
   thekaOperations: "theka_operations",
   thekaEntries: "theka_entries",
   teaExpenses: "tea_expenses",
@@ -219,6 +221,8 @@ export interface OrderItem {
   note: string;
   /** Loose parts wanted with this product (see SPARE_PARTS in orders/fields.ts) */
   spares?: import("@/lib/orders/fields").Spare[];
+  /** Parts sent to replace faulty ones, with an optional reason and photo (see Replacement in orders/fields.ts) */
+  replacements?: import("@/lib/orders/fields").Replacement[];
   /** Stone orders (Sarvottam, see orders/stone.ts): the inventory product, its name and category at the time of ordering, and the packing */
   productId?: string | null;
   /** A Jaam + Runner pair: the Runner stone (productId is the Jaam one). Each piece ordered = one of each. */
@@ -231,6 +235,16 @@ export interface OrderItem {
   delivered: boolean;
   deliveredAt: Date | null;
   deliveredBy?: string | null;
+}
+/** A photo on an order's replacement line (the faulty part). Kept small: shrunk in the browser before upload. */
+export interface OrderPhoto {
+  _id: import("mongodb").ObjectId;
+  data: import("mongodb").Binary;
+  /** image/jpeg, image/png or image/webp */
+  type: string;
+  size: number;
+  createdBy: { id: string; email: string };
+  createdAt: Date;
 }
 /** One send against an order: the vehicle, and how many of each product went. */
 export interface OrderDispatch {

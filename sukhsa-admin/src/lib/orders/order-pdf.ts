@@ -13,7 +13,7 @@
  */
 import { jsPDF } from "jspdf";
 import { autoTable, type RowInput } from "jspdf-autotable";
-import { SPARE_OTHER, SPARE_PARTS, ddmmyyyy, variantLabel, type Spare } from "./fields";
+import { SPARE_OTHER, SPARE_PARTS, SPARE_STONE, ddmmyyyy, variantLabel, type Replacement, type Spare } from "./fields";
 import { todayIST } from "@/lib/dates";
 import { personLabel, preparedLabel } from "./approval";
 
@@ -38,6 +38,7 @@ export interface PdfOrderItem {
   expectedDelivery: string;
   note: string;
   spares?: Spare[] | null;
+  replacements?: Replacement[] | null;
   /** Stone orders (Sarvottam) */
   productName?: string | null;
   pairProductId?: string | null;
@@ -207,6 +208,8 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
 
   // ---- 4. Spares: loose parts wanted with the products, one row each, right under the products (only when the order has any)
   const spares = o.items.flatMap((it) => it.spares ?? []);
+  // Stone orders (Sarvottam) list each spare / replacement stone with its brand, color and packing
+  const stoneParts = o.items.some((it) => it.productName);
   if (spares.length) {
     let sy = lastY() + 10;
     if (sy + 30 > H - 18) {
@@ -222,19 +225,68 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
       headStyles: { fillColor: AMBER, textColor: [255, 255, 255], fontStyle: "bold" },
       footStyles: { fillColor: AMBER_SOFT, textColor: INK, fontStyle: "bold" },
       alternateRowStyles: { fillColor: ROW },
-      columnStyles: { 0: { cellWidth: 9, halign: "center" }, 1: { cellWidth: 40 }, 3: { cellWidth: 35 }, 4: { halign: "right", cellWidth: 22, fontStyle: "bold" } },
-      head: [["#", "Part", "Option", "For size", { content: "Qty", styles: { halign: "right" } }]],
-      body: spares.map((s, i) => [
-        String(i + 1),
-        s.part === SPARE_OTHER ? "Other" : (SPARE_PARTS.find((p) => p.key === s.part)?.label ?? s.part),
-        { content: t(s.value), styles: { fontStyle: "bold" } },
-        s.size || "Any",
-        s.qty.toLocaleString("en-IN"),
-      ]),
-      foot: [[{ content: "Total", colSpan: 4 }, { content: spareQty.toLocaleString("en-IN"), styles: { halign: "right" } }]],
+      ...(stoneParts
+        ? {
+            // Stone orders (Sarvottam): the stone with its brand, color and packing
+            columnStyles: { 0: { cellWidth: 9, halign: "center" }, 2: { cellWidth: 28 }, 3: { cellWidth: 24 }, 4: { cellWidth: 22 }, 5: { halign: "right", cellWidth: 18, fontStyle: "bold" } },
+            head: [["#", "Stone", "Brand", "Color", "Packing", { content: "Qty", styles: { halign: "right" } }]],
+            body: spares.map((s, i) => [String(i + 1), { content: t(s.value), styles: { fontStyle: "bold" } }, t(s.brand ?? ""), t(s.color ?? ""), t(s.packing ?? ""), s.qty.toLocaleString("en-IN")]),
+            foot: [[{ content: "Total", colSpan: 5 }, { content: spareQty.toLocaleString("en-IN"), styles: { halign: "right" } }]],
+          }
+        : {
+            columnStyles: { 0: { cellWidth: 9, halign: "center" }, 1: { cellWidth: 40 }, 3: { cellWidth: 35 }, 4: { halign: "right", cellWidth: 22, fontStyle: "bold" } },
+            head: [["#", "Part", "Option", "For size", { content: "Qty", styles: { halign: "right" } }]],
+            body: spares.map((s, i) => [
+              String(i + 1),
+              s.part === SPARE_OTHER ? "Other" : (SPARE_PARTS.find((p) => p.key === s.part)?.label ?? s.part),
+              { content: t(s.value), styles: { fontStyle: "bold" } },
+              s.size || "Any",
+              s.qty.toLocaleString("en-IN"),
+            ]),
+            foot: [[{ content: "Total", colSpan: 4 }, { content: spareQty.toLocaleString("en-IN"), styles: { halign: "right" } }]],
+          }),
     });
   }
 
+  // ---- 4b. Replacements: parts sent to replace faulty ones, with the reason (photos stay in the app; "Yes" shows there is one)
+  const reps = o.items.flatMap((it) => it.replacements ?? []);
+  if (reps.length) {
+    let ry = lastY() + 10;
+    if (ry + 30 > H - 18) {
+      doc.addPage();
+      ry = 22;
+    }
+    const repQty = reps.reduce((a, s) => a + s.qty, 0);
+    autoTable(doc, {
+      startY: heading("Replacements (parts sent to replace faulty ones)", ry),
+      margin: { left: ML, right: MR, top: 16, bottom: 18 },
+      theme: "grid",
+      styles: { font: "helvetica", fontSize: 9, textColor: INK, lineColor: LINE, lineWidth: 0.25, cellPadding: 2, valign: "middle", overflow: "linebreak" },
+      headStyles: { fillColor: AMBER, textColor: [255, 255, 255], fontStyle: "bold" },
+      footStyles: { fillColor: AMBER_SOFT, textColor: INK, fontStyle: "bold" },
+      alternateRowStyles: { fillColor: ROW },
+      columnStyles: { 0: { cellWidth: 9, halign: "center" }, 1: { cellWidth: stoneParts ? 46 : 24 }, 2: { cellWidth: stoneParts ? 34 : 30 }, 3: { cellWidth: 18 }, 4: { halign: "right", cellWidth: 14, fontStyle: "bold" }, 6: { cellWidth: 14, halign: "center" } },
+      head: [
+        stoneParts
+          ? ["#", "Stone", { content: "Brand, Color, Packing", colSpan: 2 }, { content: "Qty", styles: { halign: "right" } }, "Reason", "Photo"]
+          : ["#", "Part", "Option", "For size", { content: "Qty", styles: { halign: "right" } }, "Reason", "Photo"],
+      ],
+      body: reps.map((r, i) =>
+        r.part === SPARE_STONE
+          ? [String(i + 1), { content: t(r.value), styles: { fontStyle: "bold" } }, { content: t([r.brand, r.color, r.packing].filter(Boolean).join(", ")), colSpan: 2 }, r.qty.toLocaleString("en-IN"), r.reason ? t(r.reason) : "-", r.photoId ? "Yes" : "-"]
+          : [
+              String(i + 1),
+              r.part === SPARE_OTHER ? "Other" : (SPARE_PARTS.find((p) => p.key === r.part)?.label ?? r.part),
+              { content: t(r.value), styles: { fontStyle: "bold" } },
+              r.size || "Any",
+              r.qty.toLocaleString("en-IN"),
+              r.reason ? t(r.reason) : "-",
+              r.photoId ? "Yes" : "-",
+            ],
+      ),
+      foot: [[{ content: "Total", colSpan: 4 }, { content: repQty.toLocaleString("en-IN"), styles: { halign: "right" } }, { content: "", colSpan: 2 }]],
+    });
+  }
 
   // ---- 5. Product specifications: one block per product (moved to the next page whole when it doesn't fit)
   let y = lastY() + 10;
@@ -292,6 +344,13 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
       rows.push([
         { content: "Spares", styles: { textColor: AMBER, fontStyle: "bold", fillColor: AMBER_SOFT } },
         { content: `${it.spares.length} spare${it.spares.length === 1 ? "" : "s"} · ${n.toLocaleString("en-IN")} pcs  -  see the Spares table above`, colSpan: 5, styles: { fontStyle: "bold", fillColor: AMBER_SOFT } },
+      ]);
+    }
+    if (it.replacements?.length) {
+      const n = it.replacements.reduce((s, x) => s + x.qty, 0);
+      rows.push([
+        { content: "Replacements", styles: { textColor: AMBER, fontStyle: "bold", fontSize: 7.5, cellPadding: 1.5, fillColor: AMBER_SOFT } },
+        { content: `${it.replacements.length} replacement${it.replacements.length === 1 ? "" : "s"} · ${n.toLocaleString("en-IN")} pcs  -  see the Replacements table above`, colSpan: 5, styles: { fontStyle: "bold", fillColor: AMBER_SOFT } },
       ]);
     }
     // A filled note is highlighted like special requirements; an empty one stays light.

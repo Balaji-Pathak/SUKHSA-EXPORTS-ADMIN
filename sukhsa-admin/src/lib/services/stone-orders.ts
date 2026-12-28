@@ -5,7 +5,7 @@ import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type OrderItem, type Product, type ProductCategory } from "@/lib/schema";
 import { ApiError } from "@/lib/api/errors";
 import { DATE_RE } from "@/lib/dates";
-import { MAX_PRODUCTS, QTY_MAX } from "@/lib/orders/fields";
+import { MAX_PRODUCTS, MAX_REPLACEMENTS, MAX_SPARES, QTY_MAX, REASON_MAX, SPARE_STONE, type Replacement, type Spare } from "@/lib/orders/fields";
 import { NOT_STONE_CATEGORIES, STONE_COLORS, STONE_PACKING, pairId, pairName, pairOptions, stoneParts, stoneSizeLabel, type StoneOption } from "@/lib/orders/stone";
 
 /**
@@ -41,6 +41,15 @@ const idOfType = (cats: ProductCategory[], type: string) => String(cats.find((c)
 const choice = (label: string, options: string[]) =>
   z.string({ message: `Choose ${label.toLowerCase()}` }).trim().min(1, `Choose ${label.toLowerCase()}`).refine((v) => options.includes(v), `Choose one of the listed ${label.toLowerCase()} options`);
 
+/** A spare or replacement stone: which stone, its brand, color and packing (as on an order line), and how many. */
+const stonePartShape = {
+  productId: z.string({ message: "Choose the stone" }).trim().min(1, "Choose the stone").max(60),
+  brand: z.string({ message: "Choose the brand" }).trim().min(1, "Choose the brand").max(80, "Brand is too long"),
+  color: choice("Color", STONE_COLORS),
+  packing: choice("Packing", STONE_PACKING),
+  qty: z.coerce.number({ message: "Enter the quantity" }).int("Quantity must be a whole number").min(1, "Quantity must be at least 1").max(QTY_MAX, `Quantity can be at most ${QTY_MAX}`),
+};
+
 /** One order line as sent by the form. The product's name, type, size and variant are read from the inventory, never taken from the form. */
 export const stoneProductInput = z.object({
   productId: z.string({ message: "Choose the product" }).trim().min(1, "Choose the product").max(60),
@@ -55,6 +64,19 @@ export const stoneProductInput = z.object({
   packing: choice("Packing", STONE_PACKING),
   expectedDelivery: z.string().regex(DATE_RE, "Choose the expected delivery date"),
   note: z.string().trim().max(500, "Special note is too long").default(""),
+  /** Loose stones wanted with this line: the same choices as an order line (stone, brand, color, packing) and a quantity */
+  spares: z.array(z.object(stonePartShape)).max(MAX_SPARES, `At most ${MAX_SPARES} spares per product`).default([]),
+  /** Stones sent to replace faulty ones (staff only): the same as a spare, plus an optional reason and photo */
+  replacements: z
+    .array(
+      z.object({
+        ...stonePartShape,
+        reason: z.string().trim().max(REASON_MAX, `Reason can be at most ${REASON_MAX} characters`).default(""),
+        photoId: z.string().regex(/^[0-9a-f]{24}$/, "The photo is missing. Please add it again.").nullable().default(null),
+      }),
+    )
+    .max(MAX_REPLACEMENTS, `At most ${MAX_REPLACEMENTS} replacements per product`)
+    .default([]),
 });
 
 export const stoneOrderInput = z.object({
@@ -87,6 +109,16 @@ export async function stoneItems(items: StoneOrderInput["items"], before: (Order
   return items.map((p, i) => {
     const s = catalog.get(p.productId);
     if (!s) throw new ApiError(400, `Product ${i + 1}: choose a stone from the list`, [{ field: `items.${i}.productId`, message: "Choose a stone from the list" }]);
+    // Spare and replacement stones: from the list, or (editing) one this line already had, even if it has since been switched off
+    const stoneOf = (kind: "spare" | "replacement", productId: string, j: number) => {
+      const stone = catalog.get(productId);
+      const kept = [...(before[i]?.spares ?? []), ...(before[i]?.replacements ?? [])].find((x) => x.productId === productId);
+      if (!stone && !kept) throw new ApiError(400, `Product ${i + 1}: ${kind} ${j + 1}: choose a stone from the list`, [{ field: `items.${i}.${kind === "spare" ? "spares" : "replacements"}.${j}.productId`, message: "Choose a stone from the list" }]);
+      return stone?.name ?? kept!.value;
+    };
+    const part = (r: { productId: string; brand: string; color: string; packing: string; qty: number }, name: string): Spare => ({ part: SPARE_STONE, value: name, size: "", qty: r.qty, productId: r.productId, brand: r.brand, color: r.color, packing: r.packing });
+    const spares = (p.spares ?? []).map((r, j) => part(r, stoneOf("spare", r.productId, j)));
+    const replacements: Replacement[] = (p.replacements ?? []).map((r, j) => ({ ...part(r, stoneOf("replacement", r.productId, j)), reason: r.reason, photoId: r.photoId ?? null }));
     return {
       productId: s.pair ? s.pair[0] : s.id,
       pairProductId: s.pair ? s.pair[1] : null,
@@ -113,7 +145,8 @@ export async function stoneItems(items: StoneOrderInput["items"], before: (Order
       glass: null,
       modelCode: null,
       specialRequirements: null,
-      spares: [],
+      spares,
+      replacements,
     } satisfies Omit<OrderItem, "id" | "delivered" | "deliveredAt" | "deliveredBy">;
   });
 }
