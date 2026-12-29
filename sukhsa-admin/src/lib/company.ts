@@ -37,6 +37,8 @@ export interface Company {
   productionCost?: boolean;
   /** PL / holiday days of permanent staff are paid one day of minimum wages: round(basic pay ÷ days without Sundays) (Sarvottam) */
   plHalfDay?: boolean;
+  /** ESI is not deducted from this month ("YYYY-MM") on; earlier months keep their ESI (Sarvottam) */
+  esiOffFrom?: string;
   /** Work Management: daily work per department (Welding, Colour, Fitting, Spares), employee, quantity and hours (Sukhsa) */
   workManagement?: boolean;
 }
@@ -65,6 +67,7 @@ export const COMPANIES: Record<CompanyId, Company> = {
     stoneOrders: true,
     productionCost: true,
     plHalfDay: true,
+    esiOffFrom: "2026-12",
   },
 };
 

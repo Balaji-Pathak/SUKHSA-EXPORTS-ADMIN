@@ -117,6 +117,8 @@ function buildPayroll(month: string, category: "permanent" | "temporary" | undef
   const frozenBasics = frozen ? (run.basics ?? null) : null;
   // PF / ESI days: the month's rule (4 h from Dec 2026, 5.5 h before), or the rule the month was frozen with (months frozen before it: any length).
   const pfEsiMin = frozen ? (run.pfEsiMinMinutes ?? 0) : pfEsiMinFor(month);
+  // ESI is off for this company from COMPANY.esiOffFrom on; earlier months keep it.
+  const esiOn = !(COMPANY.esiOffFrom && month >= COMPANY.esiOffFrom);
   const rows: PayrollRow[] = employees.map((e) => {
     const recs = byEmp.get(e._id) ?? [];
     const done = recs.filter((r) => r.calc).map((r) => r.calc!);
@@ -135,7 +137,7 @@ function buildPayroll(month: string, category: "permanent" | "temporary" | undef
     const payable = Math.round((m.payableAmount + plPay) * 100) / 100;
     // (a PL Sunday is paid but, like any Sunday, is not a PF / ESI day)
     const payDays = countPayDays(done, pfEsiMin) + plList.filter((d) => !counted.has(d) && !isSundayDate(d)).length;
-    const st = calculateStatutory(month, payDays, basic);
+    const st = calculateStatutory(month, payDays, basic, esiOn);
     const t = tea.get(`${e._id}|${month}`);
     const advance = advances.get(`${e._id}|${month}`) ?? 0;
     return {

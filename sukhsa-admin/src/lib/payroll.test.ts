@@ -277,3 +277,9 @@ test("PL pay: one day of minimum wages, rounded off; 0 without basic pay", () =>
   assert.equal(plDayRate("2026-11", 10000), 400);
   assert.equal(plDayRate("2026-12", 0), 0);
 });
+
+test("ESI can be switched off: ESI 0, PF and amount unchanged", () => {
+  const on = calculateStatutory("2026-12", 20, 10000);
+  const off = calculateStatutory("2026-12", 20, 10000, false);
+  assert.deepEqual([off.amount, off.pf, off.esi, off.netAmount], [on.amount, on.pf, 0, on.amount - on.pf]);
+});

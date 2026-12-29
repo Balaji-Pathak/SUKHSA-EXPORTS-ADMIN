@@ -257,12 +257,12 @@ export const countPayDays = (days: { isSunday?: boolean; netMinutes: number }[],
 /**
  * Statutory statement for one employee and month. Each value is rounded to the nearest rupee, like the
  * company statement: Amount = round(basic x days worked / days), ESI = round(Amount x 0.75%), PF = round(Amount x 12%).
- * Basic pay 0 -> everything 0.
+ * Basic pay 0 -> everything 0. withEsi = false -> ESI 0 (PF unchanged).
  */
-export function calculateStatutory(month: string, payDays: number, basicPay: number): Statutory {
+export function calculateStatutory(month: string, payDays: number, basicPay: number, withEsi = true): Statutory {
   const daysInMonth = daysExcludingSundays(month);
   const amount = basicPay > 0 ? Math.round((basicPay * payDays) / daysInMonth) : 0;
-  const esi = Math.round(amount * ESI_RATE);
+  const esi = withEsi ? Math.round(amount * ESI_RATE) : 0;
   const pf = Math.round(amount * PF_RATE);
   return { basicPay, payDays, daysInMonth, amount, esi, pf, netAmount: amount - esi - pf };
 }
