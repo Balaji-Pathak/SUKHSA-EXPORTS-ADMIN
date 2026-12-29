@@ -15,7 +15,7 @@ import { NetPayrollButtons, PayrollSheetButtons } from "@/components/admin/Month
 import { googleStatus } from "@/lib/services/google";
 import { netPayroll } from "@/lib/payroll-summary";
 import { monthSheets } from "@/lib/sheets/google-sync";
-import { COMPANY, pageTitle } from "@/lib/company";
+import { pageTitle } from "@/lib/company";
 
 export const metadata: Metadata = { title: pageTitle("Payroll", " Admin") };
 
@@ -72,7 +72,7 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
   });
 
   // PL / holiday pay (Sarvottam): one day of minimum wages per PL day
-  const showPl = !!COMPANY.plHalfDay;
+  const showPl = p.switches.pl;
   const href = (o: Partial<SP>) => `/admin/payroll?${new URLSearchParams(Object.entries({ month, category, worked: sp.worked, ...o }).filter(([, v]) => v) as [string, string][])}`;
   const tab = (label: string, c?: string) => {
     const on = (c ?? "") === (category ?? "");

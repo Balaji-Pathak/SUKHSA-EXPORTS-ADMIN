@@ -125,6 +125,7 @@ export const ACTION_LABEL: Record<string, string> = {
   "bom.part_update": "Edited a part of a BOM",
   "bom.part_remove": "Removed a part from a BOM",
   "bom.import": "Added BOMs from the BOM sheet",
+  "settings.update": "Changed Settings",
   "option.add": "Added a choice in Product Master",
   "option.remove": "Removed a choice from Product Master",
 };

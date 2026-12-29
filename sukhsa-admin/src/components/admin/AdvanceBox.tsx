@@ -30,6 +30,10 @@ interface Res {
   canGive: boolean;
   canChangeCut: boolean;
   pl: { enabled: boolean; dates: string[]; dayRate: number };
+  /** Fill attendance shows the Overtime (OT) hours field (Settings page) */
+  overtime?: boolean;
+  /** Permanent staff: Fill attendance shows the PF days */
+  permanent?: boolean;
 }
 
 const num = "w-24 rounded-lg border border-line bg-surface px-2 py-1 text-sm tabular-nums text-ink outline-none focus:border-brand";

@@ -11,11 +11,15 @@
  * Margins: 32 mm on the left (room for punching and ring binding), 8 mm on the right.
  * File name: "<address>_<order date DD-MM-YYYY>.pdf", e.g. "Ganganagar_03-12-2026.pdf".
  */
+import { fmtKg, kg, lineWeight } from "./stone";
 import { jsPDF } from "jspdf";
 import { autoTable, type RowInput } from "jspdf-autotable";
 import { SPARE_OTHER, SPARE_PARTS, SPARE_STONE, ddmmyyyy, variantLabel, type Replacement, type Spare } from "./fields";
 import { todayIST } from "@/lib/dates";
 import { personLabel, preparedLabel } from "./approval";
+
+/** "568.4" (kg, no unit: the column says kg) */
+const kgText = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 3 });
 
 export interface PdfOrderItem {
   size: string;
@@ -44,6 +48,8 @@ export interface PdfOrderItem {
   pairProductId?: string | null;
   stoneType?: string | null;
   packing?: string | null;
+  /** Stone orders: kg per piece (a pair: Jaam + Runner) */
+  weightEach?: number | null;
   delivered: boolean;
   deliveredAt: string | null;
 }
@@ -120,6 +126,10 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
   const today = todayIST();
   const qty = o.items.reduce((s, i) => s + i.quantity, 0);
   const delivered = o.items.filter((i) => i.delivered).length;
+  // Stone orders: weight per line (kg per piece × quantity) and for the order
+  const stones = o.items.some((i) => i.productName);
+  const wt = (it: PdfOrderItem) => lineWeight(it.weightEach, it.quantity);
+  const totalKg = kg(o.items.reduce((s, it) => s + (wt(it) ?? 0), 0));
   const lastY = () => (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY;
   doc.setProperties({ title: `${o.orderNo} · ${t(o.address)}`, subject: "Order sheet", author: company, creator: `${company} Admin Panel` });
 
@@ -168,7 +178,7 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
       [label("Name & Address"), { content: t(o.address), colSpan: 3 }],
       [label("Order no."), o.orderNo, label("Order date"), orderDate(o.createdAt).replace(/-/g, "/")],
       [label("Email"), t(o.email) || "Not given", label("Received via"), o.source === "form" ? "Vendor order form" : `Entered by ${t(preparedLabel(o))}`],
-      [label("Products"), String(o.items.length), label("Total quantity"), `${qty.toLocaleString("en-IN")} pcs`],
+      [label("Products"), String(o.items.length), label("Total quantity"), `${qty.toLocaleString("en-IN")} pcs${stones && totalKg > 0 ? ` · ${t(fmtKg(totalKg))}` : ""}`],
       [label("Next delivery"), o.nextDelivery ? ddmmyyyy(o.nextDelivery) : "-", label("Status"), status],
     ] as RowInput[],
     tableLineColor: LINE,
@@ -195,11 +205,11 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
     footStyles: { fillColor: BRAND_SOFT, textColor: INK, fontStyle: "bold" },
     alternateRowStyles: { fillColor: ROW },
     columnStyles: { 0: { cellWidth: 9, halign: "center" }, 3: { halign: "right" } },
-    head: [["#", o.items.some((i) => i.productName) ? "Product" : "Product / Model", "Size", "Qty", "Brand", "Color", "Delivery", "Status"]],
-    body: o.items.map((it, i) => [String(i + 1), t(modelName(it)), it.size, it.quantity.toLocaleString("en-IN"), t(it.brand), t(it.color), ddmmyyyy(it.expectedDelivery), statusOf(it, today)]),
-    foot: [[{ content: "Total", colSpan: 3 }, { content: qty.toLocaleString("en-IN"), styles: { halign: "right" } }, { content: `${o.items.length} product${o.items.length === 1 ? "" : "s"}`, colSpan: 4 }]],
+    head: [["#", stones ? "Product" : "Product / Model", "Size", "Qty", ...(stones ? [{ content: "Weight (kg)", styles: { halign: "right" as const } }] : []), "Brand", "Color", "Delivery", "Status"]],
+    body: o.items.map((it, i) => [String(i + 1), t(modelName(it)), it.size, it.quantity.toLocaleString("en-IN"), ...(stones ? [{ content: wt(it) ? kgText(wt(it)!) : "-", styles: { halign: "right" as const } }] : []), t(it.brand), t(it.color), ddmmyyyy(it.expectedDelivery), statusOf(it, today)]),
+    foot: [[{ content: "Total", colSpan: 3 }, { content: qty.toLocaleString("en-IN"), styles: { halign: "right" } }, ...(stones ? [{ content: totalKg > 0 ? kgText(totalKg) : "-", styles: { halign: "right" as const } }] : []), { content: `${o.items.length} product${o.items.length === 1 ? "" : "s"}`, colSpan: 4 }]],
     didParseCell: (d) => {
-      if (d.section !== "body" || d.column.index !== 7) return;
+      if (d.section !== "body" || d.column.index !== (stones ? 8 : 7)) return;
       const v = String(d.cell.raw);
       d.cell.styles.fontStyle = "bold";
       d.cell.styles.textColor = v === "Delivered" ? BRAND : v === "Overdue" ? RED : v === "Due today" ? AMBER : SOFT;
@@ -307,6 +317,8 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
           ["Color", it.color],
           ["Packing", it.packing ?? ""],
           ...(it.pairProductId ? ([["Pieces", `${it.quantity.toLocaleString("en-IN")} Jaam + ${it.quantity.toLocaleString("en-IN")} Runner`]] as [string, string][]) : []),
+          [`Weight per ${it.pairProductId ? "pair" : "piece"}`, it.weightEach ? fmtKg(it.weightEach) : "Not saved"],
+          ["Total weight", wt(it) ? fmtKg(wt(it)!) : "-"],
         ]
       : [
       ...(it.variant ? ([["Variant", variantLabel(it.variant)]] as [string, string][]) : []),

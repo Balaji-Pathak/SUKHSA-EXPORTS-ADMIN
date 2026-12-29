@@ -165,7 +165,7 @@ export async function gateAction(employeeId: string, action: GateAction, actor: 
 
   // out
   const outTime = nowHHMM();
-  const { calc, status } = compute(emp, open.date, open.inTime, outTime, pausedSeconds);
+  const { calc, status } = compute(emp, open.date, open.inTime, outTime, pausedSeconds, open.otMinutes ?? 0);
   await att.updateOne(
     { _id: open._id },
     { $set: { outTime, pausedSeconds, isPaused: false, pausedAtMs: null, calc, status, updatedAt: new Date(now) } },

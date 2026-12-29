@@ -17,7 +17,7 @@ import { APPROVER_ROLES, ROLE_LABEL, preparedLabel } from "@/lib/orders/approval
 const personOf = (a: Actor): OrderPerson => ({ id: a.id, name: a.name?.trim() || a.email, email: a.email, role: a.role });
 import { itemSent, productName } from "@/lib/orders/order-stats";
 import { STONE_ORDERS } from "@/lib/orders/stone";
-import { stoneItems, stoneOrderInput, type StoneOrderInput } from "./stone-orders";
+import { fillStoneWeights, stoneItems, stoneOrderInput, type StoneOrderInput } from "./stone-orders";
 
 /**
  * Orders from the vendor order form. One document per order; products are an array of items.
@@ -426,7 +426,8 @@ export async function listOrders(f: OrderFilter = {}) {
     const rx = new RegExp(f.q.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
     q.$or = [{ orderNo: rx }, { address: rx }, { email: rx }, { "items.brand": rx }, { "items.size": rx }, { "items.productName": rx }];
   }
-  return withLegacySignoff(await (await col()).find(q, { projection: { ipHash: 0 } }).sort({ createdAt: -1 }).limit(500).toArray());
+  const orders = await withLegacySignoff(await (await col()).find(q, { projection: { ipHash: 0 } }).sort({ createdAt: -1 }).limit(500).toArray());
+  return STONE_ORDERS ? fillStoneWeights(orders) : orders;
 }
 
 
@@ -441,7 +442,8 @@ export async function orderFigures() {
 export async function getOrder(orderNo: string) {
   const o = await (await col()).findOne({ orderNo: orderNo.toUpperCase() }, { projection: { ipHash: 0 } });
   if (!o) throw notFound("Order");
-  return (await withLegacySignoff([o]))[0]!;
+  const [one] = await withLegacySignoff([o]);
+  return STONE_ORDERS ? (await fillStoneWeights([one!]))[0]! : one!;
 }
 
 /** Plain JSON for the browser. */

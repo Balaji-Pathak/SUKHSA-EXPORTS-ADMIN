@@ -278,8 +278,25 @@ test("PL pay: one day of minimum wages, rounded off; 0 without basic pay", () =>
   assert.equal(plDayRate("2026-12", 0), 0);
 });
 
-test("ESI can be switched off: ESI 0, PF and amount unchanged", () => {
+test("PF / ESI can be switched off: that deduction 0, the amount unchanged", () => {
   const on = calculateStatutory("2026-12", 20, 10000);
-  const off = calculateStatutory("2026-12", 20, 10000, false);
+  const off = calculateStatutory("2026-12", 20, 10000, { pf: true, esi: false });
   assert.deepEqual([off.amount, off.pf, off.esi, off.netAmount], [on.amount, on.pf, 0, on.amount - on.pf]);
+  const noPf = calculateStatutory("2026-12", 20, 10000, { pf: false, esi: true });
+  assert.deepEqual([noPf.pf, noPf.esi], [0, on.esi]);
+});
+
+test("OT field: paid and in H, but never makes a day Present or a PF day", () => {
+  // 9:00-16:30 = 7 h net + 1 h OT -> not Present, 8 h paid, all 8 h in H, still a PF day (7 h from In / Out)
+  const short = calculateDay({ date: "2026-11-19", inTime: "09:00", outTime: "16:30", otMinutes: 60 });
+  assert.deepEqual([short.presentDays, short.netMinutes, short.hMinutes, short.otMinutes], [0, 480, 480, 60]);
+  assert.equal(countPayDays([short], pfEsiMinFor("2026-11")), 1);
+  // 8 h + 2 h OT -> Present, H = 2 h
+  const full = calculateDay({ date: "2026-11-17", inTime: "09:00", outTime: "17:30", otMinutes: 120 });
+  assert.deepEqual([full.presentDays, full.netMinutes, full.hMinutes, full.overtimeMinutes], [1, 600, 120, 120]);
+  // 3 h + 4 h OT: OT never counts toward the 5.5 h PF minimum
+  const tiny = calculateDay({ date: "2026-11-10", inTime: "09:00", outTime: "12:00", otMinutes: 240 });
+  assert.equal(countPayDays([tiny], pfEsiMinFor("2026-11")), 0);
+  // no OT -> same result as before (no otMinutes key)
+  assert.equal("otMinutes" in calculateDay({ date: "2026-11-02", inTime: "09:00", outTime: "17:30" }), false);
 });

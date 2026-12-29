@@ -1,4 +1,6 @@
 import "server-only";
+import { getSettings } from "./settings";
+import { DEFAULT_SETTINGS } from "@/lib/settings";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, type AttendanceRecord, type Employee, type MonthlyTheka, type PayrollRun } from "@/lib/schema";
 import { calculateMonth, dayPaidMinutes, dayPayable, minutesToHours, plDayRate } from "@/lib/payroll";
@@ -17,18 +19,21 @@ import { plDates } from "./pl";
 export async function employeeSheet(employeeId: string, month?: string) {
   const db = await getDb();
   // One round trip: the employee, their attendance and theka, and the frozen months' rates (one run per month, a small list).
-  const [emp, records, theka, runs, entryTotals, dayTheka, tea, advances, pl, advanceDue] = await Promise.all([
+  const [emp, records, theka, runs, entryTotals, dayTheka, tea, advances, pl, advanceDue, settings] = await Promise.all([
     db.collection<Employee>(COLLECTIONS.employees).findOne({ _id: employeeId }),
     db.collection<AttendanceRecord>(COLLECTIONS.attendance).find({ employeeId }, { projection: { source: 0, legacy: 0 } }).sort({ date: 1 }).toArray(),
     db.collection<MonthlyTheka>(COLLECTIONS.monthlyTheka).find({ employeeId }).toArray(),
-    db.collection<PayrollRun>(COLLECTIONS.payrollRuns).find({ status: { $in: ["submitted", "approved", "paid"] } }, { projection: { rates: 1, basics: 1 } }).toArray(),
+    db.collection<PayrollRun>(COLLECTIONS.payrollRuns).find({ status: { $in: ["submitted", "approved", "paid"] } }, { projection: { rates: 1, basics: 1, switches: 1 } }).toArray(),
     thekaTotals({ employeeId }),
     thekaByDay({ employeeId }),
     teaTotals({ employeeId }),
     advanceTotals({ employeeId }),
     plDates({ employeeId }),
     advanceDueByMonth(employeeId),
+    getSettings(),
   ]);
+  /** Show the OT column: the switch is on, or some day already has OT */
+  const showOt = settings.overtime || records.some((r) => (r.otMinutes ?? 0) > 0);
   if (!emp) throw notFound("Employee");
   const thekaBy = new Map(theka.map((t) => [t.month, t.thekaMinutes]));
 
@@ -46,7 +51,9 @@ export async function employeeSheet(employeeId: string, month?: string) {
   const frozenBasic = new Map(runs.map((r) => [r._id, r.basics ? (r.basics[employeeId] ?? 0) : undefined]));
   const basicFor = (m: string) => (emp.category === "permanent" ? (frozenBasic.get(m) ?? emp.basicPay ?? 0) : 0);
   /** PL / holiday dates of a month (Sarvottam, permanent staff); a PL day that is also Present is paid both. */
-  const plFor = (m: string) => (emp.category === "permanent" ? (pl.get(`${employeeId}|${m}`) ?? []) : []);
+  // Paid only while the PL switch is on (Settings page), or as the month was frozen.
+  const plOn = new Map(runs.map((r) => [r._id, r.switches?.pl ?? DEFAULT_SETTINGS.pl]));
+  const plFor = (m: string) => (emp.category === "permanent" && (plOn.get(m) ?? settings.pl) ? (pl.get(`${employeeId}|${m}`) ?? []) : []);
 
   const summarize = (m: string) => {
     const recs = byMonth.get(m) ?? [];
@@ -65,6 +72,8 @@ export async function employeeSheet(employeeId: string, month?: string) {
       presentDays: s.presentDays,
       workingHours: minutesToHours(s.workingMinutes),
       overtimeHours: minutesToHours(s.overtimeMinutes),
+      /** OT typed apart from In / Out (Fill attendance OT field) */
+      otHours: minutesToHours(recs.reduce((t, r) => t + (r.otMinutes ?? 0), 0)),
       grossNormalHours: minutesToHours(s.totalHMinutes),
       thekaHours: minutesToHours(s.thekaMinutes),
       normalHours: minutesToHours(s.normalHMinutes),
@@ -106,6 +115,8 @@ export async function employeeSheet(employeeId: string, month?: string) {
         outUsed: r.calc?.outUsed && r.calc.outUsed !== r.outTime ? r.calc.outUsed : null,
         pausedSeconds: r.pausedSeconds ?? 0,
         awayMinutes: Math.round((r.pausedSeconds ?? 0) / 60),
+        /** OT typed apart from In / Out (already inside workingHours and normalHours) */
+        otHours: minutesToHours(r.otMinutes ?? 0),
         workingHours: r.calc ? minutesToHours(r.calc.netMinutes) : null,
         present: r.calc?.presentDays ?? null,
         overtimeHours: r.calc ? minutesToHours(r.calc.overtimeMinutes ?? 0) : null,
@@ -131,6 +142,7 @@ export async function employeeSheet(employeeId: string, month?: string) {
     months,
     month: selected,
     summary,
+    showOt,
     days,
     /** Theka hours of this month entered for the whole month (not on a date) */
     undatedThekaHours,

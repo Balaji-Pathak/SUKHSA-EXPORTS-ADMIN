@@ -2,7 +2,7 @@ import "server-only";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, INDEXES, type Employee, type PlDay } from "@/lib/schema";
 import { ApiError, type Actor } from "@/lib/api/errors";
-import { COMPANY } from "@/lib/company";
+import { getSettings } from "./settings";
 import { plDayRate } from "@/lib/payroll";
 import { todayIST } from "@/lib/dates";
 import { logChange } from "./audit";
@@ -14,8 +14,6 @@ import { basicPayFor } from "./payroll";
  * A PL day may also be ticked Present (e.g. working on a holiday): both are paid, the PL day and the hours worked.
  * A PL day may be a Sunday too (e.g. Diwali on a Sunday); it is paid, but Sundays never count as PF / ESI days.
  */
-
-export const PL_ENABLED = !!COMPANY.plHalfDay;
 
 async function col() {
   return (await getDb()).collection<PlDay>(COLLECTIONS.plDays);
@@ -30,10 +28,9 @@ async function ensureIndexes(c: Awaited<ReturnType<typeof col>>) {
   await ready;
 }
 
-/** PL dates per employee and month ("<employeeId>|<YYYY-MM>" -> dates). Empty when the company has no PL pay. */
+/** PL dates per employee and month ("<employeeId>|<YYYY-MM>" -> dates). Whether they are paid is the PL switch (Settings page). */
 export async function plDates(f: { months?: string[]; employeeId?: string }) {
   const map = new Map<string, string[]>();
-  if (!PL_ENABLED) return map;
   const q: Record<string, unknown> = {};
   if (f.months) q.month = { $in: f.months };
   if (f.employeeId) q.employeeId = f.employeeId;
@@ -46,7 +43,7 @@ export async function plDates(f: { months?: string[]; employeeId?: string }) {
 
 /** Pay for one PL day of this employee in this month (₹0 when not permanent or no basic pay). */
 export async function plRateFor(emp: Pick<Employee, "_id" | "category">, month: string) {
-  if (!PL_ENABLED || emp.category !== "permanent") return 0;
+  if (emp.category !== "permanent") return 0;
   return plDayRate(month, await basicPayFor(month, emp._id));
 }
 
@@ -56,7 +53,7 @@ export async function plRateFor(emp: Pick<Employee, "_id" | "category">, month: 
  * Returns the cleaned, sorted list.
  */
 export async function checkPlDates(emp: Employee, month: string, dates: string[], _attendanceDates: Set<string>) {
-  if (!PL_ENABLED) throw new ApiError(400, "PL days are not used in this company");
+  if (!(await getSettings()).pl) throw new ApiError(400, "PL days are switched off on the Settings page");
   const list = [...new Set(dates)].sort();
   if (!list.length) return list;
   if (emp.category !== "permanent") throw new ApiError(400, "PL days are only for permanent staff");

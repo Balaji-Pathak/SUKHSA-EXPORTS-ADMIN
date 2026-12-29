@@ -7,7 +7,7 @@ import { CalendarPlus, Wand2 } from "lucide-react";
 import { Modal, FormError } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
 import { api } from "@/lib/client/api";
-import { calculateDay, calculateMonth, minutesToHours, TEA_RATE_PER_CUP, teaExpense } from "@/lib/payroll";
+import { calculateDay, calculateMonth, countPayDays, isSundayDate, minutesToHours, pfEsiMinFor, TEA_RATE_PER_CUP, teaExpense } from "@/lib/payroll";
 import { daysInMonth, fmtRupees, monthLabel, todayIST } from "@/lib/dates";
 import { confirmDialog } from "@/components/ui/dialogs";
 import { AdvanceBox } from "./AdvanceBox";
@@ -20,6 +20,8 @@ interface Row {
   inTime: string;
   outTime: string;
   away: number;
+  /** Overtime typed apart from In / Out, in minutes (OT field) */
+  ot: number;
   saved: boolean; // already has a record in the database
 }
 
@@ -54,7 +56,7 @@ function blankRows(month: string, inTime: string, outTime: string): Row[] {
     const d = i + 1;
     const date = `${month}-${String(d).padStart(2, "0")}`;
     const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-    return { date, dayName: DAY[wd], isSunday: wd === 0, present: false, inTime, outTime, away: 0, saved: false };
+    return { date, dayName: DAY[wd], isSunday: wd === 0, present: false, inTime, outTime, away: 0, ot: 0, saved: false };
   });
 }
 
@@ -86,6 +88,10 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
   /** PL / holiday days (Sarvottam, permanent staff): ticked days, the saved ones, and the pay for one day */
   const [pl, setPl] = useState<{ enabled: boolean; dayRate: number; saved: string[] }>({ enabled: false, dayRate: 0, saved: [] });
   const [plSet, setPlSet] = useState<Set<string>>(new Set());
+  /** Overtime (OT) hours field per day (Settings page) */
+  const [otOn, setOtOn] = useState(false);
+  /** Permanent staff: show the PF days */
+  const [permanent, setPermanent] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -102,7 +108,7 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
       setPlSet(new Set());
       try {
         const [{ attendance }, emp] = await Promise.all([
-          api<{ attendance: { date: string; inTime: string; outTime: string | null; pausedSeconds: number }[] }>(
+          api<{ attendance: { date: string; inTime: string; outTime: string | null; pausedSeconds: number; otMinutes?: number }[] }>(
             `/api/v1/attendance?month=${m}&employeeId=${encodeURIComponent(id)}`,
           ),
           api<EmployeeMonths>(
@@ -124,7 +130,7 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
           blankRows(m, defIn, defOut).map((r) => {
             const a = byDate.get(r.date);
             return a
-              ? { ...r, present: true, saved: true, inTime: a.inTime.padStart(5, "0"), outTime: (a.outTime ?? defOut).padStart(5, "0"), away: Math.round((a.pausedSeconds ?? 0) / 60) }
+              ? { ...r, present: true, saved: true, inTime: a.inTime.padStart(5, "0"), outTime: (a.outTime ?? defOut).padStart(5, "0"), away: Math.round((a.pausedSeconds ?? 0) / 60), ot: a.otMinutes ?? 0 }
               : r;
           }),
         );
@@ -168,7 +174,7 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
     for (const r of rows) {
       if (!r.present) continue;
       try {
-        per.set(r.date, calculateDay({ date: r.date, inTime: r.inTime, outTime: r.outTime, pausedSeconds: r.away * 60, breakMinutes: employee?.breakMinutes }));
+        per.set(r.date, calculateDay({ date: r.date, inTime: r.inTime, outTime: r.outTime, pausedSeconds: r.away * 60, breakMinutes: employee?.breakMinutes, otMinutes: r.ot }));
       } catch {
         per.set(r.date, null);
       }
@@ -177,8 +183,12 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
     const fromEntries = entriesByMonth[month];
     const thekaMin = fromEntries ? fromEntries.minutes : Math.round((Number(theka) || 0) * 60);
     const m = calculateMonth(month, ok, thekaMin, employee?.hourlyRate ?? 0, fromEntries?.amount ?? 0);
-    return { per, month: m, invalid: [...per.values()].filter((v) => v === null).length };
-  }, [rows, month, theka, entriesByMonth, employee?.breakMinutes, employee?.hourlyRate]);
+    // PF days: Mon–Sat days with the month's minimum from In / Out (OT not counted), plus Mon–Sat PL days that aren't one already
+    const min = pfEsiMinFor(month);
+    const pfDates = new Set([...per.entries()].filter(([, c]) => c && countPayDays([c], min) > 0).map(([d]) => d));
+    const pfDays = pfDates.size + (pl.enabled ? [...plSet].filter((d) => !pfDates.has(d) && !isSundayDate(d)).length : 0);
+    return { per, month: m, pfDays, invalid: [...per.values()].filter((v) => v === null).length };
+  }, [rows, month, theka, entriesByMonth, employee?.breakMinutes, employee?.hourlyRate, pl.enabled, plSet]);
   const monthEntries = entriesByMonth[month];
   const thekaChanged = !monthEntries && Math.round((Number(theka) || 0) * 60) !== (thekaByMonth[month] ?? 0);
   const teaNum = teaCups.trim() === "" ? 0 : Number(teaCups);
@@ -192,6 +202,9 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
   const thekaBad = theka !== "" && (!Number.isFinite(Number(theka)) || Number(theka) < 0 || Number(theka) > 744);
 
   const ticked = rows.filter((r) => r.present);
+  /** Saved OT stays visible (and editable) even if the OT field is switched off later */
+  const otUsed = rows.some((r) => r.ot > 0);
+  const otTotal = ticked.reduce((s, r) => s + r.ot, 0);
   const removing = rows.filter((r) => r.saved && !r.present);
 
   const save = async () => {
@@ -213,7 +226,7 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
           method: "PUT",
           body: {
             month,
-            days: ticked.map((r) => ({ date: r.date, inTime: r.inTime, outTime: r.outTime, pausedMinutes: r.away })),
+            days: ticked.map((r) => ({ date: r.date, inTime: r.inTime, outTime: r.outTime, pausedMinutes: r.away, otMinutes: r.ot })),
             removeDates: removing.map((r) => r.date),
             // Only when typed here; a month with Theka work entries keeps its Theka on the Theka work page.
             thekaHours: thekaChanged ? Number(theka) || 0 : undefined,
@@ -256,7 +269,7 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
         onClose={() => setOpen(false)}
         size="xl"
         title={employee && single ? `${label} · ${employee.name} (${employee.empCode})` : label}
-        subtitle="Enter or correct a whole month, and its Theka work. 8h+ Mon–Sat = 1 Present (P); overtime, short-day and Sunday hours make up Total Working Hours (H)."
+        subtitle={`Enter or correct a whole month, and its Theka work. 8h+ Mon–Sat (from In / Out) = 1 Present (P); overtime, short-day and Sunday hours make up Total Working Hours (H).${otOn ? " OT typed in the OT column is paid and goes into H, but never makes a day Present." : ""}`}
       >
         {/* Who, which month, defaults */}
         <div className="flex flex-wrap items-end gap-3 border-b border-line px-6 py-4">
@@ -305,7 +318,7 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
           ) : loading ? (
             <p className="px-6 py-12 text-center text-sm text-ink-soft">Loading {employee.name} · {monthLabel(month)}…</p>
           ) : (
-            <table className="w-full min-w-[900px] text-left text-sm">
+            <table className={`w-full ${otOn || otUsed ? "min-w-[1040px]" : "min-w-[900px]"} text-left text-sm`}>
               <thead className="sticky top-0 z-10 bg-surface">
                 <tr className="border-b border-line text-xs font-semibold uppercase tracking-wider text-ink-faint">
                   <th className="px-4 py-2.5">Date</th>
@@ -319,6 +332,11 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
                   <th className="px-2 py-2.5">In time</th>
                   <th className="px-2 py-2.5">Out time</th>
                   <th className="px-2 py-2.5">Away (m)</th>
+                  {(otOn || otUsed) && (
+                    <th className="px-2 py-2.5" title="Overtime apart from In / Out, as hours and minutes. Paid at the hourly rate and added to H, but it never makes the day Present (8h) or a PF day.">
+                      OT (h : m)
+                    </th>
+                  )}
                   <th className="px-2 py-2.5 text-right">Hours worked</th>
                   <th className="px-2 py-2.5 text-right">P</th>
                   <th className="px-4 py-2.5 text-right" title="Overtime + hours on short days and Sundays">Total working hrs (H)</th>
@@ -375,6 +393,11 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
                           aria-label={`Away minutes ${r.date}`}
                         />
                       </td>
+                      {(otOn || otUsed) && (
+                        <td className="px-2 py-1.5">
+                          <OtInput minutes={r.ot} disabled={!r.present} date={r.date} onChange={(ot) => update(r.date, { ot })} />
+                        </td>
+                      )}
                       <td className="whitespace-nowrap px-2 py-2 text-right font-semibold tabular-nums text-ink">
                         {/* A PL day can also be Present (working on a holiday): both are paid */}
                         {plSet.has(r.date) && <span className={`rounded bg-accent-soft px-1.5 py-0.5 text-xs font-semibold text-accent ${r.present ? "mr-1.5" : ""}`}>PL · {fmtRupees(pl.dayRate)}</span>}
@@ -407,6 +430,8 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
               onCut={setAdvanceCut}
               onLoad={(r) => {
                 setPl({ enabled: r.pl.enabled, dayRate: r.pl.dayRate, saved: r.pl.dates });
+                setOtOn(!!r.overtime);
+                setPermanent(!!r.permanent);
                 setPlSet(new Set(r.pl.dates));
               }}
             />
@@ -417,7 +442,13 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
         <div className="flex flex-col gap-3 border-t border-line px-6 py-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-ink-soft">
             <span>Present (P): <b className="tabular-nums text-brand">{m.presentDays}</b></span>
+            {permanent && (
+              <span title={`PF / ESI days: Mon–Sat days with ${pfEsiMinFor(month) / 60}h+ worked from In / Out (after break; OT not counted), plus Mon–Sat PL days`}>
+                PF days: <b className="tabular-nums text-ink">{calc.pfDays}</b>
+              </span>
+            )}
             <span>Working: <b className="tabular-nums text-ink">{minutesToHours(m.workingMinutes).toFixed(2)}h</b></span>
+            {(otOn || otUsed) && <span title="Overtime typed in the OT column (already inside Working and H)">OT: <b className="tabular-nums text-accent">{hm(otTotal)}</b></span>}
             <label className="flex items-center gap-1.5">
               Theka work:
               <input
@@ -442,7 +473,7 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
             </label>
             <span>Total working hrs (H): <b className="tabular-nums text-accent">{minutesToHours(m.normalHMinutes).toFixed(2)}h</b></span>
             {pl.enabled && plList.length > 0 && (
-              <span title="Half a day of minimum wages for each PL / holiday day">
+              <span title="One day of minimum wages for each PL / holiday day">
                 PL: <b className="tabular-nums text-accent">{plList.length} × {fmtRupees(pl.dayRate)} = {fmtRupees(plPay)}</b>
               </span>
             )}
@@ -486,5 +517,24 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
         )}
       </Modal>
     </>
+  );
+}
+
+/** "1:30" from 90 minutes */
+const hm = (min: number) => `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")}`;
+
+/** Overtime as hours + minutes (not From / To times). */
+function OtInput({ minutes, disabled, date, onChange }: { minutes: number; disabled: boolean; date: string; onChange: (min: number) => void }) {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  const cls = "w-14 rounded-lg border border-line bg-surface px-2 py-1.5 text-sm tabular-nums text-ink outline-none focus:border-brand disabled:opacity-40";
+  const num = (v: string, max: number) => Math.min(max, Math.max(0, Math.floor(Number(v) || 0)));
+  return (
+    <span className="flex items-center gap-1">
+      <input type="number" min={0} max={16} value={h || ""} placeholder="0" disabled={disabled} onChange={(e) => onChange(num(e.target.value, 16) * 60 + m)} className={cls} aria-label={`OT hours ${date}`} />
+      <span className="text-xs text-ink-faint">h</span>
+      <input type="number" min={0} max={59} step={5} value={m || ""} placeholder="0" disabled={disabled} onChange={(e) => onChange(h * 60 + num(e.target.value, 59))} className={cls} aria-label={`OT minutes ${date}`} />
+      <span className="text-xs text-ink-faint">m</span>
+    </span>
   );
 }

@@ -52,6 +52,17 @@ export interface Workbook {
 }
 
 const CATEGORY = COMPANY.category;
+
+/** The OT column (Fill attendance OT field): hours and minutes typed apart from In / Out. */
+const OT_COLUMN: Column = { header: "OT Hours (h:mm)", kind: "hm", width: 14 };
+const OT_NOTE = "OT Hours = overtime typed apart from In / Out: paid at the hourly rate and inside Hours Worked and H, but it never makes a day Present (8h+ from In / Out) or a PF day";
+/** Put a column in at `at`, with a value for every row and every footer line. */
+function insertColumn(tab: SheetTab, at: number, col: Column, rowValues: Cell[], footerValues: Cell[]) {
+  tab.columns = [...tab.columns.slice(0, at), col, ...tab.columns.slice(at)];
+  tab.rows = tab.rows.map((row, i) => [...row.slice(0, at), rowValues[i] ?? null, ...row.slice(at)]);
+  tab.footer = tab.footer.map((f, i) => ({ ...f, cells: [...f.cells.slice(0, at), footerValues[i] ?? null, ...f.cells.slice(at)] }));
+  tab.notes = tab.notes?.map((n) => (n.col >= at ? { ...n, col: n.col + 1 } : n));
+}
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const generated = () =>
   `Generated ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} (IST) · ${COMPANY.name} Admin`;
@@ -99,9 +110,9 @@ export const TEA_COLUMNS: Column[] = [
 ];
 /** The month's advance cut, whole rupees: ₹0 when none (deducted in payroll). */
 export const ADVANCE_COLUMN: Column = { header: "Advance Cut (₹)", kind: "rupees", width: 15 };
-/** PL / holiday days and their pay (Sarvottam only). */
-const PL = !!COMPANY.plHalfDay;
-const PL_COLUMNS: Column[] = PL
+/** PL / holiday days and their pay (when the PL switch is on, Settings page). */
+const plColumns = (pl: boolean): Column[] =>
+  pl
   ? [
       { header: "PL Days", kind: "int", width: 8 },
       { header: "PL Pay (₹)", kind: "money", width: 12 },
@@ -138,7 +149,7 @@ export async function megaMonthTab(month: string, category?: "permanent" | "temp
   ]);
   const t = p.totals;
   const sum = (k: "netPayableHours" | "days") => r2(p.rows.reduce((s, r) => s + r[k], 0));
-  return {
+  const tab: SheetTab = {
     name: month,
     title: [
       `${COMPANY.name} · ${category ? CATEGORY[category] : "All employees"} · ${p.label}`,
@@ -173,6 +184,16 @@ export async function megaMonthTab(month: string, category?: "permanent" | "temp
       },
     ],
   };
+  if (await showOtColumn(p.rows.some((r) => r.otHours > 0))) {
+    insertColumn(tab, 7, OT_COLUMN, p.rows.map((r) => r.otHours || null), [r2(p.rows.reduce((s, r) => s + r.otHours, 0))]);
+    tab.title.splice(2, 0, OT_NOTE);
+  }
+  return tab;
+}
+
+/** Sheets show the OT column when the Overtime switch is on (Settings page), or some day already has OT. */
+async function showOtColumn(hasOt: boolean) {
+  return hasOt || (await (await import("@/lib/services/settings")).getSettings()).overtime;
 }
 
 export async function employeesTab(category?: "permanent" | "temporary"): Promise<SheetTab> {
@@ -208,7 +229,7 @@ export async function employeesTab(category?: "permanent" | "temporary"): Promis
   };
 }
 
-export const PF_ESI_COLUMNS: Column[] = [
+export const pfEsiColumns = (pl: boolean): Column[] => [
   { header: "Sr No", kind: "int", width: 6 },
   { header: "Employee ID", kind: "text", width: 12 },
   { header: "Worker Name", kind: "text", width: 24 },
@@ -222,7 +243,7 @@ export const PF_ESI_COLUMNS: Column[] = [
   { header: "Days in Month", kind: "int", width: 12 },
   { header: "Hourly Pay (₹)", kind: "money", width: 14 },
   { header: "Contract Pay (₹)", kind: "money", width: 15 },
-  ...PL_COLUMNS,
+  ...plColumns(pl),
   { header: "Net Payable (₹)", kind: "money", width: 15 },
   ...TEA_COLUMNS,
   ADVANCE_COLUMN,
@@ -234,14 +255,16 @@ export async function pfEsiTab(month: string, category?: "permanent" | "temporar
   const p = await monthlyPayroll(month, category);
   const t = p.totals;
   const dim = p.rows[0]?.daysInMonth ?? calculateStatutory(month, 0, 0).daysInMonth;
+  const PL = p.switches.pl;
+  const sw = p.switches;
   return {
     name: `Payroll ${month}`,
     title: [
       `${COMPANY.name} · Payroll of ${p.label} · ${category ? CATEGORY[category] : "All employees"}`,
-      `Total Days = Mon–Sat days with ${p.pfEsiMinMinutes / 60} h+ worked (after break) · Amount = Minimum Wages × Total Days ÷ ${dim} (month without Sundays) · ESI 0.75% · PF 12% · Net Payable = Hourly Pay + Contract Pay${PL ? " + PL Pay (one day of minimum wages per PL day; Mon–Sat PL days count in Total Days)" : ""} · Tea Expense = Tea Cups × Rate per Cup · In-hand = Net Payable − PF − ESI − Tea Expense − Advance Cut · Payroll ${STATUS_LABEL[p.run.status]}`,
+      `Total Days = Mon–Sat days with ${p.pfEsiMinMinutes / 60} h+ worked (after break) · Amount = Minimum Wages × Total Days ÷ ${dim} (month without Sundays) · ESI ${sw.esi ? "0.75%" : "off (Settings)"} · PF ${sw.pf ? "12%" : "off (Settings)"} · Net Payable = Hourly Pay + Contract Pay${PL ? " + PL Pay (one day of minimum wages per PL day; Mon–Sat PL days count in Total Days)" : ""} · Tea Expense = Tea Cups × Rate per Cup · In-hand = Net Payable − PF − ESI − Tea Expense − Advance Cut · Payroll ${STATUS_LABEL[p.run.status]}`,
       generated(),
     ],
-    columns: PF_ESI_COLUMNS,
+    columns: pfEsiColumns(PL),
     rows: p.rows.map((r, i) => {
       const pf = r.basicPay > 0;
       return [i + 1, r.empCode, r.name, r.fatherName, pf ? r.basicPay : null, r.payDays, pf ? r.pfEsiAmount : null, pf ? r.esi : null, pf ? r.pf : null, pf ? r.pfEsiAmount - r.esi - r.pf : null, r.daysInMonth, r.hourlyPayable, r.contractPay || null, ...(PL ? [r.plDays || null, r.plPay || null] : []), r.payableAmount, ...teaCells(r), r.advance, r.inHand];
@@ -354,10 +377,12 @@ export async function individualWorkbook(employeeId: string, onlyMonths?: string
     footer: [],
   };
   const tabs: SheetTab[] = [];
+  const otByRow: number[] = [];
   for (const month of months) {
     const s = await employeeSheet(employeeId, month);
     const m = s.summary;
     if (!m) continue;
+    otByRow.push(m.otHours);
     summary.rows.push([
       m.label,
       m.entries,
@@ -382,7 +407,7 @@ export async function individualWorkbook(employeeId: string, onlyMonths?: string
     const advanceLine: SheetTab["footer"] = m.advance
       ? [{ style: "total", cells: ["Advance payment (deducted in payroll)", "", "", "", null, null, null, null, null, null, m.advance, ""] }]
       : [];
-    tabs.push({
+    const dayTab: SheetTab = {
       name: month,
       title: [
         employeeLine(e.empCode, e.name),
@@ -412,8 +437,15 @@ export async function individualWorkbook(employeeId: string, onlyMonths?: string
         ...teaLine,
         ...advanceLine,
       ],
-    });
+    };
+    // OT after Away (mins): on the TOTAL and NET PAYABLE lines too
+    if (base.showOt) {
+      insertColumn(dayTab, 5, OT_COLUMN, s.days.map((d) => d.otHours || null), [m.otHours, null, ...(m.contractPay > 0 ? [null] : []), m.otHours]);
+      dayTab.title.splice(2, 0, OT_NOTE);
+    }
+    tabs.push(dayTab);
   }
+  if (base.showOt) insertColumn(summary, 4, OT_COLUMN, summary.rows.map((_, i) => otByRow[i] || null), []);
   if (summary.rows.length) {
     const sum = (i: number) => r2(summary.rows.reduce((t, r) => t + Number(r[i] ?? 0), 0));
     // Every column adds up except the month name and the hourly rate.
@@ -464,7 +496,7 @@ export async function monthDaysTab(month: string, category: "permanent" | "tempo
     ];
   });
   const sum = (i: number) => r2(rows.reduce((t, r) => t + Number(r[i] ?? 0), 0));
-  return {
+  const tab: SheetTab = {
     name: `Days ${month}`,
     title: [
       `${COMPANY.name} · ${CATEGORY[category]} · Attendance · ${monthLabel(month)}`,
@@ -477,6 +509,13 @@ export async function monthDaysTab(month: string, category: "permanent" | "tempo
       ? [{ style: "total", cells: ["TOTAL", `${new Set(recs.map((r) => r.employeeId)).size} staff`, `${rows.length} days`, "", "", "", null, sum(7), sum(8), sum(9), sum(10), sum(11), sum(12), ""] }]
       : [],
   };
+  const ot = recs.map((r) => r2((r.otMinutes ?? 0) / 60));
+  if (await showOtColumn(ot.some((v) => v > 0))) {
+    // after Away (mins); a sheet import keeps each day's saved OT (this column is not read back)
+    insertColumn(tab, 7, OT_COLUMN, ot.map((v) => v || null), [r2(ot.reduce((s, v) => s + v, 0))]);
+    tab.title.splice(2, 0, `${OT_NOTE}. Change OT in Fill attendance: “Pull edits” keeps each day's saved OT`);
+  }
+  return tab;
 }
 
 /** Month attendance workbook for one company list: day-by-day + per-employee totals. */

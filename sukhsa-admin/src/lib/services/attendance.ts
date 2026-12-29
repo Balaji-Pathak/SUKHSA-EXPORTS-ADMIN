@@ -42,10 +42,10 @@ export const deleteInput = z.object({ reason: z.string({ error: "please give a r
 // ---------- helpers ----------
 
 /** Payroll fields for a record (spec §1–2). No Out time yet -> still open, nothing calculated. */
-export function compute(e: Pick<Employee, "breakMinutes">, date: string, inTime: string, outTime: string | null, pausedSeconds: number) {
+export function compute(e: Pick<Employee, "breakMinutes">, date: string, inTime: string, outTime: string | null, pausedSeconds: number, otMinutes = 0) {
   if (!outTime) return { calc: null, status: "open" };
   try {
-    const { date: _d, ...calc } = calculateDay({ date, inTime, outTime, pausedSeconds, breakMinutes: e.breakMinutes });
+    const { date: _d, ...calc } = calculateDay({ date, inTime, outTime, pausedSeconds, breakMinutes: e.breakMinutes, otMinutes });
     void _d;
     return { calc, status: calc.status as string };
   } catch (err) {
@@ -134,7 +134,8 @@ export async function correctAttendance(id: string, patch: z.infer<typeof attend
   const inTime = patch.inTime ?? before.inTime;
   const outTime = patch.outTime !== undefined ? patch.outTime : before.outTime;
   const pausedSeconds = patch.pausedMinutes !== undefined ? patch.pausedMinutes * 60 : before.pausedSeconds;
-  const { calc, status } = compute(emp ?? { breakMinutes: 30 }, before.date, inTime, outTime, pausedSeconds);
+  // A correction keeps the day's OT hours (Fill attendance OT field)
+  const { calc, status } = compute(emp ?? { breakMinutes: 30 }, before.date, inTime, outTime, pausedSeconds, before.otMinutes ?? 0);
   // Theka work already recorded for this day must still fit in it.
   await assertAttendanceKeepsTheka(before.employeeId, before.month, new Map([[before.date, calc?.netMinutes ?? 0]]));
 
@@ -170,6 +171,8 @@ export const buildMonthInput = z.object({
         inTime: z.string().regex(TIME_RE, "use HH:MM"),
         outTime: z.string().regex(TIME_RE, "use HH:MM"),
         pausedMinutes: z.coerce.number().int().min(0).max(1440).default(0),
+        /** Overtime typed apart from In / Out, in minutes. Not sent (e.g. a sheet import) = keep the day's saved OT. */
+        otMinutes: z.coerce.number().int().min(0).max(960, "overtime can be at most 16 hours").optional(),
       }),
     )
     .max(31),
@@ -208,7 +211,7 @@ export async function buildMonth(employeeId: string, input: z.infer<typeof build
   }
   const col = db.collection<AttendanceRecord>(COLLECTIONS.attendance);
   const existing = new Map(
-    (await col.find({ employeeId, month: input.month }, { projection: { _id: 1, date: 1, inTime: 1, outTime: 1, pausedSeconds: 1 } }).toArray()).map((r) => [r.date, r]),
+    (await col.find({ employeeId, month: input.month }, { projection: { _id: 1, date: 1, inTime: 1, outTime: 1, pausedSeconds: 1, otMinutes: 1 } }).toArray()).map((r) => [r.date, r]),
   );
 
   const now = new Date();
@@ -219,17 +222,18 @@ export async function buildMonth(employeeId: string, input: z.infer<typeof build
   const changes = new Map<string, number>();
   const ops = input.days.map((d) => {
     const pausedSeconds = d.pausedMinutes * 60;
-    const { calc, status } = compute(emp, d.date, d.inTime, d.outTime, pausedSeconds);
-    changes.set(d.date, calc?.netMinutes ?? 0);
     const prev = existing.get(d.date);
+    const otMinutes = d.otMinutes ?? prev?.otMinutes ?? 0;
+    const { calc, status } = compute(emp, d.date, d.inTime, d.outTime, pausedSeconds, otMinutes);
+    changes.set(d.date, calc?.netMinutes ?? 0);
     if (!prev) created++;
-    else if (prev.inTime === d.inTime && prev.outTime === d.outTime && (prev.pausedSeconds ?? 0) === pausedSeconds) unchanged++;
+    else if (prev.inTime === d.inTime && prev.outTime === d.outTime && (prev.pausedSeconds ?? 0) === pausedSeconds && (prev.otMinutes ?? 0) === otMinutes) unchanged++;
     else updated++;
     return {
       updateOne: {
         filter: { employeeId, date: d.date },
         update: {
-          $set: { inTime: d.inTime, outTime: d.outTime, pausedSeconds, calc, status, isPaused: false, pausedAtMs: null, empCode: emp.empCode, updatedAt: now },
+          $set: { inTime: d.inTime, outTime: d.outTime, pausedSeconds, otMinutes, calc, status, isPaused: false, pausedAtMs: null, empCode: emp.empCode, updatedAt: now },
           $setOnInsert: { _id: `${d.date}_${employeeId}`, employeeId, date: d.date, month: input.month, syncedToSheet: false, createdAt: now },
         },
         upsert: true,

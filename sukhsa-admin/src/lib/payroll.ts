@@ -24,6 +24,8 @@
 export const BREAK_THRESHOLD_MINUTES = 270; // 4.5 hours
 export const DEFAULT_BREAK_MINUTES = 30;
 export const FULL_DAY_MINUTES = 480; // 8 hours
+/** Most overtime (OT field) one day can have. */
+export const MAX_OT_MINUTES = 16 * 60;
 
 // ---------- In / Out timing adjustment ----------
 // General timings are every exact hour and half hour (7:00, 7:30, 8:00 ...).
@@ -58,6 +60,11 @@ export interface DayInput {
   pausedSeconds?: number;
   /** Break length for this employee. Defaults to 30. */
   breakMinutes?: number;
+  /**
+   * Overtime (OT) typed as hours + minutes, apart from In / Out (Settings: Overtime field). Paid at the hourly rate and
+   * counted in H, but never toward a Present day (8 h) or a PF / ESI day: e.g. 7 h + 1 h OT = not Present, 8 h paid.
+   */
+  otMinutes?: number;
 }
 
 export interface DayResult {
@@ -76,6 +83,8 @@ export interface DayResult {
   /** In / Out times the hours were worked out from (after the grace adjustment). Missing on days saved before it. */
   inUsed?: string;
   outUsed?: string;
+  /** OT typed apart from In / Out (already inside netMinutes, overtimeMinutes and hMinutes). Missing = none. */
+  otMinutes?: number;
 }
 
 export interface MonthResult {
@@ -153,7 +162,11 @@ export function calculateDay(input: DayInput): DayResult {
   } else {
     status = "short_shift";
   }
-  return { date: input.date, isSunday, isOvernight, pausedMinutes, grossMinutes, breakMinutes, netMinutes, presentDays, overtimeMinutes, hMinutes, status, inUsed, outUsed };
+  // OT typed apart from In / Out: paid and in H, but it never makes the day Present (decided above on In / Out only).
+  const ot = Math.max(0, Math.round(input.otMinutes ?? 0));
+  if (ot > MAX_OT_MINUTES) throw new PayrollInputError(`${input.date}: overtime can be at most ${MAX_OT_MINUTES / 60} hours`);
+  const extra = ot ? { otMinutes: ot } : {};
+  return { date: input.date, isSunday, isOvernight, pausedMinutes, grossMinutes, breakMinutes, netMinutes: netMinutes + ot, presentDays, overtimeMinutes: overtimeMinutes + ot, hMinutes: hMinutes + ot, status, inUsed, outUsed, ...extra };
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -251,19 +264,20 @@ export interface Statutory {
  * minNetMinutes = 0 is the older rule (every completed Mon-Sat shift, any length), still used for months that were
  * submitted before the 5.5-hour rule, so their PF / ESI never change by themselves.
  */
-export const countPayDays = (days: { isSunday?: boolean; netMinutes: number }[], minNetMinutes: number) =>
-  days.filter((d) => !d.isSunday && d.netMinutes >= minNetMinutes).length;
+export const countPayDays = (days: { isSunday?: boolean; netMinutes: number; otMinutes?: number }[], minNetMinutes: number) =>
+  // OT typed apart from In / Out never counts toward the minimum
+  days.filter((d) => !d.isSunday && d.netMinutes - (d.otMinutes ?? 0) >= minNetMinutes).length;
 
 /**
  * Statutory statement for one employee and month. Each value is rounded to the nearest rupee, like the
  * company statement: Amount = round(basic x days worked / days), ESI = round(Amount x 0.75%), PF = round(Amount x 12%).
- * Basic pay 0 -> everything 0. withEsi = false -> ESI 0 (PF unchanged).
+ * Basic pay 0 -> everything 0. A switch turned off (Settings page) makes that deduction 0; the Amount stays.
  */
-export function calculateStatutory(month: string, payDays: number, basicPay: number, withEsi = true): Statutory {
+export function calculateStatutory(month: string, payDays: number, basicPay: number, on: { pf: boolean; esi: boolean } = { pf: true, esi: true }): Statutory {
   const daysInMonth = daysExcludingSundays(month);
   const amount = basicPay > 0 ? Math.round((basicPay * payDays) / daysInMonth) : 0;
-  const esi = withEsi ? Math.round(amount * ESI_RATE) : 0;
-  const pf = Math.round(amount * PF_RATE);
+  const esi = on.esi ? Math.round(amount * ESI_RATE) : 0;
+  const pf = on.pf ? Math.round(amount * PF_RATE) : 0;
   return { basicPay, payDays, daysInMonth, amount, esi, pf, netAmount: amount - esi - pf };
 }
 

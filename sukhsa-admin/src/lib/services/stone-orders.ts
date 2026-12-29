@@ -6,7 +6,7 @@ import { COLLECTIONS, type OrderItem, type Product, type ProductCategory } from 
 import { ApiError } from "@/lib/api/errors";
 import { DATE_RE } from "@/lib/dates";
 import { MAX_PRODUCTS, MAX_REPLACEMENTS, MAX_SPARES, QTY_MAX, REASON_MAX, SPARE_STONE, type Replacement, type Spare } from "@/lib/orders/fields";
-import { NOT_STONE_CATEGORIES, STONE_COLORS, STONE_PACKING, pairId, pairName, pairOptions, stoneParts, stoneSizeLabel, type StoneOption } from "@/lib/orders/stone";
+import { NOT_STONE_CATEGORIES, STONE_COLORS, STONE_PACKING, pairId, pairName, pairOptions, pairWeight, stoneParts, stoneSizeLabel, type StoneOption } from "@/lib/orders/stone";
 
 /**
  * Stone orders (Sarvottam): the products that can be ordered and the checks on an order line.
@@ -21,14 +21,14 @@ export async function stoneCatalog(): Promise<StoneOption[]> {
   const db = await getDb();
   const [cats, products] = await Promise.all([
     db.collection<ProductCategory>(COLLECTIONS.productCategories).find({ active: true }).sort({ createdAt: 1 }).toArray(),
-    db.collection<Product>(COLLECTIONS.products).find({ active: true }, { projection: { name: 1, categoryId: 1 } }).toArray(),
+    db.collection<Product>(COLLECTIONS.products).find({ active: true }, { projection: { name: 1, categoryId: 1, weight: 1 } }).toArray(),
   ]);
   const stoneCats = cats.filter((c) => !NOT_STONE_CATEGORIES.includes(c.name.trim().toLowerCase()));
   const order = new Map(stoneCats.map((c, i) => [String(c._id), i]));
   const name = new Map(stoneCats.map((c) => [String(c._id), c.name]));
   const singles: StoneOption[] = products
     .filter((p) => order.has(String(p.categoryId)))
-    .map((p) => ({ id: String(p._id), name: p.name, type: name.get(String(p.categoryId))!, ...stoneParts(p.name) }));
+    .map((p) => ({ id: String(p._id), name: p.name, type: name.get(String(p.categoryId))!, ...stoneParts(p.name), weight: p.weight && p.weight > 0 ? p.weight : null }));
   return [...singles, ...pairOptions(singles)].sort(
       (a, b) =>
         order.get(idOfType(stoneCats, a.type))! - order.get(idOfType(stoneCats, b.type))! ||
@@ -98,12 +98,12 @@ export async function stoneItems(items: StoneOrderInput["items"], before: (Order
   if (missing.length) {
     const db = await getDb();
     const ids = missing.flatMap((id) => id.split("+")).filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id));
-    const kept = new Map((await db.collection<Product>(COLLECTIONS.products).find({ _id: { $in: ids } }, { projection: { name: 1, categoryName: 1 } }).toArray()).map((p) => [String(p._id), p]));
+    const kept = new Map((await db.collection<Product>(COLLECTIONS.products).find({ _id: { $in: ids } }, { projection: { name: 1, categoryName: 1, weight: 1 } }).toArray()).map((p) => [String(p._id), p]));
     for (const id of missing) {
       const [a, b] = id.split("+").map((x) => kept.get(x!));
       if (!a || (id.includes("+") && !b)) continue;
-      const one: StoneOption = { id: String(a._id), name: a.name, type: a.categoryName, ...stoneParts(a.name) };
-      catalog.set(id, b ? { ...one, id, name: pairName(a.name), variant: one.variant.replace(/^Jaam/, "Jaam + Runner Stone"), pair: [String(a._id), String(b._id)] } : one);
+      const one: StoneOption = { id: String(a._id), name: a.name, type: a.categoryName, ...stoneParts(a.name), weight: a.weight && a.weight > 0 ? a.weight : null };
+      catalog.set(id, b ? { ...one, id, name: pairName(a.name), variant: one.variant.replace(/^Jaam/, "Jaam + Runner Stone"), pair: [String(a._id), String(b._id)], weight: pairWeight(a.weight, b.weight) } : one);
     }
   }
   return items.map((p, i) => {
@@ -130,6 +130,8 @@ export async function stoneItems(items: StoneOrderInput["items"], before: (Order
       brand: p.brand,
       color: p.color,
       packing: p.packing,
+      // The weight saved with the line stays (editing the same stone); a new or changed stone takes the product's weight now.
+      weightEach: savedId(before[i]) === p.productId && before[i]?.weightEach != null ? before[i]!.weightEach! : (s.weight ?? null),
       expectedDelivery: p.expectedDelivery,
       note: p.note ?? "",
       // (machine fields of the Sukhsa order form: not used for stones)
@@ -149,4 +151,18 @@ export async function stoneItems(items: StoneOrderInput["items"], before: (Order
       replacements,
     } satisfies Omit<OrderItem, "id" | "delivered" | "deliveredAt" | "deliveredBy">;
   });
+}
+
+/**
+ * Lines saved before weights were kept: fill in weightEach from the products' weights now (a pair: Jaam + Runner),
+ * for showing only (nothing is saved). Lines that have a weightEach (even null) keep it.
+ */
+export async function fillStoneWeights<T extends { items: OrderItem[] }>(orders: T[]): Promise<T[]> {
+  const old = orders.flatMap((o) => o.items).filter((i) => i.productId && i.weightEach === undefined);
+  if (!old.length) return orders;
+  const ids = [...new Set(old.flatMap((i) => [i.productId!, i.pairProductId].filter(Boolean) as string[]))].filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id));
+  const db = await getDb();
+  const w = new Map((await db.collection<Product>(COLLECTIONS.products).find({ _id: { $in: ids } }, { projection: { weight: 1 } }).toArray()).map((p) => [String(p._id), p.weight && p.weight > 0 ? p.weight : null]));
+  for (const i of old) i.weightEach = i.pairProductId ? pairWeight(w.get(i.productId!), w.get(i.pairProductId)) : (w.get(i.productId!) ?? null);
+  return orders;
 }

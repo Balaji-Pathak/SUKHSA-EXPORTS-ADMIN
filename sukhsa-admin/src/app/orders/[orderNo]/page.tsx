@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { fmtKg, kg, lineWeight } from "@/lib/orders/stone";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ArrowLeft, BadgeCheck, CalendarDays, Cog, Hash, Mail, MapPin, Package, Pencil, RefreshCw, StickyNote, Truck, UserRound, Wrench } from "lucide-react";
@@ -54,13 +55,15 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
   const today = todayIST();
   const canDelete = session?.user?.role === "admin" || session?.user?.role === "super_admin";
   const qty = o.items.reduce((s, i) => s + i.quantity, 0);
+  // Stone orders: weight of each line (weight per piece × quantity) and of the whole order
+  const totalKg = kg(o.items.reduce((s, i) => s + (lineWeight(i.weightEach, i.quantity) ?? 0), 0));
   const delivered = o.items.filter((i) => i.delivered).length;
 
   const info: { icon: typeof MapPin; label: string; value: React.ReactNode }[] = [
     { icon: MapPin, label: "Name & Address", value: o.address },
     { icon: Mail, label: "Email", value: o.email ? <a href={`mailto:${o.email}`} className="text-brand hover:underline">{o.email}</a> : <span className="font-normal text-ink-faint">Not given</span> },
     { icon: CalendarDays, label: "Order date", value: fmtDay(o.createdAt) },
-    { icon: Hash, label: "Products", value: `${o.items.length} · ${qty.toLocaleString("en-IN")} pcs in total` },
+    { icon: Hash, label: "Products", value: `${o.items.length} · ${qty.toLocaleString("en-IN")} pcs in total${totalKg > 0 ? ` · ${fmtKg(totalKg)}` : ""}` },
     { icon: UserRound, label: o.source === "form" ? "Received via" : "Prepared by", value: preparedLabel(o) },
     ...(o.approval
       ? [{
@@ -192,6 +195,18 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
                   <dd className="truncate text-sm font-semibold text-ink" title={String(it[k] ?? "")}>{k === "variant" && !it.productName ? variantLabel(it.variant) || "—" : String(it[k] || "—")}</dd>
                 </div>
               ))}
+              {it.productName && (
+                <>
+                  <div className="min-w-0">
+                    <dt className="text-xs text-ink-faint">Weight per {it.pairProductId ? "pair" : "piece"}</dt>
+                    <dd className="truncate text-sm font-semibold text-ink">{it.weightEach ? fmtKg(it.weightEach) : <span className="font-normal text-ink-faint">No weight saved</span>}</dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-xs text-ink-faint">Total weight</dt>
+                    <dd className="truncate text-sm font-semibold text-ink">{it.weightEach ? fmtKg(lineWeight(it.weightEach, it.quantity)!) : "—"}</dd>
+                  </div>
+                </>
+              )}
             </dl>
 
             {it.specialRequirements && (

@@ -28,6 +28,8 @@ export interface StoneOption {
   variant: string;
   /** A pair (Jaam + Runner of one color): the two products' ids, Jaam first. Its own id is "<fix id>+<runner id>". */
   pair?: [string, string];
+  /** Weight of one piece in kg, from the product (a pair: Jaam + Runner added up). Missing / null = no weight saved. */
+  weight?: number | null;
 }
 
 /** The colors that are also offered as a pair (one Jaam + one Runner stone for each piece ordered), with any size or kind after them. */
@@ -48,10 +50,19 @@ export function pairOptions(singles: StoneOption[]): StoneOption[] {
     if (!color || !PAIR_COLORS.some((c) => color === c || color.startsWith(`${c} `))) continue;
     const runner = singles.find((s) => s.type === fix.type && s.size === fix.size && s.variant === `Runner Stone, ${color}`);
     if (!runner) continue;
-    out.push({ id: pairId(fix.id, runner.id), name: pairName(fix.name), type: fix.type, size: fix.size, variant: `Jaam + Runner Stone, ${color}`, pair: [fix.id, runner.id] });
+    out.push({ id: pairId(fix.id, runner.id), name: pairName(fix.name), type: fix.type, size: fix.size, variant: `Jaam + Runner Stone, ${color}`, pair: [fix.id, runner.id], weight: pairWeight(fix.weight, runner.weight) });
   }
   return out;
 }
+
+/** A pair's weight: Jaam + Runner, only when both have a weight (kg, to 3 decimals). */
+export const pairWeight = (a?: number | null, b?: number | null) => (a && b && a > 0 && b > 0 ? kg(a + b) : null);
+/** Kilograms to 3 decimals */
+export const kg = (n: number) => Math.round(n * 1000) / 1000;
+/** A line's total weight: weight of one piece × quantity (null when there is no weight). */
+export const lineWeight = (each: number | null | undefined, qty: number) => (each && each > 0 ? kg(each * qty) : null);
+/** "28.4 kg" / "1,250.5 kg" */
+export const fmtKg = (n: number) => `${n.toLocaleString("en-IN", { maximumFractionDigits: 3 })} kg`;
 
 /** The Jaam (fixed) stone in a product name: "Jaam", or the old "Fix Stone". */
 const JAAM = /\b(?:jaam|fix\s+stone)\b/i;

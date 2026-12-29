@@ -2,11 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, Copy, Gem, PackagePlus, Plus, Save, Send, Trash2 } from "lucide-react";
+import { CheckCircle2, Copy, Gem, PackagePlus, Plus, Save, Send, Trash2, Scale } from "lucide-react";
 import { btn, field } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { MAX_PRODUCTS, QTY_MAX, ddmmyyyy, type Replacement, type Spare } from "@/lib/orders/fields";
-import { STONE_BRANDS, STONE_COLORS, STONE_PACKING, pairId, stoneParts, type StoneOption } from "@/lib/orders/stone";
+import { STONE_BRANDS, STONE_COLORS, STONE_PACKING, pairId, stoneParts, type StoneOption, fmtKg, kg, lineWeight } from "@/lib/orders/stone";
 import { todayIST } from "@/lib/dates";
 import { cameFromApp } from "@/lib/client/nav-history";
 import { StonePartsPicker } from "./StonePartsPicker";
@@ -28,6 +28,7 @@ export interface StoneOrderToEdit {
     brand: string;
     color: string;
     packing?: string | null;
+    weightEach?: number | null;
     expectedDelivery: string;
     note: string;
     spares?: Spare[] | null;
@@ -56,13 +57,16 @@ type Draft = {
   itemId?: string;
   savedDate?: string;
   delivered?: boolean;
+  /** Editing: the stone and weight per piece saved with the line (kept while the same stone stays chosen) */
+  savedProductId?: string;
+  savedWeight?: number | null;
 };
 type Errors = Record<string, string>;
 
 let nextKey = 1;
 const emptyLine = (key = nextKey++): Draft => ({ key, type: "", size: "", productId: "", quantity: "", brand: "", color: "", packing: "", expectedDelivery: "", note: "", spares: [], replacements: [] });
 const contentOf = (address: string, email: string, items: Draft[]) =>
-  JSON.stringify([address.trim(), email.trim(), items.map(({ key: _k, savedDate: _d, delivered: _v, ...p }) => p)]);
+  JSON.stringify([address.trim(), email.trim(), items.map(({ key: _k, savedDate: _d, delivered: _v, savedProductId: _s, savedWeight: _w, ...p }) => p)]);
 
 const OTHER = "__other__";
 const req = <span className="text-red-600">*</span>;
@@ -177,6 +181,8 @@ export function StoneOrderForm({ mode, catalog, edit }: { mode: "public" | "pane
             itemId: it.id,
             savedDate: it.expectedDelivery,
             delivered: it.delivered,
+            savedProductId: s ? s.id : undefined,
+            savedWeight: it.weightEach ?? null,
           };
         })
       : [emptyLine(0)],
@@ -382,6 +388,9 @@ export function StoneOrderForm({ mode, catalog, edit }: { mode: "public" | "pane
   }
 
   const totalQty = items.reduce((s, p) => s + (Number(p.quantity) > 0 ? Number(p.quantity) : 0), 0);
+  /** Weight of one piece: the saved one while the same stone stays chosen, else the product's weight */
+  const eachOf = (p: Draft) => (p.productId && p.productId === p.savedProductId && p.savedWeight != null ? p.savedWeight : (options.find((s) => s.id === p.productId)?.weight ?? null));
+  const totalWeight = kg(items.reduce((s, p) => s + (lineWeight(eachOf(p), Number(p.quantity) > 0 ? Number(p.quantity) : 0) ?? 0), 0));
   const err = (k: string) => errors[k];
 
   return (
@@ -415,6 +424,8 @@ export function StoneOrderForm({ mode, catalog, edit }: { mode: "public" | "pane
         const sizes = [...new Set(options.filter((s) => s.type === p.type).map((s) => s.size))];
         const variants = options.filter((s) => s.type === p.type && s.size === p.size);
         const chosen = options.find((s) => s.id === p.productId);
+        const each = eachOf(p);
+        const qtyNum = Number(p.quantity) > 0 && Number.isInteger(Number(p.quantity)) ? Number(p.quantity) : 0;
         const k = (f: string) => `items.${i}.${f}`;
         return (
           <section key={p.key} className="rounded-2xl border border-line bg-surface shadow-soft">
@@ -469,6 +480,25 @@ export function StoneOrderForm({ mode, catalog, edit }: { mode: "public" | "pane
                   <Err msg={err(k("quantity"))} />
                 </label>
               </div>
+              {/* weight, from the products' weights (a pair = Jaam + Runner) */}
+              {chosen && (
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-1 rounded-xl border border-line bg-surface-2/60 px-4 py-2.5 text-sm" aria-label="Weight">
+                  <span className="flex items-center gap-1.5 font-semibold text-ink"><Scale className="size-4 text-ink-faint" /> Weight</span>
+                  {each ? (
+                    <>
+                      <span className="text-ink-soft">
+                        {fmtKg(each)} per {chosen.pair ? "pair" : "piece"}
+                        {chosen.pair && <span className="text-ink-faint"> (Jaam + Runner)</span>}
+                      </span>
+                      <span className="text-ink-soft">
+                        Total: <b className="tabular-nums text-ink">{qtyNum ? `${qtyNum} × ${fmtKg(each)} = ${fmtKg(lineWeight(each, qtyNum)!)}` : "enter the quantity"}</b>
+                      </span>
+                    </>
+                  ) : (
+                    <span className="text-ink-faint">No weight saved for {chosen.pair ? "one of these stones" : "this stone"}. Add it on the product in Products &amp; Inventory.</span>
+                  )}
+                </div>
+              )}
               <div className="grid gap-4 sm:grid-cols-3">
                 <label className="block sm:col-span-2">
                   <span className={field.label}>Special note <span className="font-normal text-ink-faint">(optional)</span></span>
@@ -502,6 +532,7 @@ export function StoneOrderForm({ mode, catalog, edit }: { mode: "public" | "pane
       <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface/95 px-5 py-3 shadow-soft backdrop-blur">
         <div className="text-sm text-ink-soft">
           <b className="text-ink">{items.length}</b> product{items.length === 1 ? "" : "s"} · <b className="text-ink">{totalQty}</b> pcs
+          {totalWeight > 0 && <> · <b className="text-ink">{fmtKg(totalWeight)}</b></>}
           {formError && <span className="ml-2 font-medium text-red-600">{formError}</span>}
         </div>
         <div className="flex items-center gap-2">

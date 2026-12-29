@@ -8,7 +8,9 @@ import { effectiveTheka, thekaTotals, type ThekaTotal } from "./theka";
 import { teaTotals, type TeaTotal } from "./tea";
 import { advanceTotals } from "./advance";
 import { plDates } from "./pl";
+import { getSettings } from "./settings";
 import { COMPANY } from "@/lib/company";
+import { DEFAULT_SETTINGS, type PayrollSwitches } from "@/lib/settings";
 
 export interface PayrollRow {
   employeeId: string;
@@ -23,6 +25,7 @@ export interface PayrollRow {
   thekaHours: number;
   normalHours: number;
   overtimeHours: number;
+  otHours: number;
   grossPayable: number;
   thekaDeductionAmount: number;
   netPayableHours: number;
@@ -72,7 +75,7 @@ export async function monthlyPayroll(month: string, category?: "permanent" | "te
  */
 export async function monthlyPayrolls(months: string[], category?: "permanent" | "temporary") {
   const db = await getDb();
-  const [records, theka, runs, allEmployees, entryTotals, tea, advances, pl] = await Promise.all([
+  const [records, theka, runs, allEmployees, entryTotals, tea, advances, pl, settings] = await Promise.all([
     // Large batches: months of attendance arrive in one reply instead of several follow-up round trips.
     db.collection<AttendanceRecord>(COLLECTIONS.attendance).find({ month: { $in: months } }, { projection: { employeeId: 1, calc: 1, month: 1, date: 1 }, batchSize: 20000 }).toArray(),
     db.collection<MonthlyTheka>(COLLECTIONS.monthlyTheka).find({ month: { $in: months } }).toArray(),
@@ -86,6 +89,8 @@ export async function monthlyPayrolls(months: string[], category?: "permanent" |
     advanceTotals({ months }),
     // PL / holiday days (Sarvottam)
     plDates({ months }),
+    // PF / ESI / PL switches (Settings page) for months that aren't frozen yet
+    getSettings(),
   ]);
   return months.map((month) =>
     buildPayroll(
@@ -99,11 +104,12 @@ export async function monthlyPayrolls(months: string[], category?: "permanent" |
       tea,
       advances,
       pl,
+      { pf: settings.pf, esi: settings.esi, pl: settings.pl },
     ),
   );
 }
 
-function buildPayroll(month: string, category: "permanent" | "temporary" | undefined, records: AttendanceRecord[], theka: MonthlyTheka[], run: PayrollRun | null, allEmployees: Employee[], entryTotals: Map<string, ThekaTotal>, tea: Map<string, TeaTotal>, advances: Map<string, number>, pl: Map<string, string[]>) {
+function buildPayroll(month: string, category: "permanent" | "temporary" | undefined, records: AttendanceRecord[], theka: MonthlyTheka[], run: PayrollRun | null, allEmployees: Employee[], entryTotals: Map<string, ThekaTotal>, tea: Map<string, TeaTotal>, advances: Map<string, number>, pl: Map<string, string[]>, current: PayrollSwitches) {
   const byEmp = new Map<string, AttendanceRecord[]>();
   for (const r of records) byEmp.set(r.employeeId, [...(byEmp.get(r.employeeId) ?? []), r]);
   const thekaBy = new Map(theka.map((t) => [t.employeeId, t.thekaMinutes]));
@@ -117,8 +123,8 @@ function buildPayroll(month: string, category: "permanent" | "temporary" | undef
   const frozenBasics = frozen ? (run.basics ?? null) : null;
   // PF / ESI days: the month's rule (4 h from Dec 2026, 5.5 h before), or the rule the month was frozen with (months frozen before it: any length).
   const pfEsiMin = frozen ? (run.pfEsiMinMinutes ?? 0) : pfEsiMinFor(month);
-  // ESI is off for this company from COMPANY.esiOffFrom on; earlier months keep it.
-  const esiOn = !(COMPANY.esiOffFrom && month >= COMPANY.esiOffFrom);
+  // PF / ESI / PL switches: the Settings page now, or the ones the month was frozen with (older frozen months: PF and ESI on).
+  const switches: PayrollSwitches = frozen ? (run.switches ?? { pf: true, esi: true, pl: DEFAULT_SETTINGS.pl }) : current;
   const rows: PayrollRow[] = employees.map((e) => {
     const recs = byEmp.get(e._id) ?? [];
     const done = recs.filter((r) => r.calc).map((r) => r.calc!);
@@ -129,7 +135,7 @@ function buildPayroll(month: string, category: "permanent" | "temporary" | undef
     const basic = e.category === "permanent" ? (frozenBasics?.[e._id] ?? e.basicPay ?? 0) : 0;
     // PL days: paid one day of minimum wages each (permanent staff only). A PL day that is also Present (working on a
     // holiday) is paid both: the PL day and the hours. For PF / ESI it is still one day.
-    const plList = e.category === "permanent" ? (pl.get(`${e._id}|${month}`) ?? []) : [];
+    const plList = switches.pl && e.category === "permanent" ? (pl.get(`${e._id}|${month}`) ?? []) : [];
     const plDays = plList.length;
     const counted = new Set(recs.filter((r) => r.calc && countPayDays([r.calc], pfEsiMin) > 0).map((r) => r.date));
     const plRate = plDays ? plDayRate(month, basic) : 0;
@@ -137,7 +143,7 @@ function buildPayroll(month: string, category: "permanent" | "temporary" | undef
     const payable = Math.round((m.payableAmount + plPay) * 100) / 100;
     // (a PL Sunday is paid but, like any Sunday, is not a PF / ESI day)
     const payDays = countPayDays(done, pfEsiMin) + plList.filter((d) => !counted.has(d) && !isSundayDate(d)).length;
-    const st = calculateStatutory(month, payDays, basic, esiOn);
+    const st = calculateStatutory(month, payDays, basic, switches);
     const t = tea.get(`${e._id}|${month}`);
     const advance = advances.get(`${e._id}|${month}`) ?? 0;
     return {
@@ -153,6 +159,8 @@ function buildPayroll(month: string, category: "permanent" | "temporary" | undef
       thekaHours: minutesToHours(m.thekaMinutes),
       normalHours: minutesToHours(m.normalHMinutes),
       overtimeHours: minutesToHours(m.overtimeMinutes),
+      /** OT typed apart from In / Out (Fill attendance OT field), already inside the hours */
+      otHours: minutesToHours(recs.reduce((s, r) => s + (r.calc?.otMinutes ?? 0), 0)),
       grossPayable: m.grossPayable,
       thekaDeductionAmount: m.thekaDeductionAmount,
       hourlyPayable: m.hourlyPayable,
@@ -211,6 +219,8 @@ function buildPayroll(month: string, category: "permanent" | "temporary" | undef
     category: category ?? "all",
     /** Minimum net minutes a day needed to count for PF / ESI this month. */
     pfEsiMinMinutes: pfEsiMin,
+    /** PF / ESI / PL switches used for this month */
+    switches,
     run: { status, statusLabel: STATUS_LABEL[status], frozen: status === "submitted" || status === "approved" || status === "paid", submitted: run?.submitted ?? null, approved: run?.approved ?? null, paid: run?.paid ?? null, note: run?.note ?? null, events: run?.events ?? [], remarks: run?.remarks ?? [] },
     rows,
     totals,
@@ -232,11 +242,11 @@ export function payrollCsv(p: Awaited<ReturnType<typeof monthlyPayroll>>): strin
     const s = String(v ?? "");
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const head = ["Employee ID", "Employee Name", "Department", "Category", "Attendance Hourly Rate", "Hours Worked", "Present (P)", "Theka Work (H)", "Total Working Hours (H)", "Net Payable Hours", "Hourly Pay", "Contract Pay", ...(COMPANY.plHalfDay ? ["PL Days", "PL Pay"] : []), "Net Payable", "ESI", "PF", "Tea Cups", "Tea Rate (per cup)", "Tea Expense", "Advance Cut", "In-hand"];
+  const head = ["Employee ID", "Employee Name", "Department", "Category", "Attendance Hourly Rate", "Hours Worked", "Present (P)", "Theka Work (H)", "Total Working Hours (H)", "Net Payable Hours", "Hourly Pay", "Contract Pay", ...(p.switches.pl ? ["PL Days", "PL Pay"] : []), "Net Payable", "ESI", "PF", "Tea Cups", "Tea Rate (per cup)", "Tea Expense", "Advance Cut", "In-hand"];
   const lines = p.rows.map((r) =>
-    [r.empCode, r.name, r.department, r.category, r.hourlyRate, r.workingHours, r.presentDays, r.thekaHours, r.normalHours, r.netPayableHours, r.hourlyPayable, r.contractPay, ...(COMPANY.plHalfDay ? [r.plDays || "", r.plPay || ""] : []), r.payableAmount, r.esi, r.pf, r.teaCups || "", r.teaCups ? r.teaRate : "", r.teaAmount || "", r.advance, r.inHand].map(esc).join(","),
+    [r.empCode, r.name, r.department, r.category, r.hourlyRate, r.workingHours, r.presentDays, r.thekaHours, r.normalHours, r.netPayableHours, r.hourlyPayable, r.contractPay, ...(p.switches.pl ? [r.plDays || "", r.plPay || ""] : []), r.payableAmount, r.esi, r.pf, r.teaCups || "", r.teaCups ? r.teaRate : "", r.teaAmount || "", r.advance, r.inHand].map(esc).join(","),
   );
   const t = p.totals;
-  lines.push(["TOTAL", `${t.employees} Staff`, "", "", "", t.workingHours, t.presentDays, t.thekaHours, t.normalHours, "", t.hourlyPayable, t.contractPay, ...(COMPANY.plHalfDay ? [t.plDays, t.plPay] : []), t.payableAmount, t.esi, t.pf, t.teaCups, "", t.teaAmount, t.advance, t.inHand].map(esc).join(","));
+  lines.push(["TOTAL", `${t.employees} Staff`, "", "", "", t.workingHours, t.presentDays, t.thekaHours, t.normalHours, "", t.hourlyPayable, t.contractPay, ...(p.switches.pl ? [t.plDays, t.plPay] : []), t.payableAmount, t.esi, t.pf, t.teaCups, "", t.teaAmount, t.advance, t.inHand].map(esc).join(","));
   return "﻿" + [`${COMPANY.name} payroll,${esc(p.label)},${esc(p.run.statusLabel)}`, "", head.join(","), ...lines].join("\r\n");
 }

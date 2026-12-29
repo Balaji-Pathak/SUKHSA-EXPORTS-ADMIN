@@ -21,7 +21,7 @@ import { AuditList } from "@/components/admin/AuditList";
 import { openSheetHref } from "@/lib/sheet-link";
 import { BuildEmployeeSheet } from "@/components/admin/BuildEmployeeSheet";
 import { AdvanceBox } from "@/components/admin/AdvanceBox";
-import { COMPANY } from "@/lib/company";
+import { getSettings } from "@/lib/services/settings";
 import { balanceOf, listLeaves } from "@/lib/services/leaves";
 import { LeaveBox } from "@/components/hr/LeaveBox";
 
@@ -58,6 +58,7 @@ export async function EmployeePage({ id, month: wanted, viewer }: { id: string; 
   const base = `/${viewer}`;
   const [e, sheet, departments, history, thekaHistory, runs, teaHistory, advanceHistory, leaveBalance, leaves] = await load(id, isValidMonth(wanted) ? wanted : undefined);
   const month = sheet.month ?? new Date().toISOString().slice(0, 7);
+  const plOn = (await getSettings()).pl;
   // The month's payroll figures (the same numbers as the Payroll page), and the salary slip for permanent staff.
   const payroll = admin ? await monthlyPayroll(month) : null;
   const pay = payroll?.rows.find((r) => r.employeeId === id) ?? null;
@@ -132,7 +133,7 @@ export async function EmployeePage({ id, month: wanted, viewer }: { id: string; 
                   <th className={table.thNum}>Theka</th>
                   <th className={table.thNum} title="Overtime + hours on short days and Sundays, after Theka">Total working hrs (H)</th>
                   <th className={table.thNum}>Contract pay</th>
-                  {COMPANY.plHalfDay && <th className={table.thNum} title="PL / holiday days × one day of minimum wages">PL</th>}
+                  {plOn && <th className={table.thNum} title="PL / holiday days × one day of minimum wages">PL</th>}
                   <th className={table.thNum}>Net payable</th>
                   <th className={table.thNum} title="Tea cups × ₹2.50 (deducted in Payroll)">Tea</th>
                   <th className={table.thNum} title="Advance still due after this month's cut">Advance due</th>
@@ -152,7 +153,7 @@ export async function EmployeePage({ id, month: wanted, viewer }: { id: string; 
                     <td className={table.num}>{s.thekaHours ? `−${s.thekaHours.toFixed(2)}h` : "—"}</td>
                     <td className={table.num}>{h2(s.normalHours)}</td>
                     <td className={table.num}>{s.contractPay ? fmtRupees(s.contractPay) : "—"}</td>
-                    {COMPANY.plHalfDay && <td className={table.num}>{s.plDays ? <span title={s.plDates.join(", ")}>{s.plDays} · {fmtRupees(s.plPay)}</span> : "—"}</td>}
+                    {plOn && <td className={table.num}>{s.plDays ? <span title={s.plDates.join(", ")}>{s.plDays} · {fmtRupees(s.plPay)}</span> : "—"}</td>}
                     <td className={table.num}><b>{fmtRupees(s.payableAmount)}</b></td>
                     <td className={table.num}>{s.teaAmount ? <span title={`${s.teaCups} cups × ₹${s.teaRate.toFixed(2)}`}>{s.teaCups} cups · {fmtRupees(s.teaAmount)}</span> : "—"}</td>
                     <td className={table.num}>{s.advanceDue ? <b className="text-accent">{fmtRupees(s.advanceDue)}</b> : "₹0"}</td>

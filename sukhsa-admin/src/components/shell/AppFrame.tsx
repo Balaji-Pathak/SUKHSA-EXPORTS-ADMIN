@@ -39,6 +39,7 @@ import {
   PackageX,
   PackageSearch,
   Settings,
+  SlidersHorizontal,
   ShoppingCart,
   Warehouse,
   ShieldCheck,
@@ -143,6 +144,7 @@ function navFor(role: AppRole): Section[] {
   const system = (items: Item[]): Group => ({ id: "system", label: "System", icon: Settings, items });
   const guards: Item = { href: "/admin/guards", label: "Guards", icon: ShieldCheck };
   const activity: Item = { href: "/admin/activity", label: "Activity log", short: "Activity", icon: History };
+  const settings: Item = { href: "/admin/settings", label: "Settings", icon: SlidersHorizontal };
 
   if (role === "super_admin")
     return [
@@ -153,13 +155,13 @@ function navFor(role: AppRole): Section[] {
         ],
       },
       { title: "Operations", items: [hr, production, orders, inventory, store, purchase] },
-      { items: [system([{ href: "/ceo/users", label: "Users & roles", short: "Users", icon: UserCog }, guards, activity])] },
+      { items: [system([{ href: "/ceo/users", label: "Users & roles", short: "Users", icon: UserCog }, guards, activity, settings])] },
     ];
   if (role === "admin")
     return [
       { items: [{ href: "/admin", label: "Overview", icon: LayoutDashboard, exact: true }] },
       { title: "Operations", items: [hr, production, orders, inventory, store, purchase] },
-      { items: [system([guards, activity])] },
+      { items: [system([guards, activity, settings])] },
     ];
   // Supervisor: the same order and group names as Admin, with only their pages.
   const pick = (hrefs: string[]) => inventory.items.filter((i) => hrefs.includes(i.href));

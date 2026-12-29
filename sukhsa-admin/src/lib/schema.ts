@@ -14,6 +14,7 @@ export const COLLECTIONS = {
   settings: "settings",
   auditLog: "audit_log",
   payrollRuns: "payroll_runs",
+  appSettings: "app_settings",
   notifications: "notifications",
   workTasks: "work_tasks",
   orders: "orders",
@@ -232,6 +233,8 @@ export interface OrderItem {
   productName?: string | null;
   stoneType?: string | null;
   packing?: string | null;
+  /** Stone orders: weight of one piece (a pair: Jaam + Runner) in kg when the line was saved. Missing on lines saved before weights (the product's weight now is shown). */
+  weightEach?: number | null;
   /** Pieces (or pairs) sent so far. Delivered with less than the quantity sent = the rest was closed. */
   sent?: number;
   delivered: boolean;
@@ -360,7 +363,7 @@ export interface AuditEntry {
   at: Date;
   actor: { id: string; email: string; role: string };
   action: string; // e.g. "employee.update"
-  entity: "employee" | "attendance" | "theka" | "tea" | "advance" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock" | "production" | "worklog" | "tool" | "vendor" | "rfq" | "po" | "option" | "cycle" | "workoption" | "bom";
+  entity: "employee" | "attendance" | "theka" | "tea" | "advance" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock" | "production" | "worklog" | "tool" | "vendor" | "rfq" | "po" | "option" | "cycle" | "workoption" | "bom" | "settings";
   entityId: string;
   reason?: string;
   changes?: Record<string, { from: unknown; to: unknown }>;
@@ -418,6 +421,8 @@ export interface PayrollRun {
    * Missing on a month frozen before that rule existed: those months keep counting every completed shift (0).
    */
   pfEsiMinMinutes?: number | null;
+  /** PF / ESI / PL switches the month was frozen with (Settings page). Missing on months frozen before them: PF and ESI on, PL as the company default. */
+  switches?: { pf: boolean; esi: boolean; pl: boolean } | null;
   events: { action: string; by: string; role: string; at: Date; note?: string | null; total?: number }[];
   updatedAt: Date;
 }
@@ -487,6 +492,8 @@ export interface AttendanceRecord {
   outTime: string | null;
   /** Total Away time (Pause -> Resume) in seconds. */
   pausedSeconds: number;
+  /** Overtime typed apart from In / Out (Fill attendance OT field), in minutes. Missing = none. */
+  otMinutes?: number;
   /** "on_duty" while inside, then "completed" / "short_shift" (payroll status). "open" = manual entry without Out. */
   status: string;
   /** Gate Desk live timer state (spec §4.5). */

@@ -5,7 +5,8 @@ import { ApiError } from "@/lib/api/errors";
 import { MONTH_RE } from "@/lib/dates";
 import { MAX_ADVANCE } from "@/lib/payroll";
 import { advanceStatus, setAdvanceCut, setAdvanceGiven } from "@/lib/services/advance";
-import { PL_ENABLED, plDates, plRateFor } from "@/lib/services/pl";
+import { plDates, plRateFor } from "@/lib/services/pl";
+import { getSettings } from "@/lib/services/settings";
 import { getEmployee } from "@/lib/services/employees";
 
 type P = { id: string };
@@ -18,12 +19,14 @@ const rupees = z.coerce.number().int("Whole rupees only").min(0).max(MAX_ADVANCE
 export const GET = withAuth<P>(STAFF_READ_ROLES, async (req, { params }, actor) => {
   const { month } = parse(z.object({ month: z.string().regex(MONTH_RE, "use YYYY-MM") }), searchParams(req));
   const emp = await getEmployee(params.id);
-  const [advance, pl, plRate] = await Promise.all([advanceStatus(params.id, month), plDates({ months: [month], employeeId: params.id }), plRateFor(emp, month)]);
+  const [advance, pl, plRate, settings] = await Promise.all([advanceStatus(params.id, month), plDates({ months: [month], employeeId: params.id }), plRateFor(emp, month), getSettings()]);
   return {
     advance,
     canGive: ATTENDANCE_BUILD_ROLES.includes(actor.role),
     canChangeCut: ADMIN_ROLES.includes(actor.role),
-    pl: { enabled: PL_ENABLED && emp.category === "permanent", dates: pl.get(`${params.id}|${month}`) ?? [], dayRate: plRate },
+    overtime: settings.overtime,
+    permanent: emp.category === "permanent",
+    pl: { enabled: settings.pl && emp.category === "permanent", dates: pl.get(`${params.id}|${month}`) ?? [], dayRate: plRate },
   };
 });
 

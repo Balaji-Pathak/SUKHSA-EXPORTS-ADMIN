@@ -35,10 +35,8 @@ export interface Company {
   stoneOrders?: boolean;
   /** Production cost: stones made (kg, from product weights) and the workers' hours x hourly rate (Sarvottam) */
   productionCost?: boolean;
-  /** PL / holiday days of permanent staff are paid one day of minimum wages: round(basic pay ÷ days without Sundays) (Sarvottam) */
-  plHalfDay?: boolean;
-  /** ESI is not deducted from this month ("YYYY-MM") on; earlier months keep their ESI (Sarvottam) */
-  esiOffFrom?: string;
+  /** Starting values of the Settings page switches (PF, ESI, PL, Overtime field), until someone changes them there */
+  settingsDefaults?: { pf?: boolean; esi?: boolean; pl?: boolean; overtime?: boolean };
   /** Work Management: daily work per department (Welding, Colour, Fitting, Spares), employee, quantity and hours (Sukhsa) */
   workManagement?: boolean;
 }
@@ -66,8 +64,7 @@ export const COMPANIES: Record<CompanyId, Company> = {
     productSizeWeight: true,
     stoneOrders: true,
     productionCost: true,
-    plHalfDay: true,
-    esiOffFrom: "2026-12",
+    settingsDefaults: { esi: false, pl: true, overtime: true },
   },
 };
 
