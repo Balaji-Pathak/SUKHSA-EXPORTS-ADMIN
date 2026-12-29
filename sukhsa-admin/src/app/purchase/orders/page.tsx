@@ -9,7 +9,8 @@ import { PdfPreviewButton } from "@/components/purchase/PdfPreviewButton";
 import { dateLabel, money } from "@/lib/purchase/rfq";
 import { PO_STATUS_LABEL } from "@/lib/purchase/po";
 import { RECEIPT_STATUS_LABEL, RECEIPT_STATUS_TONE, receiptStatus } from "@/lib/purchase/receipts";
-import { COMPANY, pageTitle } from "@/lib/company";
+import { pageTitle } from "@/lib/company";
+import { companyInfo } from "@/lib/services/settings";
 
 export const metadata: Metadata = { title: pageTitle("Purchase Orders") };
 export const dynamic = "force-dynamic";
@@ -23,7 +24,8 @@ export default async function PoListPage({ searchParams }: { searchParams: Promi
   const tab: PoTab = (PO_TABS as readonly string[]).includes(sp.tab ?? "") ? (sp.tab as PoTab) : "issued";
   const q = sp.q?.trim() ?? "";
   const [list, c] = await Promise.all([listPos({ tab, q }), poCounts()]);
-  const company = { name: COMPANY.name, address: COMPANY.slip?.address ?? [] };
+  const { name, address } = await companyInfo();
+  const company = { name, address };
   const href = (t: PoTab) => `/purchase/orders?${new URLSearchParams(Object.entries({ tab: t === "issued" ? "" : t, q }).filter(([, v]) => v) as [string, string][])}`;
 
   return (

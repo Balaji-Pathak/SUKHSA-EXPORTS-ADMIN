@@ -11,6 +11,7 @@ import { calculateDay, calculateMonth, countPayDays, isSundayDate, minutesToHour
 import { daysInMonth, fmtRupees, monthLabel, todayIST } from "@/lib/dates";
 import { confirmDialog } from "@/components/ui/dialogs";
 import { AdvanceBox } from "./AdvanceBox";
+import { appConfig } from "@/lib/client/app-config";
 
 interface Row {
   date: string;
@@ -73,6 +74,18 @@ export function FillAttendance({ employees, employeeId, defaultMonth, basePath =
   const [defIn, setDefIn] = useState("09:00");
   const [defOut, setDefOut] = useState("17:30");
   const [defAway, setDefAway] = useState(0);
+  // Default In / Out from the Settings page
+  useEffect(() => {
+    let live = true;
+    appConfig().then((c) => {
+      if (!live) return;
+      setDefIn(c.defaultIn);
+      setDefOut(c.defaultOut);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
   const [sundays, setSundays] = useState(false);
   const [rows, setRows] = useState<Row[]>([]);
   const [thekaByMonth, setThekaByMonth] = useState<Record<string, number>>({});

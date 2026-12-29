@@ -6,7 +6,7 @@ import { CheckCircle2, Copy, Gem, PackagePlus, Plus, Save, Send, Trash2, Scale }
 import { btn, field } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { MAX_PRODUCTS, QTY_MAX, ddmmyyyy, type Replacement, type Spare } from "@/lib/orders/fields";
-import { STONE_BRANDS, STONE_COLORS, STONE_PACKING, pairId, stoneParts, type StoneOption, fmtKg, kg, lineWeight } from "@/lib/orders/stone";
+import { withSaved, type StoneLists, pairId, stoneParts, type StoneOption, fmtKg, kg, lineWeight } from "@/lib/orders/stone";
 import { todayIST } from "@/lib/dates";
 import { cameFromApp } from "@/lib/client/nav-history";
 import { StonePartsPicker } from "./StonePartsPicker";
@@ -143,7 +143,7 @@ function checkLine(p: Draft, i: number, today: string): Errors {
  * a special note and the delivery date.
  * `mode`: "public" = the vendor link (no sign-in), "panel" = staff. `edit`: staff editing a saved order.
  */
-export function StoneOrderForm({ mode, catalog, edit }: { mode: "public" | "panel"; catalog: StoneOption[]; edit?: StoneOrderToEdit }) {
+export function StoneOrderForm({ mode, catalog, edit, lists }: { mode: "public" | "panel"; catalog: StoneOption[]; edit?: StoneOrderToEdit; lists: StoneLists }) {
   const router = useRouter();
   const today = todayIST();
   // Editing: a stone that is no longer offered (switched off) still shows on its saved line.
@@ -468,9 +468,9 @@ export function StoneOrderForm({ mode, catalog, edit }: { mode: "public" | "pane
               </div>
               {/* what the customer wants with it */}
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                <Pick key={`brand-${p.key}`} label="Brand" options={list(STONE_BRANDS)} allowOther value={p.brand} onChange={(v) => update(i, { brand: v }, ["brand"])} error={err(k("brand"))} />
-                <Pick label="Color" options={list(STONE_COLORS)} value={p.color} onChange={(v) => update(i, { color: v }, ["color"])} error={err(k("color"))} />
-                <Pick label="Packing" options={list(STONE_PACKING)} value={p.packing} onChange={(v) => update(i, { packing: v }, ["packing"])} error={err(k("packing"))} />
+                <Pick key={`brand-${p.key}`} label="Brand" options={list(lists.brands)} allowOther value={p.brand} onChange={(v) => update(i, { brand: v }, ["brand"])} error={err(k("brand"))} />
+                <Pick label="Color" options={list(withSaved(lists.colors, p.color))} value={p.color} onChange={(v) => update(i, { color: v }, ["color"])} error={err(k("color"))} />
+                <Pick label="Packing" options={list(withSaved(lists.packing, p.packing))} value={p.packing} onChange={(v) => update(i, { packing: v }, ["packing"])} error={err(k("packing"))} />
                 <label className="block">
                   <span className={field.label}>Quantity{chosen?.pair ? " (pairs)" : ""} {req}</span>
                   <input type="number" inputMode="numeric" min={1} max={QTY_MAX} step={1} value={p.quantity} onChange={(e) => update(i, { quantity: e.target.value }, ["quantity"])} placeholder={chosen?.pair ? "e.g. 20 pairs" : "e.g. 25"} className={`${field.input} ${err(k("quantity")) ? "border-red-400" : ""}`} aria-invalid={!!err(k("quantity"))} />
@@ -514,9 +514,9 @@ export function StoneOrderForm({ mode, catalog, edit }: { mode: "public" | "pane
               </div>
               {/* Spares: loose stones with this line. Replacements (with photos) are for staff; the public order link doesn't show them. */}
               <div className="space-y-4 border-t border-line pt-4">
-                <StonePartsPicker kind="spares" value={p.spares} onChange={(v) => update(i, { spares: v }, [])} title={`Spares for product ${i + 1}${chosen ? ` · ${chosen.name}` : ""}`} catalog={options} line={{ productId: p.productId, brand: p.brand, color: p.color, packing: p.packing }} />
+                <StonePartsPicker kind="spares" value={p.spares} onChange={(v) => update(i, { spares: v }, [])} title={`Spares for product ${i + 1}${chosen ? ` · ${chosen.name}` : ""}`} catalog={options} lists={lists} line={{ productId: p.productId, brand: p.brand, color: p.color, packing: p.packing }} />
                 {mode === "panel" && (
-                  <StonePartsPicker kind="replacements" value={p.replacements} onChange={(v) => update(i, { replacements: v }, [])} title={`Replacements for product ${i + 1}${chosen ? ` · ${chosen.name}` : ""}`} catalog={options} line={{ productId: p.productId, brand: p.brand, color: p.color, packing: p.packing }} />
+                  <StonePartsPicker kind="replacements" value={p.replacements} onChange={(v) => update(i, { replacements: v }, [])} title={`Replacements for product ${i + 1}${chosen ? ` · ${chosen.name}` : ""}`} catalog={options} lists={lists} line={{ productId: p.productId, brand: p.brand, color: p.color, packing: p.packing }} />
                 )}
               </div>
             </div>

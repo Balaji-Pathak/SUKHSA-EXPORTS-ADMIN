@@ -22,6 +22,7 @@ export const ACTION_LABEL: Record<string, string> = {
   "cycle.add": "Added a cycle time",
   "workoption.add": "Added to Production Setup",
   "workoption.delete": "Removed from Production Setup",
+  "workoption.rename": "Renamed a built-in Chakki part",
   "cycle.update": "Changed a cycle time",
   "cycle.delete": "Removed a cycle time",
   "worklog.update": "Edited work (Daily Production)",
@@ -126,6 +127,8 @@ export const ACTION_LABEL: Record<string, string> = {
   "bom.part_remove": "Removed a part from a BOM",
   "bom.import": "Added BOMs from the BOM sheet",
   "settings.update": "Changed Settings",
+  "settings.logo": "Uploaded a new logo",
+  "settings.logo_remove": "Went back to the built-in logo",
   "option.add": "Added a choice in Product Master",
   "option.remove": "Removed a choice from Product Master",
 };

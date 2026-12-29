@@ -8,7 +8,8 @@ import { btn, field } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
 import { todayIST } from "@/lib/dates";
-import { INSUFFICIENT, REJECT_REASONS, fmtQty, movementLabel, qtyProblem, roundQty, stockEffect, type MovementKind, type StockDirection } from "@/lib/inventory/catalog";
+import { INSUFFICIENT, fmtQty, movementLabel, qtyProblem, roundQty, stockEffect, type MovementKind, type StockDirection } from "@/lib/inventory/catalog";
+import { useRejectReasons } from "@/lib/client/use-reject-reasons";
 
 /** A product you can record stock for (what the picker and the form need). */
 export interface StockPick {
@@ -192,6 +193,7 @@ const KIND_HELP: Record<MovementKind, string> = {
  * Nothing can take the stock below 0 (the server checks it too).
  */
 export function StockEntryForm({ product, products = [], onDone, big = false, initialKind = "in" }: { product?: StockPick; products?: StockPick[]; onDone?: () => void; big?: boolean; initialKind?: MovementKind }) {
+  const reasons = useRejectReasons();
   const router = useRouter();
   const [picked, setPicked] = useState<StockPick | null>(product ?? null);
   const [kind, setKind] = useState<MovementKind>(initialKind);
@@ -284,7 +286,7 @@ export function StockEntryForm({ product, products = [], onDone, big = false, in
                 <option value="" disabled>
                   Choose a reason
                 </option>
-                {REJECT_REASONS.map((r) => (
+                {reasons.map((r) => (
                   <option key={r} value={r}>
                     {r}
                   </option>

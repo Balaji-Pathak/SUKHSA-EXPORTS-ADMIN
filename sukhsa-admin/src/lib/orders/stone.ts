@@ -8,9 +8,10 @@ import { COMPANY } from "@/lib/company";
  */
 export const STONE_ORDERS = !!COMPANY.stoneOrders;
 
-export const STONE_BRANDS = ["Grind Max", "Sarvottam", "Rupak", "Sukhsa", "Rasika", "Suhani"];
-export const STONE_COLORS = ["Blue", "White", "Grey", "Dark Blue", "Half", "Satin Blue", "Olive Blue", "Oxford Blue", "Mint Green", "Phirozi", "Yellow"];
-export const STONE_PACKING = ["Loose", "Carton", "Top Cover"];
+/** Brand, Color and Packing choices: Settings page (lib/settings.ts AppLists), passed to the forms. */
+export type StoneLists = { brands: string[]; colors: string[]; packing: string[] };
+/** A list with a saved value added at the end when it has since been taken off the list (editing keeps it). */
+export const withSaved = (list: string[], ...saved: (string | null | undefined)[]) => [...list, ...[...new Set(saved)].filter((v): v is string => !!v && !list.includes(v))];
 
 /** Inventory categories that are not stones (never offered in orders). Compared without case. */
 export const NOT_STONE_CATEGORIES = ["semi-finished", "raw material"];

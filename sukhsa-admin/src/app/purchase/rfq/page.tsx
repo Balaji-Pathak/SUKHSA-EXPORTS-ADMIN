@@ -7,9 +7,10 @@ import { Badge, Card, EmptyState, PageHeader, StatCard, btn, field, table } from
 import { RFQ_TABS, listRfqs, rfqCounts, type RfqTab } from "@/lib/services/purchase";
 import { STAGE_LABEL, STAGE_TONE, dateLabel, money, quoteFigures, rankQuotes, rfqStage } from "@/lib/purchase/rfq";
 import { todayIST } from "@/lib/dates";
-import { COMPANY, pageTitle } from "@/lib/company";
+import { pageTitle } from "@/lib/company";
 import { PdfPreviewButton } from "@/components/purchase/PdfPreviewButton";
 import type { Rfq } from "@/lib/schema";
+import { companyInfo } from "@/lib/services/settings";
 
 export const metadata: Metadata = { title: pageTitle("Requests for Quotation") };
 export const dynamic = "force-dynamic";
@@ -32,7 +33,8 @@ export default async function RfqListPage({ searchParams }: { searchParams: Prom
   const q = sp.q?.trim() ?? "";
   const [list, c] = await Promise.all([listRfqs({ tab, q }), rfqCounts()]);
   const today = todayIST();
-  const company = { name: COMPANY.name, address: COMPANY.slip?.address ?? [] };
+  const { name, address } = await companyInfo();
+  const company = { name, address };
   const href = (t: RfqTab) => `/purchase/rfq?${new URLSearchParams(Object.entries({ tab: t === "open" ? "" : t, q }).filter(([, v]) => v) as [string, string][])}`;
 
   return (

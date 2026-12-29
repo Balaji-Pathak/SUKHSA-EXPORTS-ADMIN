@@ -6,7 +6,8 @@ import { PageHeader } from "@/components/ui/ui";
 import { RfqForm } from "@/components/purchase/RfqForm";
 import { listVendors, productOptions, vendorView } from "@/lib/services/purchase";
 import { shiftDate, todayIST } from "@/lib/dates";
-import { COMPANY, pageTitle } from "@/lib/company";
+import { pageTitle } from "@/lib/company";
+import { companyInfo } from "@/lib/services/settings";
 
 export const metadata: Metadata = { title: pageTitle("New RFQ") };
 export const dynamic = "force-dynamic";
@@ -26,7 +27,7 @@ export default async function NewRfqPage() {
         canCreateProduct={INVENTORY_MANAGE_ROLES.includes(user.role)}
         vendors={vendors.map(vendorView)}
         today={today}
-        defaults={{ dueDate: shiftDate(today, 3), deliveryPlace: [COMPANY.name, ...(COMPANY.slip?.address ?? [])].join(", ") }}
+        defaults={{ dueDate: shiftDate(today, 3), deliveryPlace: (await companyInfo()).deliveryPlace }}
       />
     </div>
   );

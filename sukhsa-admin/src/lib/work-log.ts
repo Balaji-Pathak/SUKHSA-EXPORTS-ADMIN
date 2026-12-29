@@ -110,7 +110,8 @@ export const isBasePart = (d: Department, v: string) => (d === "colour" ? BASE_C
  *   part:       a new Chakki part (Colour, Fitting, or an added department with parts)
  */
 export interface WorkOption {
-  kind: "department" | "operation" | "part";
+  /** hide: a built-in Chakki part taken off its list (renaming one = a new part + hiding the old one) */
+  kind: "department" | "operation" | "part" | "hide";
   /** The department it belongs to (for a department: its own id) */
   department: string;
   value: string;
@@ -153,7 +154,8 @@ export function applyWorkOptions(list: WorkOption[] | null | undefined) {
     if (d === "spares") NO_OPTION_WORK.splice(0, NO_OPTION_WORK.length, "Handi Kasae", "Panni Lagana", ...more);
   }
   for (const d of Object.keys(PARTS)) {
-    const base = d === "colour" ? BASE_CHAKKI_PARTS : d === "fitting" ? BASE_FITTING_PARTS : [];
+    const hidden = new Set(added("hide", d));
+    const base = (d === "colour" ? BASE_CHAKKI_PARTS : d === "fitting" ? BASE_FITTING_PARTS : []).filter((v) => !hidden.has(v));
     PARTS[d]!.splice(0, PARTS[d]!.length, ...base, ...added("part", d).filter((v) => !base.includes(v)));
   }
 }

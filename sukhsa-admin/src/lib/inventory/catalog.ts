@@ -88,8 +88,7 @@ export function stockEffect(m: { kind: MovementKind; direction?: StockDirection 
 }
 
 
-/** Rejection reasons to choose from; "Other" asks what was wrong. */
-export const REJECT_REASONS = ["Damaged", "Defective / poor quality", "Wrong size or specification", "Wrong item", "Rusted / expired", "Other"] as const;
+/** Rejection reasons: the Settings page list (lib/settings.ts), then "Other", which asks what was wrong. */
 
 /** A product with no IN / OUT for this many days is "not moving". */
 export const IDLE_DAYS = 60;

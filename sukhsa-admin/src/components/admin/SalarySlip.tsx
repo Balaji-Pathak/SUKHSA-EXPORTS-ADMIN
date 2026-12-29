@@ -7,7 +7,7 @@ import { btn } from "@/components/ui/ui";
 import { Modal } from "@/components/ui/Modal";
 import { toast } from "@/components/ui/dialogs";
 import { pdfLogo } from "@/lib/client/pdf-logo";
-import { COMPANY } from "@/lib/company";
+import { slipCompany } from "@/lib/client/app-config";
 import { salarySlipName, type SalarySlip } from "@/lib/salary-slip";
 
 const icon =
@@ -26,8 +26,8 @@ export function SalarySlipButtons({ slip }: { slip: SalarySlip }) {
     setBusy(what);
     run(async () => {
       try {
-        const [{ buildSalarySlipPdf }, logo] = await Promise.all([import("@/lib/salary-slip-pdf"), pdfLogo()]);
-        const doc = buildSalarySlipPdf(slip, COMPANY, logo);
+        const [{ buildSalarySlipPdf }, logo, company] = await Promise.all([import("@/lib/salary-slip-pdf"), pdfLogo(), slipCompany()]);
+        const doc = buildSalarySlipPdf(slip, company, logo);
         if (what === "preview") setPdf(URL.createObjectURL(doc.output("blob")));
         else {
           doc.save(name);

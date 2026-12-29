@@ -8,7 +8,7 @@ import { PageHeader } from "@/components/ui/ui";
 import { OrderForm } from "@/components/orders/OrderForm";
 import { StoneOrderForm } from "@/components/orders/StoneOrderForm";
 import { STONE_ORDERS } from "@/lib/orders/stone";
-import { stoneCatalog } from "@/lib/services/stone-orders";
+import { stoneCatalog, stoneLists } from "@/lib/services/stone-orders";
 import { loadOrderOptions } from "@/lib/services/order-options";
 
 export const dynamic = "force-dynamic";
@@ -30,7 +30,7 @@ export default async function EditOrderPage({ params }: { params: Promise<{ orde
       </Link>
       <PageHeader title={`Edit order ${o.orderNo}`} subtitle="Change the name &amp; address, email or any product; add or remove products. Delivered products stay delivered." />
       {STONE_ORDERS ? (
-        <StoneOrderForm mode="panel" catalog={await stoneCatalog()} edit={{ id: v.id, orderNo: v.orderNo, address: v.address, email: v.email ?? "", items: v.items }} />
+        <StoneOrderForm mode="panel" catalog={await stoneCatalog()} lists={await stoneLists()} edit={{ id: v.id, orderNo: v.orderNo, address: v.address, email: v.email ?? "", items: v.items }} />
       ) : (
       <OrderForm
         options={await loadOrderOptions()}

@@ -150,7 +150,8 @@ export interface StockMovement {
 /** Production Setup: a department, operation or Chakki part added to Daily Production's lists. */
 export interface WorkOptionDoc {
   _id?: import("mongodb").ObjectId;
-  kind: "department" | "operation" | "part";
+  /** "hide": a built-in Chakki part taken off the list (old entries keep it) */
+  kind: "department" | "operation" | "part" | "hide";
   department: string;
   value: string;
   /** Upper-case value: "hopper fit" and "Hopper Fit" are the same */

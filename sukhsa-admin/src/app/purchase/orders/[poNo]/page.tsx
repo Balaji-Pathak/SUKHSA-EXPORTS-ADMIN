@@ -8,7 +8,8 @@ import { COLLECTIONS, type Product } from "@/lib/schema";
 import { getPo, listVendors, poView, productOptions, vendorView } from "@/lib/services/purchase";
 import { listCategories } from "@/lib/services/inventory";
 import { PoDetail } from "@/components/purchase/PoDetail";
-import { COMPANY, pageTitle } from "@/lib/company";
+import { pageTitle } from "@/lib/company";
+import { companyInfo } from "@/lib/services/settings";
 
 export const dynamic = "force-dynamic";
 
@@ -30,5 +31,6 @@ export default async function PoPage({ params }: { params: Promise<{ poNo: strin
   // Lines typed by hand can be added to Inventory from the Receive form
   const typed = p.status === "issued" && p.items.some((i) => !i.productId);
   const lists = typed ? { categories: (await listCategories()).filter((c) => c.active).map((c) => ({ id: c._id, name: c.name, tracksStock: c.tracksStock })), products: await productOptions() } : undefined;
-  return <PoDetail po={poView(p)} stockIds={stockIds} lists={lists} vendors={vendors} company={{ name: COMPANY.name, address: COMPANY.slip?.address ?? [] }} sender={user.name ?? null} />;
+  const info = await companyInfo();
+  return <PoDetail po={poView(p)} stockIds={stockIds} lists={lists} vendors={vendors} company={{ name: info.name, address: info.address }} sender={user.name ?? null} />;
 }

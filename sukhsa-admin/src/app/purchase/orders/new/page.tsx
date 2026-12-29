@@ -10,7 +10,8 @@ import { listCategories } from "@/lib/services/inventory";
 import { INVENTORY_MANAGE_ROLES } from "@/lib/access";
 import { RfqForm } from "@/components/purchase/RfqForm";
 import { shiftDate, todayIST } from "@/lib/dates";
-import { COMPANY, pageTitle } from "@/lib/company";
+import { pageTitle } from "@/lib/company";
+import { companyInfo } from "@/lib/services/settings";
 
 export const metadata: Metadata = { title: pageTitle("New Purchase Order") };
 export const dynamic = "force-dynamic";
@@ -36,7 +37,7 @@ export default async function NewPoPage({ searchParams }: { searchParams: Promis
           canCreateProduct={INVENTORY_MANAGE_ROLES.includes(user.role)}
           vendors={vendors.map(vendorView)}
           today={today}
-          defaults={{ dueDate: today, deliveryPlace: [COMPANY.name, ...(COMPANY.slip?.address ?? [])].join(", ") }}
+          defaults={{ dueDate: today, deliveryPlace: (await companyInfo()).deliveryPlace }}
         />
       </div>
     );

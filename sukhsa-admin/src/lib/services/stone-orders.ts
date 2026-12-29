@@ -6,7 +6,8 @@ import { COLLECTIONS, type OrderItem, type Product, type ProductCategory } from 
 import { ApiError } from "@/lib/api/errors";
 import { DATE_RE } from "@/lib/dates";
 import { MAX_PRODUCTS, MAX_REPLACEMENTS, MAX_SPARES, QTY_MAX, REASON_MAX, SPARE_STONE, type Replacement, type Spare } from "@/lib/orders/fields";
-import { NOT_STONE_CATEGORIES, STONE_COLORS, STONE_PACKING, pairId, pairName, pairOptions, pairWeight, stoneParts, stoneSizeLabel, type StoneOption } from "@/lib/orders/stone";
+import { NOT_STONE_CATEGORIES, pairId, pairName, pairOptions, pairWeight, stoneParts, stoneSizeLabel, type StoneLists, type StoneOption } from "@/lib/orders/stone";
+import { getConfig } from "./settings";
 
 /**
  * Stone orders (Sarvottam): the products that can be ordered and the checks on an order line.
@@ -17,6 +18,12 @@ import { NOT_STONE_CATEGORIES, STONE_COLORS, STONE_PACKING, pairId, pairName, pa
  * Active stone products (every category except Semi-Finished and Raw Material), by type, size and variant,
  * with the Jaam + Runner pairs (Red, Black) where a size has both stones.
  */
+/** Brand, Color and Packing choices for the order forms (Settings page). */
+export async function stoneLists(): Promise<StoneLists> {
+  const { lists } = await getConfig();
+  return { brands: lists.stoneBrands, colors: lists.stoneColors, packing: lists.stonePacking };
+}
+
 export async function stoneCatalog(): Promise<StoneOption[]> {
   const db = await getDb();
   const [cats, products] = await Promise.all([
@@ -38,15 +45,15 @@ export async function stoneCatalog(): Promise<StoneOption[]> {
 }
 const idOfType = (cats: ProductCategory[], type: string) => String(cats.find((c) => c.name === type)!._id);
 
-const choice = (label: string, options: string[]) =>
-  z.string({ message: `Choose ${label.toLowerCase()}` }).trim().min(1, `Choose ${label.toLowerCase()}`).refine((v) => options.includes(v), `Choose one of the listed ${label.toLowerCase()} options`);
+/** Color / Packing: checked against the Settings page lists in stoneItems (a saved order keeps what it had). */
+const choice = (label: string) => z.string({ message: `Choose ${label.toLowerCase()}` }).trim().min(1, `Choose ${label.toLowerCase()}`).max(60, `${label} is too long`);
 
 /** A spare or replacement stone: which stone, its brand, color and packing (as on an order line), and how many. */
 const stonePartShape = {
   productId: z.string({ message: "Choose the stone" }).trim().min(1, "Choose the stone").max(60),
   brand: z.string({ message: "Choose the brand" }).trim().min(1, "Choose the brand").max(80, "Brand is too long"),
-  color: choice("Color", STONE_COLORS),
-  packing: choice("Packing", STONE_PACKING),
+  color: choice("Color"),
+  packing: choice("Packing"),
   qty: z.coerce.number({ message: "Enter the quantity" }).int("Quantity must be a whole number").min(1, "Quantity must be at least 1").max(QTY_MAX, `Quantity can be at most ${QTY_MAX}`),
 };
 
@@ -60,8 +67,8 @@ export const stoneProductInput = z.object({
     .max(QTY_MAX, `Quantity can be at most ${QTY_MAX}`),
   /** Listed brand, or any brand typed under "Other" */
   brand: z.string({ message: "Choose the brand" }).trim().min(1, "Choose the brand").max(80, "Brand is too long"),
-  color: choice("Color", STONE_COLORS),
-  packing: choice("Packing", STONE_PACKING),
+  color: choice("Color"),
+  packing: choice("Packing"),
   expectedDelivery: z.string().regex(DATE_RE, "Choose the expected delivery date"),
   note: z.string().trim().max(500, "Special note is too long").default(""),
   /** Loose stones wanted with this line: the same choices as an order line (stone, brand, color, packing) and a quantity */
@@ -92,6 +99,22 @@ export type StoneOrderInput = z.infer<typeof stoneOrderInput>;
  */
 export async function stoneItems(items: StoneOrderInput["items"], before: (OrderItem | null)[] = []) {
   const catalog = new Map((await stoneCatalog()).map((s) => [s.id, s]));
+  const { lists } = await getConfig();
+  // Color / Packing: from the Settings lists, or (editing) one this line already had, even if it has since been taken off a list
+  const listed = (i: number, field: string, label: string, list: string[], v: string) => {
+    const b = before[i];
+    const had = b && [b.color, b.packing, ...[...(b.spares ?? []), ...(b.replacements ?? [])].flatMap((x) => [x.color, x.packing])].includes(v);
+    if (!list.includes(v) && !had) throw new ApiError(400, `Product ${i + 1}: choose one of the listed ${label.toLowerCase()} options`, [{ field, message: `Choose one of the listed ${label.toLowerCase()} options` }]);
+  };
+  items.forEach((p, i) => {
+    listed(i, `items.${i}.color`, "Color", lists.stoneColors, p.color);
+    listed(i, `items.${i}.packing`, "Packing", lists.stonePacking, p.packing);
+    for (const [kind, rows] of [["spares", p.spares ?? []], ["replacements", p.replacements ?? []]] as const)
+      rows.forEach((r, j) => {
+        listed(i, `items.${i}.${kind}.${j}.color`, "Color", lists.stoneColors, r.color);
+        listed(i, `items.${i}.${kind}.${j}.packing`, "Packing", lists.stonePacking, r.packing);
+      });
+  });
   const savedId = (b: OrderItem | null | undefined) => (b?.productId ? (b.pairProductId ? pairId(b.productId, b.pairProductId) : b.productId) : null);
   const missing = items.filter((p, i) => !catalog.has(p.productId) && savedId(before[i]) === p.productId).map((p) => p.productId);
   // Stones kept from the saved order but no longer offered (switched off): read them as they are now.

@@ -5,7 +5,8 @@ import { PURCHASE_ROLES } from "@/lib/access";
 import { activePo, getRfq, lastPrices, listVendors, rfqView, vendorView } from "@/lib/services/purchase";
 import { RfqDetail } from "@/components/purchase/RfqDetail";
 import { todayIST } from "@/lib/dates";
-import { COMPANY, pageTitle } from "@/lib/company";
+import { pageTitle } from "@/lib/company";
+import { companyInfo } from "@/lib/services/settings";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,7 @@ export default async function RfqPage({ params }: { params: Promise<{ rfqNo: str
   const user = await requireRole(PURCHASE_ROLES);
   const r = await getRfq((await params).rfqNo);
   if (!r) notFound();
-  const [vendors, last, po] = await Promise.all([listVendors({ includeInactive: true }), lastPrices(r), activePo(String(r._id))]);
+  const [vendors, last, po, info] = await Promise.all([listVendors({ includeInactive: true }), lastPrices(r), activePo(String(r._id)), companyInfo()]);
   const ids = new Set(r.vendors.map((v) => v.vendorId));
   return (
     <RfqDetail
@@ -27,7 +28,7 @@ export default async function RfqPage({ params }: { params: Promise<{ rfqNo: str
       last={last}
       po={po ? { poNo: po.poNo, total: po.total } : null}
       today={todayIST()}
-      company={{ name: COMPANY.name, address: COMPANY.slip?.address ?? [] }}
+      company={{ name: info.name, address: info.address }}
       sender={user.name ?? null}
     />
   );

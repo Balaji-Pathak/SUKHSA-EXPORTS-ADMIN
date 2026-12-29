@@ -5,16 +5,16 @@ import { Gem, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
 import { MAX_REPLACEMENTS, MAX_SPARES, QTY_MAX, REASON_MAX, SPARE_STONE, spareLabel, type Replacement } from "@/lib/orders/fields";
-import { STONE_BRANDS, STONE_COLORS, STONE_PACKING, type StoneOption } from "@/lib/orders/stone";
+import { withSaved, type StoneLists, type StoneOption } from "@/lib/orders/stone";
 import { ReplacementPhoto, ViewPhotoButton } from "./ReplacementPhoto";
 
 /** One line in the pop-up, as typed. */
 type Row = { id: number; type: string; size: string; productId: string; brand: string; brandOther: boolean; color: string; packing: string; qty: string; reason: string; photoId: string; uploading?: boolean };
 type Defaults = Pick<Row, "productId" | "brand" | "color" | "packing">;
 let nextId = 1;
-const row = (r: Partial<Omit<Row, "id">> = {}): Row => {
+const row = (brands: string[], r: Partial<Omit<Row, "id">> = {}): Row => {
   const brand = r.brand ?? "";
-  return { id: nextId++, type: "", size: "", productId: "", color: "", packing: "", qty: "", reason: "", photoId: "", ...r, brand, brandOther: brand !== "" && !STONE_BRANDS.includes(brand) };
+  return { id: nextId++, type: "", size: "", productId: "", color: "", packing: "", qty: "", reason: "", photoId: "", ...r, brand, brandOther: brand !== "" && !brands.includes(brand) };
 };
 
 const isEmpty = (r: Row) => !r.productId && !r.qty.trim() && !r.reason.trim() && !r.photoId;
@@ -71,6 +71,7 @@ export function StonePartsPicker({
   title,
   catalog,
   line,
+  lists,
 }: {
   kind: "spares" | "replacements";
   value: Replacement[];
@@ -79,6 +80,8 @@ export function StonePartsPicker({
   catalog: StoneOption[];
   /** The product line's own choices, used to start a new line */
   line: Defaults;
+  /** Brand, Color and Packing choices (Settings page) */
+  lists: StoneLists;
 }) {
   const T = TEXT[kind];
   const isRep = kind === "replacements";
@@ -100,7 +103,7 @@ export function StonePartsPicker({
   /** A row with its Type and Size filled in from its stone. */
   const withPlace = (r: Partial<Omit<Row, "id">>) => {
     const s = opts.find((x) => x.id === r.productId);
-    return row({ ...r, type: s?.type ?? "", size: s?.size ?? "" });
+    return row(lists.brands, { ...r, type: s?.type ?? "", size: s?.size ?? "" });
   };
 
   const start = () => {
@@ -249,7 +252,7 @@ export function StonePartsPicker({
                         aria-label={`${n} brand`}
                       >
                         <option value="">Brand…</option>
-                        {STONE_BRANDS.map((b) => (
+                        {lists.brands.map((b) => (
                           <option key={b} value={b}>
                             {b}
                           </option>
@@ -262,7 +265,7 @@ export function StonePartsPicker({
                     <div className="min-w-0">
                       <select value={r.color} onChange={(e) => set(r.id, { color: e.target.value })} className={`${field.input} ${err.color ? "border-red-400" : ""}`} aria-label={`${n} color`}>
                         <option value="">Color…</option>
-                        {STONE_COLORS.map((c) => (
+                        {withSaved(lists.colors, r.color).map((c) => (
                           <option key={c} value={c}>
                             {c}
                           </option>
@@ -273,7 +276,7 @@ export function StonePartsPicker({
                     <div className="min-w-0">
                       <select value={r.packing} onChange={(e) => set(r.id, { packing: e.target.value })} className={`${field.input} ${err.packing ? "border-red-400" : ""}`} aria-label={`${n} packing`}>
                         <option value="">Packing…</option>
-                        {STONE_PACKING.map((c) => (
+                        {withSaved(lists.packing, r.packing).map((c) => (
                           <option key={c} value={c}>
                             {c}
                           </option>

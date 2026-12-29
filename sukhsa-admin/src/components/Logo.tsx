@@ -1,14 +1,10 @@
-import Image from "next/image";
 import { BRAND } from "@/lib/brand";
 
+const LOGO_URL = "/api/public/logo";
+
 /**
- * The company's full logo (see src/lib/brand.ts).
- *
- * Imported statically, so Next.js:
- *  - gives it a content-hashed URL, cached by browsers and Vercel's CDN for a year,
- *  - serves a resized AVIF/WebP copy at the size shown instead of the full PNG,
- *  - knows its width/height, so the page never jumps while it loads.
- * It sits on a white card so the black "Exports" text stays readable in dark mode.
+ * The company's full logo: the one uploaded on the Settings page, else the built-in one (src/lib/brand.ts).
+ * It sits on a white card so dark text in the logo stays readable in dark mode.
  * (The small browser-tab icon is set in src/app/layout.tsx.)
  */
 export function BrandLogo({
@@ -25,13 +21,9 @@ export function BrandLogo({
 }) {
   return (
     <span className={`inline-block border border-line bg-white shadow-sm ${compact ? "rounded-xl px-1.5 py-1" : "rounded-2xl px-3 py-2"} ${className}`}>
-      <Image
-        src={BRAND.logo}
-        alt={BRAND.alt}
-        sizes={`${width}px`}
-        priority={priority}
-        style={{ width, height: "auto" }}
-      />
+      {/* The Settings page's logo, else the built-in one (served by /api/public/logo) */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={LOGO_URL} alt={BRAND.alt} width={width} fetchPriority={priority ? "high" : undefined} style={{ width, height: "auto", display: "block" }} />
     </span>
   );
 }

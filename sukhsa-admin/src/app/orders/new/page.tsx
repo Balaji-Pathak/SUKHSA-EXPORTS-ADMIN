@@ -4,7 +4,7 @@ import { OrderForm } from "@/components/orders/OrderForm";
 import { StoneOrderForm } from "@/components/orders/StoneOrderForm";
 import { pageTitle } from "@/lib/company";
 import { STONE_ORDERS } from "@/lib/orders/stone";
-import { stoneCatalog } from "@/lib/services/stone-orders";
+import { stoneCatalog, stoneLists } from "@/lib/services/stone-orders";
 import { loadOrderOptions } from "@/lib/services/order-options";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +15,7 @@ export default async function NewOrderPage() {
   return (
     <div className="animate-rise mx-auto max-w-5xl">
       <PageHeader title="New order" subtitle="Order details once, then add as many products as needed." />
-      {STONE_ORDERS ? <StoneOrderForm mode="panel" catalog={await stoneCatalog()} /> : <OrderForm mode="panel" options={await loadOrderOptions()} />}
+      {STONE_ORDERS ? <StoneOrderForm mode="panel" catalog={await stoneCatalog()} lists={await stoneLists()} /> : <OrderForm mode="panel" options={await loadOrderOptions()} />}
     </div>
   );
 }

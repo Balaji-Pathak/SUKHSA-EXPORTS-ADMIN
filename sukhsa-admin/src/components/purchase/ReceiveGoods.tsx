@@ -10,11 +10,12 @@ import { DispatchFields } from "@/components/inventory/DispatchFields";
 import { api } from "@/lib/client/api";
 import { todayIST } from "@/lib/dates";
 import { EMPTY_DISPATCH, readDispatch, type DispatchForm } from "@/lib/inventory/dispatch";
-import { REJECT_REASONS, fmtQty, qtyProblem, roundQty } from "@/lib/inventory/catalog";
+import { fmtQty, qtyProblem, roundQty } from "@/lib/inventory/catalog";
 import { dateLabel } from "@/lib/purchase/rfq";
 import { receivedByItem } from "@/lib/purchase/receipts";
 import type { PoView, ProductOption } from "@/lib/services/purchase";
 import { LinkToInventory, type CategoryOption } from "./LinkToInventory";
+import { useRejectReasons } from "@/lib/client/use-reject-reasons";
 
 /** For "Add to Inventory" on lines typed by hand */
 export interface LinkLists {
@@ -34,6 +35,7 @@ const badQty = (s: string) => (s.trim() === "" ? null : Number(s) === 0 ? null :
  * (recorded, not added to stock), up to what is pending. "Receive all pending" fills every line.
  */
 export function ReceiveGoods({ po, stockIds, lists, onClose }: { po: PoView; stockIds: string[]; lists?: LinkLists; onClose: () => void }) {
+  const reasons = useRejectReasons();
   const router = useRouter();
   const [pending, start] = useTransition();
   const got = useMemo(() => receivedByItem(po), [po]);
@@ -161,7 +163,7 @@ export function ReceiveGoods({ po, stockIds, lists, onClose }: { po: PoView; sto
                       <span className="mb-1 block text-xs font-medium text-ink-soft">Reason <span className="text-red-600">*</span></span>
                       <select value={r.reason} onChange={(e) => set(i.id, "reason", e.target.value)} aria-label={`Rejection reason of ${i.name}`} className={field.input}>
                         <option value="">Choose reason…</option>
-                        {REJECT_REASONS.map((x) => (
+                        {reasons.map((x) => (
                           <option key={x} value={x}>{x}</option>
                         ))}
                       </select>

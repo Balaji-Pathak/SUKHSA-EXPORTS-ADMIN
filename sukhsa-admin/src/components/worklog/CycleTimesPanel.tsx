@@ -2,13 +2,13 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Pencil, Plus, Search, Timer, Trash2, X } from "lucide-react";
+import { Check, EyeOff, Pencil, Plus, Search, Timer, Trash2, X } from "lucide-react";
 import { FormError } from "@/components/ui/Modal";
 import { Card, btn, field } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
 import { cycleText, fmtSeconds, type CycleRule } from "@/lib/cycle-times";
-import { DEPARTMENTS, DEPT_LABEL, applyWorkOptions, hasChakki, isBaseDepartment, tonsWork, type Department } from "@/lib/work-log";
+import { DEPARTMENTS, DEPT_LABEL, applyWorkOptions, chakkiPartsFor, hasChakki, isBaseDepartment, isBasePart, tonsWork, type Department } from "@/lib/work-log";
 import type { WorkOptionView } from "@/lib/services/work-options";
 
 type Jobs = Record<Department, { operations: string[]; parts: string[]; options: Record<string, string[]> }>;
@@ -40,8 +40,8 @@ function TimeBoxes({ perTon, value, onChange, label }: { perTon: boolean; value:
 }
 
 /** A small "+ New" form: a name (and, for a department, whether it has Chakki parts). */
-function NewItem({ label, onSave, withParts, onClose }: { label: string; onSave: (value: string, parts: boolean) => Promise<void>; withParts?: boolean; onClose: () => void }) {
-  const [value, setValue] = useState("");
+function NewItem({ label, onSave, withParts, onClose, start: first = "" }: { label: string; onSave: (value: string, parts: boolean) => Promise<void>; withParts?: boolean; onClose: () => void; start?: string }) {
+  const [value, setValue] = useState(first);
   const [parts, setParts] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -90,6 +90,8 @@ export function CycleTimesPanel({ rules, jobs, employees, added }: { rules: Cycl
   const [q, setQ] = useState("");
   const [show, setShow] = useState<"" | Department>("");
   const [creating, setCreating] = useState<"" | "department" | "operation" | "part">("");
+  /** Renaming this built-in Chakki part */
+  const [renaming, setRenaming] = useState("");
   const [dept, setDept] = useState<Department>("fitting");
   const [operation, setOperation] = useState("");
   const [part, setPart] = useState("");
@@ -122,6 +124,36 @@ export function CycleTimesPanel({ rules, jobs, employees, added }: { rules: Cycl
     else if (kind === "operation") (setOperation(o.value), setPart(""));
     else setPart(o.value);
   };
+  /** Rename a built-in Chakki part: a new part takes its place, the old name comes off the list (old entries keep it). */
+  const rename = async (from: string, value: string) => {
+    const o = await api<WorkOptionView>("/api/v1/work-options", { method: "POST", body: { kind: "part", department: dept, value, replaces: from } });
+    toast(`${from} renamed to ${o.value}`);
+    if (part === from) setPart(o.value);
+    router.refresh();
+  };
+  const hide = async (value: string) => {
+    if (!(await confirmDialog({ title: `Hide the part ${value}?`, message: "It comes off the lists for new work. Old entries keep it, and you can show it again any time.", confirmLabel: "Hide" }))) return;
+    start(async () => {
+      try {
+        await api("/api/v1/work-options", { method: "POST", body: { kind: "hide", department: dept, value } });
+        toast(`${value} hidden`);
+        if (part === value) setPart("");
+        router.refresh();
+      } catch (e) {
+        toast((e as Error).message, "error");
+      }
+    });
+  };
+  const showAgain = (o: WorkOptionView) =>
+    start(async () => {
+      try {
+        await api(`/api/v1/work-options/${o.id}`, { method: "DELETE" });
+        toast(`${o.value} is back on the list`);
+        router.refresh();
+      } catch (e) {
+        toast((e as Error).message, "error");
+      }
+    });
   const removeAdded = async (o: WorkOptionView) => {
     const what = o.kind === "department" ? "department" : o.kind === "operation" ? "operation" : "Chakki part";
     if (!(await confirmDialog({ title: `Remove the ${what} ${o.value}?`, message: "Only possible while no work and no cycle time uses it.", confirmLabel: "Remove", tone: "danger" }))) return;
@@ -138,7 +170,9 @@ export function CycleTimesPanel({ rules, jobs, employees, added }: { rules: Cycl
       }
     });
   };
-  const mine = added.filter((o) => o.department === dept && o.kind !== "department");
+  const mine = added.filter((o) => o.department === dept && o.kind !== "department" && o.kind !== "hide");
+  const hiddenHere = added.filter((o) => o.department === dept && o.kind === "hide");
+  const builtInParts = hasChakki(dept) ? chakkiPartsFor(dept).filter((v) => isBasePart(dept, v)) : [];
   const thisDept = added.find((o) => o.kind === "department" && o.department === dept);
   const add = () =>
     start(async () => {
@@ -254,6 +288,31 @@ export function CycleTimesPanel({ rules, jobs, employees, added }: { rules: Cycl
           </div>
           {creating === "operation" && <NewItem label={`New ${dept === "spares" ? "Spares work" : "operation"} in ${DEPT_LABEL[dept]}`} onSave={(v) => create("operation", v, false)} onClose={() => setCreating("")} />}
           {creating === "part" && <NewItem label={`New Chakki part in ${DEPT_LABEL[dept]}`} onSave={(v) => create("part", v, false)} onClose={() => setCreating("")} />}
+          {renaming && <NewItem key={renaming} start={renaming} label={`Rename ${renaming} (old entries keep “${renaming}”)`} onSave={(v) => rename(renaming, v)} onClose={() => setRenaming("")} />}
+          {(builtInParts.length > 0 || hiddenHere.length > 0) && (
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-ink-faint">Built-in parts of {DEPT_LABEL[dept]}:</span>
+              {builtInParts.map((v) => (
+                <span key={v} className="inline-flex items-center gap-1 rounded-full border border-line px-2 py-0.5 font-semibold text-ink-soft">
+                  {v}
+                  <button type="button" onClick={() => setRenaming(v)} aria-label={`Rename ${v}`} title="Rename" className="rounded-full hover:text-brand">
+                    <Pencil className="size-3" />
+                  </button>
+                  <button type="button" onClick={() => hide(v)} aria-label={`Hide ${v}`} title="Hide" className="rounded-full hover:text-red-600">
+                    <EyeOff className="size-3" />
+                  </button>
+                </span>
+              ))}
+              {hiddenHere.map((o) => (
+                <span key={o.id} className="inline-flex items-center gap-1 rounded-full border border-dashed border-line px-2 py-0.5 text-ink-faint line-through decoration-1">
+                  {o.value}
+                  <button type="button" onClick={() => showAgain(o)} className="rounded-full font-semibold text-brand no-underline hover:underline" style={{ textDecoration: "none" }}>
+                    Show again
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
           <FormError message={error} />
           {dept === "colour" && <p className="text-xs text-ink-faint">Colour times are for any colour. New colours are added in Product Master (Color).</p>}
           {(mine.length > 0 || thisDept) && (
