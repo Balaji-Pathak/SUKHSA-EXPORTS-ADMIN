@@ -354,6 +354,8 @@ export interface MovementRow {
   qty: number;
   /** OUT made from an order: cancelled as a whole line, never edited */
   orderNo?: string | null;
+  /** Made by receiving goods on a PO: changed only from the PO */
+  poRef?: string | null;
 }
 
 /**
@@ -376,6 +378,7 @@ export function MovementActions({ movement: m, stockNow, canManage = false }: { 
   const blocked = qty === "" || !!qtyProblem(n) || (after !== null && after < 0) || !changed;
   const rejected = m.kind === "rejected";
   if (m.cancelled || (rejected && !canManage)) return null;
+  if (m.poRef) return <span className="text-xs text-ink-faint" title="Cancel the receipt on the PO to undo it">From {m.poRef.split(" · ")[0]}</span>;
 
   const save = () =>
     start(async () => {

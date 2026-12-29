@@ -128,6 +128,8 @@ export interface StockMovement {
   dispatch?: import("@/lib/inventory/dispatch").Dispatch;
   /** OUT made from an order: which order, product line and send it belongs to */
   order?: { id: string; orderNo: string; itemId: string; dispatchId: string };
+  /** IN / Rejected made by receiving goods on a Purchase Order: cancelled only from the PO */
+  po?: { id: string; poNo: string; receiptId: string; receiptNo: number; itemId: string };
   at: Date;
   by: { id: string; email: string; name?: string | null; role: string };
   /** What it said before each edit, oldest first */
@@ -727,6 +729,14 @@ export interface PurchaseOrder {
   gst: number;
   total: number;
   status: "issued" | "cancelled";
+  /** Goods received against the PO, one per delivery (lib/purchase/receipts.ts). Old POs have none. */
+  receipts?: import("@/lib/purchase/receipts").PoReceipt[];
+  /** Kept in step with the receipts, for the lists: missing = open */
+  receiving?: import("@/lib/purchase/receipts").ReceiveState;
+  /** Closed: the vendor won't send the rest (can be reopened) */
+  closed?: { reason: string | null; by: string; at: Date } | null;
+  /** Goes up on every receipt change, so two people saving at the same moment can't both pass */
+  receiptRev?: number | null;
   sentAt: Date | null;
   sentBy: string | null;
   sentCount: number;

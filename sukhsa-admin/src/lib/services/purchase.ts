@@ -11,7 +11,8 @@ import { diff, logChange } from "./audit";
 
 /**
  * Purchase (CEO and Admin): vendors, Requests for Quotation and Purchase Orders. Rules: src/lib/purchase/rfq.ts, po.ts.
- * Nothing here touches stock, products or payroll: a product on an RFQ is only referred to.
+ * Nothing here touches stock, products or payroll: a product on an RFQ is only referred to. Receiving goods on a PO
+ * (which does make stock entries) is in ./po-receipts.ts.
  */
 
 let ready: Promise<unknown> | null = null;
@@ -627,18 +628,22 @@ export async function cancelPo(id: string, input: z.infer<typeof cancelInput>, a
   const { pos } = await cols();
   const p = await findPo(id);
   if (p.status === "cancelled") throw new ApiError(409, `${p.poNo} is already cancelled`);
-  await pos.updateOne({ _id: p._id }, { $set: { status: "cancelled", cancelled: { reason: input.reason, by: who(actor), at: new Date() }, updatedAt: new Date() } });
+  const live = (p.receipts ?? []).filter((r) => !r.cancelled);
+  if (live.length) throw new ApiError(409, `Goods were received on ${p.poNo} (receipt ${live.map((r) => r.no).join(", ")}). Cancel those receipts first, or Close the PO instead.`);
+  const done = await pos.updateOne({ _id: p._id, receiptRev: p.receiptRev ?? null }, { $set: { status: "cancelled", cancelled: { reason: input.reason, by: who(actor), at: new Date() }, updatedAt: new Date() } });
+  if (!done.matchedCount) throw new ApiError(409, `${p.poNo} was changed by someone else just now. Reload and try again.`);
   await logChange(actor, { action: "po.cancel", entity: "po", entityId: p.poNo, changes: diff(null, { reason: input.reason ?? "-" }) });
   return { ok: true };
 }
 
-export const PO_TABS = ["issued", "cancelled", "all"] as const;
+export const PO_TABS = ["issued", "receive", "cancelled", "all"] as const;
 export type PoTab = (typeof PO_TABS)[number];
 
 export async function listPos(f: { tab: PoTab; q?: string }) {
   const { pos } = await cols();
   const q: Record<string, unknown> = {};
-  if (f.tab !== "all") q.status = f.tab;
+  if (f.tab === "receive") Object.assign(q, { status: "issued", closed: null, receiving: { $ne: "received" } });
+  else if (f.tab !== "all") q.status = f.tab;
   if (f.q?.trim()) {
     const rx = new RegExp(f.q.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
     q.$or = [{ poNo: rx }, { rfqNo: rx }, { "vendor.name": rx }, { "items.name": rx }, { "items.productCode": rx }];
@@ -649,12 +654,13 @@ export async function listPos(f: { tab: PoTab; q?: string }) {
 export async function poCounts() {
   const { pos } = await cols();
   const month = todayIST().slice(0, 7);
-  const [issued, thisMonth, notSent] = await Promise.all([
+  const [issued, thisMonth, notSent, toReceive] = await Promise.all([
     pos.countDocuments({ status: "issued" }),
     pos.find({ status: "issued", date: { $gte: `${month}-01` } }, { projection: { total: 1 } }).toArray(),
     pos.countDocuments({ status: "issued", sentCount: 0 }),
+    pos.countDocuments({ status: "issued", closed: null, receiving: { $ne: "received" } }),
   ]);
-  return { issued, monthCount: thisMonth.length, monthValue: thisMonth.reduce((s, p) => s + p.total, 0), notSent };
+  return { issued, monthCount: thisMonth.length, monthValue: thisMonth.reduce((s, p) => s + p.total, 0), notSent, toReceive };
 }
 
 export async function getPo(poNo: string) {
@@ -667,6 +673,8 @@ export const poView = (p: PurchaseOrder) => ({
   paymentTerms: p.paymentTerms, terms: p.terms, items: p.items, gstPercent: p.gstPercent, freight: p.freight, subtotal: p.subtotal, gst: p.gst, total: p.total,
   status: p.status, sentAt: p.sentAt?.toISOString() ?? null, sentBy: p.sentBy, sentCount: p.sentCount,
   cancelled: p.cancelled ? { ...p.cancelled, at: p.cancelled.at.toISOString() } : null,
+  receipts: (p.receipts ?? []).map((r) => ({ ...r, dispatch: { vehicleNo: r.dispatch.vehicleNo, driverName: r.dispatch.driverName, driverMobile: r.dispatch.driverMobile }, at: r.at.toISOString(), cancelled: r.cancelled ? { ...r.cancelled, at: r.cancelled.at.toISOString() } : null })),
+  closed: p.closed ? { ...p.closed, at: p.closed.at.toISOString() } : null,
   preparedBy: { name: p.preparedBy.name, role: p.preparedBy.role }, createdAt: p.createdAt.toISOString(),
 });
 export type PoView = ReturnType<typeof poView>;

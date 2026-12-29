@@ -111,6 +111,8 @@ export const movementView = (m: StockMovement) => ({
   date: m.date ?? null,
   dispatch: m.kind !== "rejected" ? (m.dispatch ?? null) : null,
   orderNo: m.order?.orderNo ?? null,
+  /** Made by receiving goods on a PO: "PO-0005 · Receipt 1" */
+  poRef: m.po ? `${m.po.poNo} · Receipt ${m.po.receiptNo}` : null,
   at: m.at.toISOString(),
   by: m.by.name || m.by.email.replace(/^guard:/, ""),
   byRole: m.by.role,
@@ -638,6 +640,7 @@ export async function updateMovement(id: string, patch: z.infer<typeof movementP
     if (m.voided) throw new ApiError(409, "This entry was cancelled, so it can't be changed.");
     if (m.kind === "rejected") throw new ApiError(400, "A rejection can't be edited. Cancel it and record it again.");
     if (m.order) throw new ApiError(400, `This OUT belongs to ${m.order.orderNo}. Cancel it and send the right quantity again.`);
+    if (m.po) throw new ApiError(400, `This entry belongs to ${m.po.poNo} receipt ${m.po.receiptNo}. Cancel that receipt on the PO and receive it again.`);
     before = m;
     const kind = patch.kind ?? m.kind;
     const qty = patch.qty !== undefined ? roundQty(patch.qty) : m.qty;
@@ -689,6 +692,7 @@ export async function cancelMovement(id: string, input: z.infer<typeof cancelInp
     const m = await movements.findOne({ _id }, { session });
     if (!m) throw notFound("Stock entry");
     if (m.voided) throw new ApiError(409, "This entry is already cancelled.");
+    if (m.po) throw new ApiError(400, `This entry belongs to ${m.po.poNo} receipt ${m.po.receiptNo}. Cancel that receipt on the PO.`);
     if (m.kind === "rejected") {
       if (!INVENTORY_MANAGE_ROLES.includes(actor.role)) throw new ApiError(403, "Only Admin or the Super Admin can cancel a rejection");
     }

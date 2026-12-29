@@ -4,7 +4,7 @@ import { PdfFrame } from "@/components/ui/PdfFrame";
 import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Ban, Building2, ClipboardList, ExternalLink, Eye, FileDown, Loader2, MessageCircle, Package } from "lucide-react";
+import { Ban, Building2, ClipboardList, ExternalLink, Eye, FileDown, Loader2, Lock, LockOpen, MessageCircle, Package } from "lucide-react";
 import { Badge, Card, PageHeader, btn, field, table } from "@/components/ui/ui";
 import { Modal } from "@/components/ui/Modal";
 import { promptDialog, toast } from "@/components/ui/dialogs";
@@ -14,12 +14,15 @@ import { dateLabel, money, phoneLabel } from "@/lib/purchase/rfq";
 import { PO_STATUS_LABEL, poMessage, poPdfName, rupeesInWords } from "@/lib/purchase/po";
 import type { PdfCompany } from "@/lib/purchase/rfq-pdf";
 import type { PoView, VendorView } from "@/lib/services/purchase";
+import { RECEIPT_STATUS_LABEL, RECEIPT_STATUS_TONE, receiptStatus, receivedByItem } from "@/lib/purchase/receipts";
+import { ReceiptsList, ReceiveButton, type LinkLists } from "./ReceiveGoods";
 
 const ago = (iso: string) => new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "numeric", minute: "2-digit" });
 const num = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 3 });
+const fmtNum = (n?: number) => (n ? num(n) : "—");
 
 /** One Purchase Order: the vendor, items and totals; share it on WhatsApp, preview or download the PDF, cancel it. */
-export function PoDetail({ po, vendors = [], company, sender }: { po: PoView; vendors?: VendorView[]; company: PdfCompany; sender: string | null }) {
+export function PoDetail({ po, stockIds = [], lists, vendors = [], company, sender }: { po: PoView; stockIds?: string[]; lists?: LinkLists; vendors?: VendorView[]; company: PdfCompany; sender: string | null }) {
   const router = useRouter();
   const [pending, run] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
@@ -27,6 +30,27 @@ export function PoDetail({ po, vendors = [], company, sender }: { po: PoView; ve
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
   const live = po.status === "issued";
   const v = po.vendor;
+  const got = receivedByItem(po);
+  const rStatus = receiptStatus(po);
+  const anyPending = [...got.values()].some((x) => x.pending > 0);
+  const received = po.receipts.some((r) => !r.cancelled);
+  const showGot = live || po.receipts.length > 0;
+  const span = showGot ? 8 : 5;
+  const setClosed = async (close: boolean) => {
+    const reason = close
+      ? await promptDialog({ title: `Close ${po.poNo}?`, message: "Use this when the vendor won't send the rest. Nothing more can be received until you reopen it.", label: "Reason", placeholder: "e.g. Vendor sent 95 kg as final", confirmLabel: "Close PO", cancelLabel: "Keep open" })
+      : "";
+    if (reason === null) return;
+    run(async () => {
+      try {
+        await api(`/api/v1/purchase-orders/${po.id}/close`, close ? { body: { reason } } : { method: "DELETE", body: {} });
+        toast(close ? `${po.poNo} closed` : `${po.poNo} reopened`);
+        router.refresh();
+      } catch (e) {
+        toast((e as Error).message, "error");
+      }
+    });
+  };
   const [pick, setPick] = useState("");
   /** A PO made without a vendor: choose one now (it's then printed on the PO). */
   const chooseVendor = () =>
@@ -135,6 +159,7 @@ export function PoDetail({ po, vendors = [], company, sender }: { po: PoView; ve
         subtitle={
           <span className="inline-flex flex-wrap items-center gap-2">
             <Badge tone={live ? "green" : "red"}>{PO_STATUS_LABEL[po.status]}</Badge>
+            {live && <Badge tone={RECEIPT_STATUS_TONE[rStatus]}>{RECEIPT_STATUS_LABEL[rStatus]}</Badge>}
             {v?.name ?? "No vendor yet"} · {money(po.total)}
           </span>
         }
@@ -162,6 +187,18 @@ export function PoDetail({ po, vendors = [], company, sender }: { po: PoView; ve
         <div className="flex items-center gap-3 rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-ink">
           <Ban className="size-5 text-red-600" /> Cancelled by {po.cancelled.by} on {ago(po.cancelled.at)}
           {po.cancelled.reason ? ` · ${po.cancelled.reason}` : ""}
+        </div>
+      )}
+
+      {po.closed && (
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-sky-500/30 bg-sky-500/10 px-4 py-3 text-sm text-ink">
+          <Lock className="size-5 text-sky-600" /> Closed by {po.closed.by} on {ago(po.closed.at)}
+          {po.closed.reason ? ` · ${po.closed.reason}` : ""}
+          {live && (
+            <button type="button" onClick={() => void setClosed(false)} disabled={pending} className={`${btn.secondary} ml-auto`}>
+              <LockOpen className="size-4" /> Reopen
+            </button>
+          )}
         </div>
       )}
 
@@ -256,17 +293,34 @@ export function PoDetail({ po, vendors = [], company, sender }: { po: PoView; ve
       </div>
 
       <Card>
-        <div className="flex items-center gap-2 border-b border-line px-5 py-3.5 font-bold text-ink">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3 font-bold text-ink">
           <Package className="size-4 text-brand" /> Items
+          {live && !po.closed && (
+            <span className="ml-auto inline-flex flex-wrap gap-2">
+              {anyPending && received && (
+                <button type="button" onClick={() => void setClosed(true)} disabled={pending} className={btn.secondary}>
+                  <Lock className="size-4" /> Close PO
+                </button>
+              )}
+              {anyPending && <ReceiveButton po={po} stockIds={stockIds} lists={lists} />}
+            </span>
+          )}
         </div>
         <div className={table.wrap}>
-          <table className="w-full min-w-[640px] text-left text-sm">
+          <table className={`w-full ${showGot ? "min-w-[860px]" : "min-w-[640px]"} text-left text-sm`}>
             <thead>
               <tr>
                 <th className={table.th}>#</th>
                 <th className={table.th}>Item</th>
                 <th className={table.th}>Code</th>
                 <th className={table.thNum}>Quantity</th>
+                {showGot && (
+                  <>
+                    <th className={table.thNum}>Received</th>
+                    <th className={table.thNum}>Rejected</th>
+                    <th className={table.thNum}>Pending</th>
+                  </>
+                )}
                 <th className={table.thNum}>Rate</th>
                 <th className={table.thNum}>Amount</th>
               </tr>
@@ -283,6 +337,13 @@ export function PoDetail({ po, vendors = [], company, sender }: { po: PoView; ve
                   <td className={table.num}>
                     {num(it.quantity)} <span className="text-xs text-ink-faint">{it.uom}</span>
                   </td>
+                  {showGot && (
+                    <>
+                      <td className={`${table.num} ${got.get(it.id)?.good ? "text-brand" : "text-ink-faint"}`}>{fmtNum(got.get(it.id)?.good)}</td>
+                      <td className={`${table.num} ${got.get(it.id)?.rejected ? "text-red-600" : "text-ink-faint"}`}>{fmtNum(got.get(it.id)?.rejected)}</td>
+                      <td className={`${table.num} font-semibold`}>{got.get(it.id)?.pending ? num(got.get(it.id)!.pending) : <span className="text-brand">✓</span>}</td>
+                    </>
+                  )}
                   <td className={table.num}>{money(it.rate)}</td>
                   <td className={`${table.num} font-semibold`}>{money(Math.round(it.rate * it.quantity * 100) / 100)}</td>
                 </tr>
@@ -290,13 +351,13 @@ export function PoDetail({ po, vendors = [], company, sender }: { po: PoView; ve
             </tbody>
             <tfoot className="text-sm">
               <tr>
-                <td className={table.td} colSpan={5}>
+                <td className={table.td} colSpan={span}>
                   Items total
                 </td>
                 <td className={table.num}>{money(po.subtotal)}</td>
               </tr>
               <tr>
-                <td className={table.td} colSpan={5}>
+                <td className={table.td} colSpan={span}>
                   Freight + GST ({po.gstPercent}%)
                 </td>
                 <td className={`${table.num} text-ink-soft`}>
@@ -304,7 +365,7 @@ export function PoDetail({ po, vendors = [], company, sender }: { po: PoView; ve
                 </td>
               </tr>
               <tr className="bg-brand-soft/50">
-                <td className={`${table.tdStrong} whitespace-normal`} colSpan={5}>
+                <td className={`${table.tdStrong} whitespace-normal`} colSpan={span}>
                   Total <span className="block text-xs font-normal text-ink-soft">{rupeesInWords(po.total)}</span>
                 </td>
                 <td className={`${table.num} text-base font-extrabold text-brand`}>{money(po.total)}</td>
@@ -314,7 +375,9 @@ export function PoDetail({ po, vendors = [], company, sender }: { po: PoView; ve
         </div>
       </Card>
 
-      {live && (
+      <ReceiptsList po={po} canCancel={live} />
+
+      {live && !received && (
         <div className="flex justify-end">
           <button type="button" onClick={() => void cancel()} disabled={pending} className={btn.danger}>
             <Ban className="size-4" /> Cancel PO

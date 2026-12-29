@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { CalendarDays, FileCheck2, IndianRupee, Plus, Search, Send } from "lucide-react";
+import { CalendarDays, FileCheck2, IndianRupee, PackageCheck, Plus, Search, Send } from "lucide-react";
 import { requireRole } from "@/lib/session";
 import { PURCHASE_ROLES } from "@/lib/access";
 import { Badge, Card, EmptyState, PageHeader, StatCard, btn, field, table } from "@/components/ui/ui";
@@ -8,12 +8,13 @@ import { PO_TABS, listPos, poCounts, poView, type PoTab } from "@/lib/services/p
 import { PdfPreviewButton } from "@/components/purchase/PdfPreviewButton";
 import { dateLabel, money } from "@/lib/purchase/rfq";
 import { PO_STATUS_LABEL } from "@/lib/purchase/po";
+import { RECEIPT_STATUS_LABEL, RECEIPT_STATUS_TONE, receiptStatus } from "@/lib/purchase/receipts";
 import { COMPANY, pageTitle } from "@/lib/company";
 
 export const metadata: Metadata = { title: pageTitle("Purchase Orders") };
 export const dynamic = "force-dynamic";
 
-const TAB_LABEL: Record<PoTab, string> = { issued: "Issued", cancelled: "Cancelled", all: "All" };
+const TAB_LABEL: Record<PoTab, string> = { issued: "Issued", receive: "To receive", cancelled: "Cancelled", all: "All" };
 
 /** Purchase › Purchase Orders: every PO with its vendor, items, total and whether it was sent. */
 export default async function PoListPage({ searchParams }: { searchParams: Promise<{ tab?: string; q?: string }> }) {
@@ -41,10 +42,11 @@ export default async function PoListPage({ searchParams }: { searchParams: Promi
           </>
         }
       />
-      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-5">
         <StatCard icon={FileCheck2} label="Issued POs" value={c.issued} hint="not cancelled" />
         <StatCard icon={CalendarDays} label="POs this month" value={c.monthCount} hint="by PO date" tone="ink" />
         <StatCard icon={IndianRupee} label="Ordered this month" value={money(Math.round(c.monthValue))} hint="with GST and freight" tone="accent" />
+        <StatCard icon={PackageCheck} label="To receive" value={c.toReceive} hint="goods still pending" tone={c.toReceive ? "accent" : "ink"} />
         <StatCard icon={Send} label="Not sent yet" value={c.notSent} hint="share them with the vendor" tone={c.notSent ? "red" : "ink"} />
       </div>
 
@@ -70,7 +72,7 @@ export default async function PoListPage({ searchParams }: { searchParams: Promi
           </EmptyState>
         ) : (
           <div className={table.wrap}>
-            <table className={`${table.table} min-w-[900px]`}>
+            <table className={`${table.table} min-w-[1000px]`}>
               <thead>
                 <tr>
                   <th className={table.th}>PO</th>
@@ -79,6 +81,7 @@ export default async function PoListPage({ searchParams }: { searchParams: Promi
                   <th className={table.th}>Deliver by</th>
                   <th className={table.thNum}>Total</th>
                   <th className={table.th}>Status</th>
+                  <th className={table.th}>Goods</th>
                   <th className={`${table.th} text-right`}>Actions</th>
                 </tr>
               </thead>
@@ -115,6 +118,9 @@ export default async function PoListPage({ searchParams }: { searchParams: Promi
                       <td className={`${table.num} font-bold`}>{money(p.total)}</td>
                       <td className={table.td}>
                         <Badge tone={p.status === "cancelled" ? "red" : p.sentCount ? "green" : "amber"}>{p.status === "cancelled" ? PO_STATUS_LABEL.cancelled : p.sentCount ? "Sent" : "Not sent"}</Badge>
+                      </td>
+                      <td className={table.td}>
+                        {p.status === "issued" ? <Badge tone={RECEIPT_STATUS_TONE[receiptStatus(p)]}>{RECEIPT_STATUS_LABEL[receiptStatus(p)]}</Badge> : <span className="text-xs text-ink-faint">—</span>}
                       </td>
                       <td className={`${table.td} text-right`}>
                         <div className="inline-flex items-center gap-1">
