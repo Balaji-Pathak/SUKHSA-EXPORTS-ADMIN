@@ -107,8 +107,8 @@ function navFor(role: AppRole): Section[] {
     icon: Boxes,
     items: [
       { href: "/inventory/products", label: "Products", icon: PackageSearch, also: ["/inventory/import"] },
-      // Order-form choices (Size, Plate, Shaft, Pulley, Brand, …): machine orders only
-      ...(COMPANY.stoneOrders ? [] : [{ href: "/inventory/product-master", label: "Product Master", short: "Master", icon: ListChecks }]),
+      // Order-form choices (Sukhsa: Size, Plate, Shaft, …; Sarvottam: Brand, Color, Packing) and reject reasons
+      { href: "/inventory/product-master", label: "Product Master", short: "Master", icon: ListChecks },
       // Bill of Materials of the chakki: main parts and the parts they are made of
       ...(COMPANY.stoneOrders ? [] : [{ href: "/inventory/bom", label: "BOM", icon: ListTree }]),
       { href: "/inventory/categories", label: "Categories", icon: Layers },

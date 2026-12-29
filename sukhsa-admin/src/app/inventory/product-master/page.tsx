@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
 import { requireRole } from "@/lib/session";
 import { ADMIN_ROLES, ORDER_ROLES } from "@/lib/access";
 import { pageTitle } from "@/lib/company";
@@ -8,6 +7,8 @@ import { CHOICE_FIELDS, VARIANTS, isBuiltInOption } from "@/lib/orders/fields";
 import { OPTION_FIELDS, listOrderOptions, loadOrderOptions } from "@/lib/services/order-options";
 import { PageHeader } from "@/components/ui/ui";
 import { ProductMaster, type MasterList } from "@/components/inventory/ProductMaster";
+import { PickLists } from "@/components/inventory/PickLists";
+import { getConfig } from "@/lib/services/settings";
 
 export const metadata: Metadata = { title: pageTitle("Product Master") };
 export const dynamic = "force-dynamic";
@@ -17,9 +18,18 @@ export const dynamic = "force-dynamic";
  * Add a new one here and it can be picked in new orders and models straight away. Built-in choices always stay.
  */
 export default async function ProductMasterPage() {
-  // Stone orders (Sarvottam) pick inventory products: no order-form choices to manage.
-  if (STONE_ORDERS) redirect("/inventory/products");
   const user = await requireRole(ORDER_ROLES);
+  const canEdit = ADMIN_ROLES.includes(user.role);
+  const { lists: pick } = await getConfig();
+  // Stone orders (Sarvottam) pick inventory products: Product Master has the order's Brand, Color and Packing lists.
+  if (STONE_ORDERS)
+    return (
+      <div className="animate-rise space-y-6">
+        <PageHeader title="Product Master" subtitle="The choices on stone orders (brand, color, packing) and the reject reasons for stock. Stones themselves are products in Products." />
+        <PickLists initial={pick} keys={["stoneBrands", "stoneColors", "stonePacking"]} title="Order choices" canEdit={canEdit} />
+        <PickLists initial={pick} keys={["rejectReasons"]} title="Stock" canEdit={canEdit} />
+      </div>
+    );
   await loadOrderOptions();
   const added = await listOrderOptions();
   const lists: MasterList[] = OPTION_FIELDS.map((f) => {
@@ -37,7 +47,10 @@ export default async function ProductMasterPage() {
   return (
     <div className="animate-rise">
       <PageHeader title="Product Master" subtitle="Every choice in the order form and product models. Add a new size, plate, shaft, pulley, brand… and it can be picked in new orders straight away." />
-      <ProductMaster lists={lists} canRemove={ADMIN_ROLES.includes(user.role)} />
+      <ProductMaster lists={lists} canRemove={canEdit} />
+      <div className="mt-6">
+        <PickLists initial={pick} keys={["rejectReasons"]} title="Stock" canEdit={canEdit} />
+      </div>
     </div>
   );
 }

@@ -3,13 +3,13 @@
 import { useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowDown, ArrowUp, ImageUp, Plus, RotateCcw, X } from "lucide-react";
+import { ImageUp, RotateCcw } from "lucide-react";
 import { Card, btn, field } from "@/components/ui/ui";
 import { FormError } from "@/components/ui/Modal";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
 import { forgetAppConfig } from "@/lib/client/app-config";
-import { LIST_INFO, LIST_KEYS, type AppConfig, type AppLists, type CompanyDetails } from "@/lib/settings";
+import { type AppConfig, type CompanyDetails } from "@/lib/settings";
 
 const small = `${field.input} py-2!`;
 
@@ -46,54 +46,6 @@ function Section({ title, help, dirty, onUndo, onSave, children }: { title: stri
         </div>
       </div>
     </Card>
-  );
-}
-
-/** One list: its items as chips (move up / down, remove) and a box to add one. */
-function ListEditor({ label, items, onChange }: { label: string; items: string[]; onChange: (v: string[]) => void }) {
-  const [text, setText] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const add = () => {
-    const v = text.trim().replace(/\s+/g, " ");
-    if (!v) return;
-    if (items.some((x) => x.toLowerCase() === v.toLowerCase())) return setError(`${v} is already on the list`);
-    onChange([...items, v]);
-    setText("");
-    setError(null);
-  };
-  const move = (i: number, by: number) => {
-    const next = [...items];
-    const [x] = next.splice(i, 1);
-    next.splice(i + by, 0, x!);
-    onChange(next);
-  };
-  return (
-    <div>
-      <ul className="flex flex-wrap gap-1.5" aria-label={label}>
-        {items.map((v, i) => (
-          <li key={v} className="inline-flex items-center gap-0.5 rounded-full border border-line bg-surface px-2 py-0.5 text-xs font-semibold text-ink">
-            {v}
-            <button type="button" onClick={() => move(i, -1)} disabled={i === 0} aria-label={`Move ${v} up`} className="rounded-full p-0.5 text-ink-faint hover:text-brand disabled:opacity-30">
-              <ArrowUp className="size-3" />
-            </button>
-            <button type="button" onClick={() => move(i, 1)} disabled={i === items.length - 1} aria-label={`Move ${v} down`} className="rounded-full p-0.5 text-ink-faint hover:text-brand disabled:opacity-30">
-              <ArrowDown className="size-3" />
-            </button>
-            <button type="button" onClick={() => onChange(items.filter((x) => x !== v))} aria-label={`Remove ${v}`} className="rounded-full p-0.5 text-ink-faint hover:text-red-600">
-              <X className="size-3" />
-            </button>
-          </li>
-        ))}
-        {!items.length && <li className="text-xs text-ink-faint">Empty</li>}
-      </ul>
-      <div className="mt-2 flex max-w-md gap-2">
-        <input value={text} maxLength={60} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), add())} placeholder={`Add to ${label.toLowerCase()}`} className={small} aria-label={`New item for ${label}`} />
-        <button type="button" onClick={add} disabled={!text.trim()} className={btn.secondary}>
-          <Plus className="size-4" /> Add
-        </button>
-      </div>
-      {error && <p className="mt-1 text-xs text-red-600">{error}</p>}
-    </div>
   );
 }
 
@@ -193,12 +145,11 @@ const COMPANY_FIELDS: { key: Exclude<keyof CompanyDetails, "address">; label: st
   { key: "cin", label: "CIN", placeholder: "Company registration no." },
 ];
 
-/** Settings beyond the switches: logo, company details, Fill attendance times and the pick lists. */
+/** Settings beyond the switches: logo, company details and Fill attendance times (pick lists: Product Master). */
 export function SettingsMore({ initial, hasLogo, stoneOrders, productionSetup }: { initial: AppConfig; hasLogo: boolean; stoneOrders: boolean; productionSetup: boolean }) {
   const [saved, setSaved] = useState(initial);
   const [company, setCompany] = useState(initial.company);
   const [times, setTimes] = useState({ defaultIn: initial.defaultIn, defaultOut: initial.defaultOut });
-  const [lists, setLists] = useState<AppLists>(initial.lists);
 
   const put = async (body: Record<string, unknown>) => {
     const res = await api<AppConfig>("/api/v1/settings/config", { method: "PUT", body });
@@ -208,7 +159,6 @@ export function SettingsMore({ initial, hasLogo, stoneOrders, productionSetup }:
     return res;
   };
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-  const listKeys = LIST_KEYS.filter((k) => stoneOrders || !LIST_INFO[k].stoneOnly);
   const companyDirty = !same({ ...company, address: company.address.filter((l) => l.trim()) }, saved.company);
 
   return (
@@ -275,21 +225,17 @@ export function SettingsMore({ initial, hasLogo, stoneOrders, productionSetup }:
         </div>
       </Section>
 
-      <Section
-        title="Lists"
-        help="Choices people pick from. Taking an item off a list only affects new entries: saved orders and stock entries keep what they saved."
-        dirty={!same(lists, saved.lists)}
-        onUndo={() => setLists(saved.lists)}
-        onSave={async () => setLists((await put({ lists: Object.fromEntries(listKeys.map((k) => [k, lists[k]])) })).lists)}
-      >
-        {listKeys.map((k) => (
-          <div key={k} className="border-b border-line pb-3 last:border-0 last:pb-0">
-            <p className="text-sm font-semibold text-ink">{LIST_INFO[k].label}</p>
-            <p className="mb-2 text-xs text-ink-soft">{LIST_INFO[k].help}</p>
-            <ListEditor label={LIST_INFO[k].label} items={lists[k]} onChange={(v) => setLists({ ...lists, [k]: v })} />
+      <Card>
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+          <div>
+            <h2 className="text-sm font-semibold text-ink">Pick lists</h2>
+            <p className="mt-0.5 text-xs text-ink-soft">{stoneOrders ? "Order brands, colors and packing, and the" : "Order-form choices and the"} reject reasons are in Product Master.</p>
           </div>
-        ))}
-      </Section>
+          <Link href="/inventory/product-master" className={btn.secondary}>
+            Open Product Master
+          </Link>
+        </div>
+      </Card>
 
       {productionSetup && (
         <Card>
