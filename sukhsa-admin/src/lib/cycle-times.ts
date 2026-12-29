@@ -132,7 +132,7 @@ export const DEFAULT_CYCLE_TIMES: { department: Department; operation: string; p
   // Colour (any colour): changed ones, then the rest as in Fitting
   ...(
     [
-      ["Chakki", 90],
+      ["Chakki+Bhatti+Cooling", 360],
       ["Hopper", 90],
       ["Gata", 2],
       ["Tappa", 90],

@@ -81,8 +81,8 @@ export const WORK_TYPE_LABEL: Record<WorkType, string> = { normal: "Normal", the
 /** Spares: the options of a spare part (as on the order form). Empty = typed in ("Other"). */
 export const spareOptions = (part: string) => (part === "Other" ? [] : LOADING_WORK.includes(part) ? LOADING_OPTIONS : (SPARE_PARTS.find((p) => p.label === part)?.options ?? []));
 
-/** Colour's Chakki parts. */
-const BASE_CHAKKI_PARTS = ["Chakki", "Hopper", "Handle", "Handi", "Garari", "Tappa", "Pulley", "Gata"];
+/** Colour's Chakki parts. "Chakki+Bhatti+Cooling" was "Chakki" until Dec 2026 (old entries keep "Chakki"). */
+const BASE_CHAKKI_PARTS = ["Chakki+Bhatti+Cooling", "Hopper", "Handle", "Handi", "Garari", "Tappa", "Pulley", "Gata"];
 /** Fitting's Chakki parts: the hopper is two jobs ("Hopper Kasae", "Hopper Ready"), plus Patti. */
 const BASE_FITTING_PARTS = ["Chakki", "Hopper Kasae", "Hopper Ready", "Handle", "Garari", "Jaam", "Runner", "Pulley", "Patti", "Handi"];
 export const CHAKKI_PARTS = [...BASE_CHAKKI_PARTS];

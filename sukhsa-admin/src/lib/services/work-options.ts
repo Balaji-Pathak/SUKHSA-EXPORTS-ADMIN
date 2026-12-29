@@ -134,7 +134,7 @@ export async function deleteWorkOption(id: string, actor: Actor) {
   if (o.kind === "department" && isBaseDepartment(o.department)) throw new ApiError(400, "Built-in departments can't be removed");
   const u = await usage(o);
   const why = [u.work && `${u.work} work entr${u.work === 1 ? "y" : "ies"}`, u.times && `${u.times} cycle time${u.times === 1 ? "" : "s"}`, u.lists && `${u.lists} operation${u.lists === 1 ? "" : "s"} / part${u.lists === 1 ? "" : "s"}`].filter(Boolean);
-  if (why.length) throw new ApiError(409, `${o.value} is still used by ${why.join(" and ")}. ${u.lists ? "Remove those first." : "It can't be removed."}`);
+  if (why.length) throw new ApiError(409, `${o.value} is still used by ${why.join(" and ")}. ${u.lists ? "Remove those first." : u.work ? "It can't be removed." : "Remove its cycle time first, then the part."}`);
   await c.deleteOne({ _id: o._id });
   forget();
   await loadWorkOptions();
