@@ -14,7 +14,7 @@
 import { fmtKg, kg, lineWeight } from "./stone";
 import { jsPDF } from "jspdf";
 import { autoTable, type RowInput } from "jspdf-autotable";
-import { SPARE_OTHER, SPARE_PARTS, SPARE_STONE, ddmmyyyy, variantLabel, type Replacement, type Spare } from "./fields";
+import { SPARE_OTHER, SPARE_PARTS, SPARE_STONE, ddmmyyyy, isSimple, variantLabel, type Replacement, type Spare } from "./fields";
 import { todayIST } from "@/lib/dates";
 import { personLabel, preparedLabel } from "./approval";
 
@@ -25,6 +25,8 @@ export interface PdfOrderItem {
   size: string;
   variant?: string | null;
   glass?: string | null;
+  tapa?: string | null;
+  millSize?: string | null;
   modelCode?: string | null;
   specialRequirements?: string | null;
   quantity: number;
@@ -320,7 +322,9 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
           [`Weight per ${it.pairProductId ? "pair" : "piece"}`, it.weightEach ? fmtKg(it.weightEach) : "Not saved"],
           ["Total weight", wt(it) ? fmtKg(wt(it)!) : "-"],
         ]
-      : [
+      : isSimple(it.size)
+        ? ([...(it.millSize ? [["Size in MM", it.millSize]] : []), ["Color", it.color], ["Brand", it.brand]] as [string, string][])
+        : [
       ...(it.variant ? ([["Variant", variantLabel(it.variant)]] as [string, string][]) : []),
       ...(it.glass ? ([["Glass", it.glass]] as [string, string][]) : []),
       ["Plate", it.plate],
@@ -332,6 +336,7 @@ export function buildOrderPdf(o: PdfOrder, company: string, logo?: PdfLogo | nul
       ["Hoper", it.hoper],
       ["Shaft", it.shaft],
       ["Stone", it.stone],
+      ...(it.tapa ? ([["Tapa", it.tapa]] as [string, string][]) : []),
       ["Color", it.color],
       ["Brand", it.brand],
     ];

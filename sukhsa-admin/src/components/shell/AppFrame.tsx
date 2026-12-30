@@ -80,7 +80,7 @@ function navFor(role: AppRole): Section[] {
       { href: "/gate", label: "Gate Desk", short: "Gate", icon: DoorOpen },
       { href: "/admin/employees", label: "Employees", icon: Users },
       { href: "/admin/attendance", label: "Attendance", short: "Attend.", icon: CalendarCheck },
-      { href: "/admin/leaves", label: "Leaves", icon: CalendarOff, badge: "leaves" },
+      { href: "/admin/leaves", label: "Leaves & Letters", short: "Leaves", icon: CalendarOff, badge: "leaves" },
       { href: "/admin/payroll", label: "Payroll", icon: IndianRupee, badge: "payroll" },
       { href: "/admin/sheets", label: "Sheets & Export", short: "Sheets", icon: FileSpreadsheet },
     ],

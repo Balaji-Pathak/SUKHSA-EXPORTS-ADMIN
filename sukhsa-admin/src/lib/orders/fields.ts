@@ -23,7 +23,7 @@ const BELTS = [40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50];
 
 /** Product choice fields, in the form's order (Quantity is asked right after Size). */
 export const CHOICE_FIELDS: ChoiceField[] = [
-  { key: "size", label: "Size", options: ["10JT", "12JT", "14JT", "16JT", "18JT", "16BT", "18BT", "20BT", "24BT", "27BT", "30BT", "8VT", "10VT", "12VT", "14VT", "16VT", "18VT", "20VT", "14RT", "16RT", "18RT", "20RT", "24RT"] },
+  { key: "size", label: "Size", options: ["10JT", "12JT", "14JT", "16JT", "18JT", "16BT", "18BT", "20BT", "24BT", "27BT", "30BT", "8VT", "10VT", "12VT", "14VT", "16VT", "18VT", "20VT", "14RT", "16RT", "18RT", "20RT", "24RT", "3 LEG MILL", "FIX STONE", "RUNNER STONE"] },
   { key: "plate", label: "Plate", options: ["3 MM", "4 MM", "5 MM", "6 MM", "7 MM", "8 MM", "10 MM", "12 MM", "14 MM", "16 MM"] },
   { key: "angle", label: "Angle (Paya)", options: ["70-3 MM", "80-3 MM", "55-2 MM", "55-14 G", "60-4 MM", "50-4 MM", "50-5 MM", "75-5 MM", "75-6 MM", "90-6 MM", "N/A"] },
   { key: "color", label: "Color", options: ["DARK BLUE", "LIGHT BLUE", "ANTIQ SILVER", "GREY", "IVORY", "GREY DUAL", "WHITE/YELLOW", "BLUE /ORANGE", "LIGHT GREY", "BROWN"] },
@@ -59,6 +59,21 @@ export const OPEN_VARIANTS: { code: string; label: string }[] = [
 ];
 export const isOpenVariant = (v?: string | null) => !!v && OPEN_VARIANTS.some((o) => o.code === v);
 
+/**
+ * Product types that aren't chakkis (same level as JT / BT in Size): no Plate, Variant, Glass or specifications.
+ * Only an optional size in MM, then Quantity, Color, Brand, date and note as usual.
+ */
+export const SIMPLE_SIZES = ["3 LEG MILL", "FIX STONE", "RUNNER STONE"];
+export const isSimple = (size?: string | null) => !!size && SIMPLE_SIZES.includes(size.trim().toUpperCase());
+export const MILL_SIZES = ["500 MM", "600 MM", "700 MM", "800 MM", "900 MM"];
+
+/** Tapa (side cover): optional on chakki products and models, and a spare part. Thickness: Light 0.3, Regular 0.4, Heavy 0.5 MM. */
+export const TAPA_OPTIONS = ["Light Color 0.3MM", "Light without color 0.3MM", "Regular Color 0.4MM", "Regular without color 0.4MM", "Heavy Color 0.5MM", "Heavy without color 0.5MM", "SS with Chamak", "SS original"];
+/** Tapa names saved before the thickness was added (still accepted on old orders, not offered). */
+export const OLD_TAPA = ["Light Color", "Light without color", "Heavy Color", "Heavy without color"];
+const BASE_TAPA = [...TAPA_OPTIONS];
+export const tapaOk = (v: string) => v === "" || TAPA_OPTIONS.includes(v) || OLD_TAPA.includes(v);
+
 export const VARIANTS: { code: string; label: string }[] = [
   { code: "E", label: "E · Economic" },
   { code: "L", label: "L · Light" },
@@ -90,15 +105,17 @@ export const editableInOrder = (k: ModelSpecKey, size?: string | null) => EDITAB
  *   "14JT" + "3 MM" + "E" + shaft "30MM"  -> "14JT 3MM E - 30MM"
  *   "16BT" + "8 MM" + glass "45MM"        -> "16BT 8MM GLASS 45MM"  (BT: no shaft in the name)
  */
-export const modelCode = (size: string, plate: string, variant?: string | null, glass?: string | null, shaft?: string | null) => {
+export const modelCode = (size: string, plate: string, variant?: string | null, glass?: string | null, shaft?: string | null, millSize?: string | null) => {
+  // 3 Leg Mill, Fix Stone, Runner Stone: the type and its size in MM ("FIX STONE 600 MM")
+  if (isSimple(size)) return [size.trim(), millSize?.trim()].filter(Boolean).join(" ").toUpperCase();
   // Frame / Jugaad: no plate or shaft in the name ("14JT FRAME 42 INCH")
   if (isOpenVariant(variant)) return `${size.trim()} ${OPEN_VARIANTS.find((o) => o.code === variant)!.label}`.toUpperCase();
   const name = [size.trim(), plate.replace(/\s+/g, ""), variant?.trim(), glass ? `GLASS ${glass.replace(/\s+/g, "")}` : ""].filter(Boolean).join(" ");
   return (shaft && !isBT(size) ? `${name} - ${shaft.replace(/\s+/g, "")}` : name).toUpperCase();
 };
 /** A model's name from its parts (JT: its one shaft). */
-export const codeOfModel = (m: { size: string; plate: string; variant?: string | null; glass?: string | null; specs?: { shaft?: string[] } | null; shaft?: string | null }) =>
-  modelCode(m.size, m.plate, m.variant, isBT(m.size) ? m.glass : null, isBT(m.size) ? null : (m.shaft ?? (m.specs?.shaft?.length === 1 ? m.specs.shaft[0] : null)));
+export const codeOfModel = (m: { size: string; plate: string; variant?: string | null; glass?: string | null; specs?: { shaft?: string[] } | null; shaft?: string | null; millSize?: string | null }) =>
+  modelCode(m.size, m.plate, m.variant, isBT(m.size) ? m.glass : null, isBT(m.size) ? null : (m.shaft ?? (m.specs?.shaft?.length === 1 ? m.specs.shaft[0] : null)), m.millSize);
 
 /** "Not applicable": Angle, Khuta and Belt on BT (chakki) products. Offered only for BT sizes. */
 export const NA = "N/A";
@@ -153,10 +170,22 @@ const realOptions = (k: ChoiceKey) => fieldOf(k).options.filter((o) => o !== NA 
 export const SPARE_PARTS: { key: string; label: string; options: string[] }[] = [
   ...(["plate", "angle", "khuta", "pulley", "stone", "belt", "shaft", "handi", "hoper"] as ChoiceKey[]).map((k) => ({ key: k, label: fieldOf(k).label, options: realOptions(k) })),
   { key: "glass", label: "Glass", options: GLASS_OPTIONS },
-  { key: "tapa", label: "Tapa", options: ["Light Color", "Light without color", "Heavy Color", "Heavy without color", "SS with Chamak", "SS original"] },
+  { key: "tapa", label: "Tapa", options: TAPA_OPTIONS },
 ];
+/** Spare parts that come with the app (parts added in Product Master come after them). */
+const BASE_SPARE_KEYS = SPARE_PARTS.map((p) => p.key);
+export const isBuiltInSparePart = (name: string) => SPARE_PARTS.some((p) => BASE_SPARE_KEYS.includes(p.key) && (p.key.toUpperCase() === name.trim().toUpperCase() || p.label.toUpperCase() === name.trim().toUpperCase()));
+/** A spare line's option: a listed one, an old Tapa name, or nothing for a part that has no options. */
+export const spareOptionOk = (s: { part: string; value: string }) => {
+  if (s.part === SPARE_OTHER) return s.value.trim() !== "";
+  const p = SPARE_PARTS.find((x) => x.key === s.part);
+  if (!p) return false;
+  if (!p.options.length) return s.value === "";
+  return p.options.includes(s.value) || (s.part === "tapa" && OLD_TAPA.includes(s.value));
+};
 export const SPARE_SIZES = () => fieldOf("size").options;
-export const spareLabel = (s: Spare): string => s.part === SPARE_STONE ? stoneSpareLabel(s) : `${s.part === SPARE_OTHER ? s.value : `${SPARE_PARTS.find((p) => p.key === s.part)?.label ?? s.part} ${s.value}`}${s.size ? ` (${s.size})` : ""}`;
+export const spareLabel = (s: Spare): string =>
+  s.part === SPARE_STONE ? stoneSpareLabel(s) : `${s.part === SPARE_OTHER ? s.value : [SPARE_PARTS.find((p) => p.key === s.part)?.label ?? s.part, s.value].filter(Boolean).join(" ")}${s.size ? ` (${s.size})` : ""}`;
 /** "Pulley 10" 2 B × 2, Shaft 40MM × 1" */
 export const sparesText = (list?: Spare[] | null) => (list ?? []).map((s) => `${spareLabel(s)} × ${s.qty}`).join(", ");
 export const MAX_SPARES = 30;
@@ -185,6 +214,10 @@ export type ProductInput = Record<ChoiceKey, string> & {
   variant?: string;
   /** BT products only: 40MM / 60MM */
   glass?: string | null;
+  /** Optional Tapa (chakki products) */
+  tapa?: string | null;
+  /** 3 Leg Mill / Fix Stone / Runner Stone: optional size in MM */
+  millSize?: string | null;
   /** The saved model this product was made from, if any */
   modelCode?: string | null;
   /** Changes to the chosen model, in the customer's words (e.g. "B46 FENNER instead of B41 TIGER") */
@@ -241,6 +274,22 @@ export function orderDescription(o: { address: string; email?: string | null; it
       `★ 【 PRODUCT ${i + 1} 】 ★`,
       ...(p.modelCode ? [`Model: ${p.modelCode}`] : []),
       `Size: ${p.size}${p.variant ? ` (${p.variant})` : ""}`,
+    );
+    if (isSimple(p.size)) {
+      lines.push(
+        ...(p.millSize ? [`Size in MM: ${p.millSize}`] : []),
+        `Qty: ${p.quantity}`,
+        `Brand: ${p.brand}`,
+        `Color: ${p.color}`,
+        `Delivery Date: ${ddmmyyyy(p.expectedDelivery)}`,
+        ...(p.specialRequirements ? [`Special requirements: ${p.specialRequirements}`] : []),
+        ...(p.spares?.length ? [`Spares: ${sparesText(p.spares)}`] : []),
+        ...(p.replacements?.length ? [`Replacements: ${replacementsText(p.replacements)}`] : []),
+        `Note: ${p.note || "No note"}`,
+      );
+      return;
+    }
+    lines.push(
       ...(p.glass ? [`Glass: ${p.glass}`] : []),
       `Qty: ${p.quantity}`,
       `Brand: ${p.brand}`,
@@ -254,6 +303,7 @@ export function orderDescription(o: { address: string; email?: string | null; it
       `Hoper: ${p.hoper}`,
       `Shaft: ${p.shaft}`,
       `Stone: ${p.stone}`,
+      ...(p.tapa ? [`Tapa: ${p.tapa}`] : []),
       `Delivery Date: ${ddmmyyyy(p.expectedDelivery)}`,
       ...(p.specialRequirements ? [`Special requirements: ${p.specialRequirements}`] : []),
       ...(p.spares?.length ? [`Spares: ${sparesText(p.spares)}`] : []),
@@ -281,19 +331,30 @@ export function dueState(expected: string, today: string, delivered = false): Du
  * points at them sees the new values): the order form, product models, spares, Daily Production colours and the
  * server's checks. Built-in choices always stay. Call it again with the full saved list whenever it may have changed.
  */
-export type OptionField = ChoiceKey | "variant";
+/** "sparePart": a new spare part (its name); "spareOption": an option of Tapa or of an added spare part (`part`). */
+export type OptionField = ChoiceKey | "variant" | "sparePart" | "spareOption";
 export interface ExtraOption {
   field: OptionField;
   /** The choice as shown (for a variant: its short code, e.g. "M") */
   value: string;
   /** Variants only: the name, e.g. "Medium" */
   label?: string | null;
+  /** spareOption only: the spare part's key ("tapa" or an added part's name) */
+  part?: string | null;
 }
+/** Spare parts whose options can be added in Product Master: Tapa and the parts added there. */
+export const sparePartTakesOptions = (key: string) => key === "tapa" || !BASE_SPARE_KEYS.includes(key);
 const BASE_OPTIONS = Object.fromEntries(CHOICE_FIELDS.map((f) => [f.key, [...f.options]])) as Record<ChoiceKey, string[]>;
 const BASE_VARIANTS = VARIANTS.map((v) => ({ ...v }));
 /** A choice that comes with the app (can't be removed). */
-export const isBuiltInOption = (field: OptionField, value: string) =>
-  field === "variant" ? BASE_VARIANTS.some((v) => v.code.toUpperCase() === value.toUpperCase()) : BASE_OPTIONS[field].some((o) => o.toUpperCase() === value.toUpperCase());
+export const isBuiltInOption = (field: OptionField, value: string, part?: string | null) =>
+  field === "variant"
+    ? BASE_VARIANTS.some((v) => v.code.toUpperCase() === value.toUpperCase())
+    : field === "sparePart"
+      ? isBuiltInSparePart(value)
+      : field === "spareOption"
+        ? part === "tapa" && BASE_TAPA.some((o) => o.toUpperCase() === value.toUpperCase())
+        : BASE_OPTIONS[field].some((o) => o.toUpperCase() === value.toUpperCase());
 /** "Not a real choice" values stay at the end of their list (N/A, NONE). */
 const LAST = new Set([NA, "NONE"]);
 export function applyExtraOptions(extra: ExtraOption[] | null | undefined) {
@@ -308,4 +369,10 @@ export function applyExtraOptions(extra: ExtraOption[] | null | undefined) {
   VARIANTS.splice(0, VARIANTS.length, ...variants);
   VARIANT_CODES.splice(0, VARIANT_CODES.length, ...variants.map((v) => v.code));
   for (const s of SPARE_PARTS) if (CHOICE_FIELDS.some((f) => f.key === s.key)) s.options.splice(0, s.options.length, ...realOptions(s.key as ChoiceKey));
+  // Spare parts: Tapa's added options, then the parts added in Product Master (each with its own options)
+  const optionsOf = (part: string) => [...new Set(list.filter((x) => x.field === "spareOption" && x.part === part).map((x) => x.value))];
+  TAPA_OPTIONS.splice(0, TAPA_OPTIONS.length, ...BASE_TAPA, ...optionsOf("tapa").filter((o) => !BASE_TAPA.includes(o)));
+  const base = SPARE_PARTS.filter((p) => BASE_SPARE_KEYS.includes(p.key));
+  const added = [...new Set(list.filter((x) => x.field === "sparePart").map((x) => x.value))].filter((v) => !isBuiltInSparePart(v)).map((v) => ({ key: v, label: v, options: optionsOf(v) }));
+  SPARE_PARTS.splice(0, SPARE_PARTS.length, ...base, ...added);
 }

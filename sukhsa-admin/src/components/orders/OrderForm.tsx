@@ -4,8 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BookmarkPlus, Boxes, CheckCircle2, Copy, Lock, PackagePlus, PencilRuler, Plus, Save, Send, Trash2 } from "lucide-react";
 import { btn, field } from "@/components/ui/ui";
-import { confirmDialog, toast } from "@/components/ui/dialogs";
-import { CHOICE_FIELDS, GLASS_OPTIONS, NA, NA_FIELDS, applyExtraOptions, codeOfModel, editableInOrder, isBT, isOpenVariant, optionsFor, pulleyPerOrder, MAX_PRODUCTS, MODEL_SPEC_KEYS, QTY_MAX, VARIANTS, ddmmyyyy, fieldOf, variantLabel, type ChoiceKey } from "@/lib/orders/fields";
+import { confirmDialog, promptDialog, toast } from "@/components/ui/dialogs";
+import { CHOICE_FIELDS, GLASS_OPTIONS, MILL_SIZES, NA, NA_FIELDS, TAPA_OPTIONS, applyExtraOptions, codeOfModel, editableInOrder, isBT, isOpenVariant, isSimple, optionsFor, pulleyPerOrder, MAX_PRODUCTS, MODEL_SPEC_KEYS, QTY_MAX, VARIANTS, ddmmyyyy, fieldOf, variantLabel, type ChoiceKey } from "@/lib/orders/fields";
 import { todayIST } from "@/lib/dates";
 import { cameFromApp } from "@/lib/client/nav-history";
 import { SparesPicker } from "./SparesPicker";
@@ -21,6 +21,39 @@ export interface ModelOption {
   variant: string;
   glass?: string | null;
   specs: Record<(typeof MODEL_SPEC_KEYS)[number], string[]>;
+  /** Optional Tapa options (any Tapa can be chosen in the order) */
+  tapa?: string[];
+  /** 3 Leg Mill / Fix Stone / Runner Stone models: size in MM */
+  millSize?: string | null;
+}
+
+/** The same model already saved (same Size, Plate, Variant, Glass, MM size, specs and Tapa), whatever its name. */
+export function sameModel(models: ModelOption[], m: Omit<ModelOption, "id" | "code">) {
+  const set = (x?: string[]) => [...new Set(x ?? [])].sort().join("|");
+  return models.find(
+    (x) =>
+      x.size === m.size && (x.plate || "") === (m.plate || "") && (x.variant || "") === (m.variant || "") && (x.glass || "") === (m.glass || "") && (x.millSize || "") === (m.millSize || "") && set(x.tapa) === set(m.tapa) && MODEL_SPEC_KEYS.every((k) => set(x.specs[k]) === set(m.specs[k])),
+  );
+}
+/** The name to offer for a new model: made from its parts, with " (2)", " (3)"… when that name is taken. */
+export function suggestName(models: ModelOption[], base: string) {
+  const taken = new Set(models.map((x) => x.code.toUpperCase()));
+  if (!taken.has(base.toUpperCase())) return base;
+  for (let n = 2; ; n++) if (!taken.has(`${base} (${n})`.toUpperCase())) return `${base} (${n})`;
+}
+/** Ask for the model's name (blank = the suggested one). Null = cancelled. */
+export async function askModelName(models: ModelOption[], made: string) {
+  const suggested = suggestName(models, made);
+  const typed = await promptDialog({
+    title: "Save as model",
+    message: `Give the model a name for future orders. Leave it as it is to use ${suggested}. Quantity, Color and Brand are not saved: they're chosen every time.`,
+    label: "Model name",
+    defaultValue: suggested,
+    placeholder: suggested,
+    confirmLabel: "Save model",
+  });
+  if (typed === null) return null;
+  return typed.trim().replace(/\s+/g, " ") || suggested;
 }
 
 /** A product while being typed. "model" = picked from a saved model, "new" = filled in from scratch. */
@@ -30,6 +63,10 @@ type Draft = Record<ChoiceKey, string> & {
   modelId: string;
   variant: string;
   glass: string;
+  /** Optional Tapa (chakki products) */
+  tapa: string;
+  /** 3 Leg Mill / Fix Stone / Runner Stone: optional size in MM */
+  millSize: string;
   specialRequirements: string;
   quantity: string;
   expectedDelivery: string;
@@ -57,7 +94,7 @@ export interface OrderToEdit {
   orderNo: string;
   address: string;
   email: string;
-  items: (Record<ChoiceKey, string> & { id: string; variant?: string | null; glass?: string | null; modelCode?: string | null; specialRequirements?: string | null; quantity: number; expectedDelivery: string; note: string; spares?: Spare[] | null; replacements?: Replacement[] | null; delivered: boolean })[];
+  items: (Record<ChoiceKey, string> & { id: string; variant?: string | null; glass?: string | null; tapa?: string | null; millSize?: string | null; modelCode?: string | null; specialRequirements?: string | null; quantity: number; expectedDelivery: string; note: string; spares?: Spare[] | null; replacements?: Replacement[] | null; delivered: boolean })[];
 }
 
 /** A saved product back into the form (as "Create new product" until the models are loaded). */
@@ -69,6 +106,8 @@ const draftOf = (it: OrderToEdit["items"][number], key: number): Draft => ({
   modelId: "",
   variant: it.variant ?? "",
   glass: it.glass ?? "",
+  tapa: it.tapa ?? "",
+  millSize: it.millSize ?? "",
   specialRequirements: it.specialRequirements ?? "",
   quantity: String(it.quantity),
   expectedDelivery: it.expectedDelivery,
@@ -90,6 +129,7 @@ function withModel(p: Draft, models: ModelOption[]): Draft {
   if (!p.savedModelCode) return p;
   const m = models.find((x) => x.code === p.savedModelCode) ?? models.find((x) => x.code === codeOfModel({ ...p, shaft: p.shaft }));
   if (!m) return p;
+  if (isSimple(m.size)) return m.size === p.size && (!m.millSize || m.millSize === p.millSize) ? { ...p, mode: "model", modelId: m.id } : p;
   if (m.size !== p.size || (m.plate && m.plate !== p.plate) || (m.variant || "") !== (p.variant || "") || (m.glass || "") !== (isBT(p.size) ? p.glass || "" : "")) return p;
   if (!isBT(m.size) && !MODEL_SPEC_KEYS.every((k) => editableInOrder(k, m.size) || m.specs[k].includes(p[k]))) return p;
   return { ...p, mode: "model", modelId: m.id };
@@ -100,7 +140,7 @@ type Errors = Record<string, string>;
 // and the browser match (a module-level counter keeps counting on the server across page loads).
 let nextKey = 1;
 const blankSpecs = () => Object.fromEntries(CHOICE_FIELDS.map((f) => [f.key, ""])) as Record<ChoiceKey, string>;
-const emptyProduct = (mode: Draft["mode"], key = nextKey++): Draft => ({ key, mode, modelId: "", ...blankSpecs(), variant: "", glass: "", specialRequirements: "", quantity: "", expectedDelivery: "", note: "", spares: [], replacements: [] });
+const emptyProduct = (mode: Draft["mode"], key = nextKey++): Draft => ({ key, mode, modelId: "", ...blankSpecs(), variant: "", glass: "", tapa: "", millSize: "", specialRequirements: "", quantity: "", expectedDelivery: "", note: "", spares: [], replacements: [] });
 
 const OTHER = "__other__";
 const req = <span className="text-red-600">*</span>;
@@ -153,13 +193,44 @@ function Fixed({ label, value, error }: { label: string; value: string; error?: 
   );
 }
 
+/** 3 Leg Mill / Fix Stone / Runner Stone: optional size in MM. */
+function MillSize({ value, onChange, error }: { value: string; onChange: (v: string) => void; error?: string }) {
+  return (
+    <label className="block min-w-0">
+      <span className={field.label}>Size in MM <span className="font-normal text-ink-faint">(optional)</span></span>
+      <select value={value} onChange={(e) => onChange(e.target.value)} className={`${field.input} ${error ? "border-red-400" : ""}`} aria-invalid={!!error}>
+        <option value="">Not given</option>
+        {MILL_SIZES.map((o) => <option key={o} value={o}>{o}</option>)}
+      </select>
+      <Err msg={error} />
+    </label>
+  );
+}
+
+/** Optional Tapa (chakki products). An old saved value (before thickness was added) stays shown. */
+function Tapa({ value, onChange, error, hint }: { value: string; onChange: (v: string) => void; error?: string; hint?: string }) {
+  const list = value && !TAPA_OPTIONS.includes(value) ? [value, ...TAPA_OPTIONS] : TAPA_OPTIONS;
+  return (
+    <label className="block min-w-0">
+      <span className={field.label}>Tapa <span className="font-normal text-ink-faint">(optional)</span></span>
+      <select value={value} onChange={(e) => onChange(e.target.value)} className={`${field.input} ${error ? "border-red-400" : ""}`} aria-invalid={!!error}>
+        <option value="">None</option>
+        {list.map((o) => <option key={o} value={o}>{o}</option>)}
+      </select>
+      {hint && !error && <span className={field.hint}>{hint}</span>}
+      <Err msg={error} />
+    </label>
+  );
+}
+
 /** Check one product the same way the server will (so mistakes show next to the field straight away). */
 function checkProduct(p: Draft, i: number, today: string): Errors {
   // (editing: a saved product may keep a delivery date that is now in the past)
   const e: Errors = {};
   if (p.mode === "model" && !p.modelId) e[`items.${i}.modelId`] = "Choose a model";
   if (isBT(p.size) && !p.glass) e[`items.${i}.glass`] = "Choose glass";
-  for (const f of CHOICE_FIELDS) if (!p[f.key].trim()) e[`items.${i}.${f.key}`] = `Choose ${f.label.toLowerCase()}`;
+  // 3 Leg Mill / Fix Stone / Runner Stone: only Color and Brand (no plate or specifications)
+  for (const f of CHOICE_FIELDS) if (!p[f.key].trim() && !(isSimple(p.size) && f.key !== "size" && f.key !== "color" && f.key !== "brand")) e[`items.${i}.${f.key}`] = `Choose ${f.label.toLowerCase()}`;
   const q = Number(p.quantity);
   if (!p.quantity.trim()) e[`items.${i}.quantity`] = "Enter the quantity";
   else if (!Number.isInteger(q) || q < 1) e[`items.${i}.quantity`] = "A whole number, 1 or more";
@@ -298,6 +369,15 @@ export function OrderForm({ mode, edit, options }: { mode: "public" | "panel"; e
           else if (next.belt === NA) next.belt = "";
         }
         if (k === "size") {
+          if (isSimple(v)) {
+            // 3 Leg Mill / Fix Stone / Runner Stone: no plate, variant, glass, specifications or Tapa
+            for (const f of ["plate", ...MODEL_SPEC_KEYS] as ChoiceKey[]) next[f] = "";
+            next.variant = "";
+            next.glass = "";
+            next.tapa = "";
+            return next;
+          }
+          next.millSize = "";
           if (isBT(v)) {
             // BT: no Angle, Khuta or Belt (N/A) and no variant
             for (const f of NA_FIELDS) if (!next[f]) next[f] = NA;
@@ -326,7 +406,7 @@ export function OrderForm({ mode, edit, options }: { mode: "public" | "panel"; e
   const setMode = (i: number, m: Draft["mode"]) => {
     setItems((list) =>
       list.map((p, j) =>
-        j !== i || p.mode === m ? p : { ...p, mode: m, modelId: "", size: "", plate: "", variant: "", glass: "", ...Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, ""])) },
+        j !== i || p.mode === m ? p : { ...p, mode: m, modelId: "", size: "", plate: "", variant: "", glass: "", tapa: "", millSize: "", ...Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, ""])) },
       ),
     );
     setErrors({});
@@ -336,10 +416,22 @@ export function OrderForm({ mode, edit, options }: { mode: "public" | "panel"; e
     const m = models.find((x) => x.id === id);
     setItems((list) =>
       list.map((p, j) =>
-        j !== i ? p : { ...p, modelId: id, size: m?.size ?? "", plate: m?.plate ?? "", variant: m?.variant ?? "", glass: m?.glass ?? "", ...Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, m && m.specs[k].length === 1 ? m.specs[k][0] : ""])) },
+        j !== i
+          ? p
+          : {
+              ...p,
+              modelId: id,
+              size: m?.size ?? "",
+              plate: m?.plate ?? "",
+              variant: m?.variant ?? "",
+              glass: m?.glass ?? "",
+              tapa: m?.tapa?.length === 1 ? m.tapa[0] : "",
+              millSize: m?.millSize ?? "",
+              ...Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, m && m.specs[k].length === 1 ? m.specs[k][0] : ""])),
+            },
       ),
     );
-    clearErr(i, ["modelId", "size", "plate", "variant", ...MODEL_SPEC_KEYS]);
+    clearErr(i, ["modelId", "size", "plate", "variant", "millSize", "tapa", ...MODEL_SPEC_KEYS]);
   };
   /** The shared date: every product that isn't delivered gets it. */
   const dropDateErrors = () => setErrors((e) => Object.fromEntries(Object.entries(e).filter(([k]) => k !== "commonDate" && !/^items\.\d+\.expectedDelivery$/.test(k))));
@@ -374,20 +466,33 @@ export function OrderForm({ mode, edit, options }: { mode: "public" | "panel"; e
   /** Staff: save this product's Size, Plate, Variant and specs as a model (never Quantity, Color or Brand). */
   const saveAsModel = async (i: number) => {
     const p = items[i];
-    const need = ["size", "plate", ...MODEL_SPEC_KEYS] as ChoiceKey[];
+    const simple = isSimple(p.size);
+    const need = (simple ? ["size"] : ["size", "plate", ...MODEL_SPEC_KEYS]) as ChoiceKey[];
     const missing = need.filter((k) => !p[k]);
     if (missing.length) {
       setErrors((e) => ({ ...e, ...Object.fromEntries(missing.map((k) => [`items.${i}.${k}`, `Choose ${fieldOf(k).label.toLowerCase()} first`])) }));
-      return toast("Fill in Size, Plate and the specifications first", "error");
+      return toast(simple || !p.size ? "Choose the size first" : "Fill in Size, Plate and the specifications first", "error");
     }
-    const code = codeOfModel(p);
-    if (!(await confirmDialog({ title: `Save model ${code}?`, message: "Its Size, Plate, Variant and specifications can then be picked in future orders. Quantity, Color and Brand are not saved: they're chosen every time.", confirmLabel: "Save model" }))) return;
+    const model = {
+      size: p.size,
+      plate: simple ? "" : p.plate,
+      variant: simple ? "" : p.variant,
+      glass: !simple && isBT(p.size) ? p.glass || null : null,
+      millSize: simple ? p.millSize || null : null,
+      tapa: !simple && p.tapa ? [p.tapa] : [],
+      specs: Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, simple || (k === "pulley" && pulleyPerOrder(p.size)) ? [] : [p[k]]])) as ModelOption["specs"],
+    };
+    // Exactly the same as a saved model: use that one
+    const twin = sameModel(models, model);
+    if (twin) return toast(`This is the same as model ${twin.code}. Pick it under "Select existing model".`, "error");
+    const name = await askModelName(models, codeOfModel(p));
+    if (!name) return;
     setSaving(i);
     try {
       const res = await fetch("/api/v1/product-models", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ from: "order", size: p.size, plate: p.plate, variant: p.variant, glass: p.glass || null, specs: Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, k === "pulley" && pulleyPerOrder(p.size) ? [] : [p[k]]])) }),
+        body: JSON.stringify({ from: "order", ...model, name }),
       });
       const data = (await res.json().catch(() => ({}))) as ModelOption & { error?: string };
       if (!res.ok) return toast(data.error ?? "Could not save the model", "error");
@@ -595,7 +700,17 @@ export function OrderForm({ mode, edit, options }: { mode: "public" | "panel"; e
                   </select>
                   <Err msg={err(`items.${i}.modelId`)} />
                 </label>
-                {m && (
+                {m && isSimple(m.size) && (
+                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    <Fixed label="Size" value={m.size} error={err(`items.${i}.size`)} />
+                    {m.millSize ? (
+                      <Fixed label="Size in MM" value={m.millSize} error={err(`items.${i}.millSize`)} />
+                    ) : (
+                      <MillSize value={p.millSize} onChange={(v) => setItem(i, "millSize", v)} error={err(`items.${i}.millSize`)} />
+                    )}
+                  </div>
+                )}
+                {m && !isSimple(m.size) && (
                   <>
                     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                       <Fixed label="Size" value={m.size} error={err(`items.${i}.size`)} />
@@ -637,6 +752,7 @@ export function OrderForm({ mode, edit, options }: { mode: "public" | "panel"; e
                             <Choice key={`${p.key}-${m.id}-${k}`} id={`p${p.key}-${k}`} label={fieldOf(k).label} options={m.specs[k]} value={p[k]} onChange={(v) => setItem(i, k, v)} error={err(`items.${i}.${k}`)} hint={isOpenVariant(m.variant) ? "Choose for this order" : `${m.specs[k].length} options for this model`} />
                           ),
                         )}
+                        <Tapa value={p.tapa} onChange={(v) => setItem(i, "tapa", v)} error={err(`items.${i}.tapa`)} hint={m.tapa?.length ? `Model: ${m.tapa.join(" / ")}` : undefined} />
                       </div>
                     </div>
                     <label className="block">
@@ -663,6 +779,13 @@ export function OrderForm({ mode, edit, options }: { mode: "public" | "panel"; e
             ) : (
               <div className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3">
                 <Choice key={`size-${p.key}`} id={`p${p.key}-size`} label="Size" options={fieldOf("size").options} value={p.size} onChange={(v) => setItem(i, "size", v)} error={err(`items.${i}.size`)} />
+                {isSimple(p.size) ? (
+                  <>
+                    <MillSize value={p.millSize} onChange={(v) => setItem(i, "millSize", v)} error={err(`items.${i}.millSize`)} />
+                    {perItem}
+                  </>
+                ) : (
+                  <>
                 {!isBT(p.size) && (
                   <label className="block">
                     <span className={field.label}>Variant <span className="font-normal text-ink-faint">(optional)</span></span>
@@ -681,6 +804,9 @@ export function OrderForm({ mode, edit, options }: { mode: "public" | "panel"; e
                 {MODEL_SPEC_KEYS.map((k) => (
                   <Choice key={`${k}-${p.key}-${isBT(p.size) ? "bt" : "jt"}`} id={`p${p.key}-${k}`} label={fieldOf(k).label} options={optionsFor(k, p.size, p.variant)} value={p[k]} onChange={(v) => setItem(i, k, v)} error={err(`items.${i}.${k}`)} hint={k === "belt" && isOpenVariant(p.variant) ? "No belt with Frame / Jugaad" : undefined} />
                 ))}
+                <Tapa value={p.tapa} onChange={(v) => setItem(i, "tapa", v)} error={err(`items.${i}.tapa`)} />
+                  </>
+                )}
                 {dateAndNote}
 
                 {sparesBlock}

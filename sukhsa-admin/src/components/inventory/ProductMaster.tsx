@@ -9,13 +9,15 @@ import { api } from "@/lib/client/api";
 
 export interface MasterList {
   field: string;
+  /** spareOption lists: the spare part they belong to */
+  part?: string | null;
   label: string;
   hint: string;
   values: { value: string; label: string; builtIn: boolean; id: string | null; addedBy: string | null }[];
 }
 
 /** One card per list: its choices (built-in ones locked, added ones removable) and a box to add a new one. */
-export function ProductMaster({ lists, canRemove }: { lists: MasterList[]; canRemove: boolean }) {
+export function ProductMaster({ lists, canRemove, title }: { lists: MasterList[]; canRemove: boolean; title?: string }) {
   const [q, setQ] = useState("");
   const words = q.trim().toUpperCase().split(/\s+/).filter(Boolean);
   const shown = words.length
@@ -26,6 +28,7 @@ export function ProductMaster({ lists, canRemove }: { lists: MasterList[]; canRe
   const addedCount = lists.reduce((s, l) => s + l.values.filter((v) => !v.builtIn).length, 0);
   return (
     <div className="space-y-4">
+      {title && <h2 className="text-base font-bold text-ink">{title}</h2>}
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative w-full max-w-sm">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-faint" />
@@ -38,7 +41,7 @@ export function ProductMaster({ lists, canRemove }: { lists: MasterList[]; canRe
       {shown.length === 0 && <p className="rounded-2xl border border-dashed border-line px-5 py-8 text-center text-sm text-ink-faint">Nothing matches &quot;{q}&quot;</p>}
       <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
         {shown.map((l) => (
-          <MasterCard key={l.field} list={l} canRemove={canRemove} />
+          <MasterCard key={`${l.field}:${l.part ?? ""}`} list={l} canRemove={canRemove} />
         ))}
       </div>
     </div>
@@ -59,7 +62,7 @@ function MasterCard({ list, canRemove }: { list: MasterList; canRemove: boolean 
     run(async () => {
       setError(null);
       try {
-        await api("/api/v1/order-options", { body: { field: list.field, value, label: variant ? label : null } });
+        await api("/api/v1/order-options", { body: { field: list.field, value, label: variant ? label : null, part: list.part ?? null } });
         toast(`${list.label} "${value.trim()}" added`);
         setValue("");
         setLabel("");

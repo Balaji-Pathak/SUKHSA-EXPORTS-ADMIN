@@ -85,6 +85,8 @@ export interface EmployeeFilter {
 }
 
 export async function listEmployees(f: EmployeeFilter = {}) {
+  // Exits whose last working day has passed make the employee inactive (HR › Leaves & Letters)
+  await import("./hr").then((m) => m.settleExits()).catch((e) => console.error("[employees] could not settle exits:", e));
   const db = await getDb();
   const query: Record<string, unknown> = {};
   if (f.category) query.category = f.category;

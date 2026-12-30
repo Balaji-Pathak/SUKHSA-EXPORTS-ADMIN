@@ -24,6 +24,8 @@ import { AdvanceBox } from "@/components/admin/AdvanceBox";
 import { getSettings } from "@/lib/services/settings";
 import { balanceOf, listLeaves } from "@/lib/services/leaves";
 import { LeaveBox } from "@/components/hr/LeaveBox";
+import { listExits, listLetters } from "@/lib/services/hr";
+import { EmployeeHr } from "@/components/hr/HrPanels";
 
 /** Everything the page needs, in one database round trip (the queries run side by side). */
 async function load(id: string, month: string | undefined) {
@@ -59,6 +61,8 @@ export async function EmployeePage({ id, month: wanted, viewer }: { id: string; 
   const [e, sheet, departments, history, thekaHistory, runs, teaHistory, advanceHistory, leaveBalance, leaves] = await load(id, isValidMonth(wanted) ? wanted : undefined);
   const month = sheet.month ?? new Date().toISOString().slice(0, 7);
   const plOn = (await getSettings()).pl;
+  // Letters & exit (CEO and Admin only)
+  const hr = admin ? { letters: await listLetters({ employeeId: id }), exits: await listExits({ employeeId: id }) } : null;
   // The month's payroll figures (the same numbers as the Payroll page), and the salary slip for permanent staff.
   const payroll = admin ? await monthlyPayroll(month) : null;
   const pay = payroll?.rows.find((r) => r.employeeId === id) ?? null;
@@ -375,6 +379,7 @@ export async function EmployeePage({ id, month: wanted, viewer }: { id: string; 
           </Card>
         </div>
       </div>
+      {hr && <EmployeeHr person={{ id: e._id, name: e.name, empCode: e.empCode, department: e.department, active: e.active }} letters={hr.letters} exits={hr.exits} today={todayIST()} />}
     </div>
   );
 }

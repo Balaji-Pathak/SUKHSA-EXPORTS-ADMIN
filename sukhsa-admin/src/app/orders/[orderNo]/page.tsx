@@ -7,7 +7,7 @@ import { auth } from "@/auth";
 import { getOrder, orderView } from "@/lib/services/orders";
 import { personLabel, preparedLabel, waitingApproval } from "@/lib/orders/approval";
 import { todayIST } from "@/lib/dates";
-import { orderDescription, spareLabel, variantLabel } from "@/lib/orders/fields";
+import { isSimple, orderDescription, spareLabel, variantLabel } from "@/lib/orders/fields";
 import type { OrderItem } from "@/lib/schema";
 import { itemClosed, itemLeft, itemSent } from "@/lib/orders/order-stats";
 import { idProofText } from "@/lib/inventory/dispatch";
@@ -25,6 +25,7 @@ export async function generateMetadata({ params }: { params: Promise<{ orderNo: 
 
 /** The specification of a product, in the order the team reads it. */
 const SPECS: [keyof OrderItem, string][] = [
+  ["millSize", "Size in MM"],
   ["plate", "Plate"],
   ["glass", "Glass"],
   ["variant", "Variant"],
@@ -37,7 +38,10 @@ const SPECS: [keyof OrderItem, string][] = [
   ["hoper", "Hoper"],
   ["shaft", "Shaft"],
   ["stone", "Stone"],
+  ["tapa", "Tapa"],
 ];
+/** Shown only when given (older orders and 3 Leg Mill / Fix Stone / Runner Stone have none) */
+const OPTIONAL_SPECS = new Set<keyof OrderItem>(["glass", "tapa", "millSize"]);
 /** Stone orders (Sarvottam): Brand is shown above with Quantity and the date. */
 const STONE_SPECS: [keyof OrderItem, string][] = [
   ["stoneType", "Type"],
@@ -189,7 +193,7 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
 
             {/* specification */}
             <dl className="grid flex-1 grid-cols-2 gap-x-6 gap-y-3 px-5 py-4 sm:grid-cols-3">
-              {(it.productName ? STONE_SPECS : SPECS.filter(([k]) => (k !== "glass" || it.glass) && it[k] !== "N/A")).map(([k, label]) => (
+              {(it.productName ? STONE_SPECS : SPECS.filter(([k]) => it[k] !== "N/A" && (!!it[k] || (!OPTIONAL_SPECS.has(k) && !isSimple(it.size))))).map(([k, label]) => (
                 <div key={k} className="min-w-0">
                   <dt className="text-xs text-ink-faint">{label}</dt>
                   <dd className="truncate text-sm font-semibold text-ink" title={String(it[k] ?? "")}>{k === "variant" && !it.productName ? variantLabel(it.variant) || "—" : String(it[k] || "—")}</dd>

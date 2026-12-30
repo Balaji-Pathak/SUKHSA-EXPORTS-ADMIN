@@ -17,7 +17,8 @@ const problem = (r: Row): Partial<Record<"part" | "value" | "qty", string>> => {
   if (isEmpty(r)) return {};
   const e: Partial<Record<"part" | "value" | "qty", string>> = {};
   if (!r.part) e.part = "Choose the part";
-  else if (!r.value.trim()) e.value = r.part === SPARE_OTHER ? "Type the item" : "Choose the option";
+  // (a part added in Product Master may have no options)
+  else if (!r.value.trim() && (r.part === SPARE_OTHER || SPARE_PARTS.find((p) => p.key === r.part)?.options.length)) e.value = r.part === SPARE_OTHER ? "Type the item" : "Choose the option";
   const q = Number(r.qty);
   if (!r.qty.trim()) e.qty = "Enter qty";
   else if (!Number.isInteger(q) || q < 1) e.qty = "1 or more";
@@ -169,8 +170,8 @@ export function SparesPicker({
                       {r.part === SPARE_OTHER ? (
                         <input value={r.value} onChange={(e) => set(r.id, { value: e.target.value })} maxLength={80} placeholder="e.g. Bearing 6205" className={`${field.input} ${err.value ? "border-red-400" : ""}`} aria-label={`${n} item`} />
                       ) : (
-                        <select value={r.value} onChange={(e) => set(r.id, { value: e.target.value })} disabled={!part} className={`${field.input} ${err.value ? "border-red-400" : ""}`} aria-label={`${n} option`}>
-                          <option value="">{part ? `Choose ${part.label.toLowerCase()}…` : "Choose the part first"}</option>
+                        <select value={r.value} onChange={(e) => set(r.id, { value: e.target.value })} disabled={!part || !part.options.length} className={`${field.input} ${err.value ? "border-red-400" : ""}`} aria-label={`${n} option`}>
+                          <option value="">{!part ? "Choose the part first" : part.options.length ? `Choose ${part.label.toLowerCase()}…` : "No options"}</option>
                           {part?.options.map((o) => (
                             <option key={o} value={o}>
                               {o}

@@ -9,7 +9,8 @@ import { Modal } from "@/components/ui/Modal";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
 import { pdfLogo } from "@/lib/client/pdf-logo";
-import { codeOfModel } from "@/lib/orders/fields";
+import { codeOfModel, isSimple } from "@/lib/orders/fields";
+import { askModelName, sameModel, type ModelOption } from "./OrderForm";
 import type { PdfOrder } from "@/lib/orders/order-pdf";
 import { COMPANY } from "@/lib/company";
 
@@ -283,27 +284,32 @@ export function DeleteOrderButton({ orderId, orderNo, redirectTo }: { orderId: s
  * Save one product of an existing order as a reusable model (e.g. to repeat last month's order).
  * Takes the product's Size, Plate, Variant and specifications; never Quantity, Color or Brand.
  */
-export function SaveItemAsModel({ item, orderNo, n }: { item: { size: string; plate: string; variant?: string | null; glass?: string | null } & Record<"angle" | "khuta" | "pulley" | "stone" | "belt" | "shaft" | "handi" | "hoper", string>; orderNo: string; n: number }) {
+export function SaveItemAsModel({ item, orderNo, n }: { item: { size: string; plate: string; variant?: string | null; glass?: string | null; tapa?: string | null; millSize?: string | null } & Record<"angle" | "khuta" | "pulley" | "stone" | "belt" | "shaft" | "handi" | "hoper", string>; orderNo: string; n: number }) {
   const router = useRouter();
   const [pending, run] = useTransition();
   const bt = /BT$/i.test(item.size.trim());
-  const code = codeOfModel({ ...item, shaft: item.shaft });
+  const simple = isSimple(item.size);
   const save = async () => {
-    const ok = await confirmDialog({
-      title: `Save model ${code}?`,
-      message: `From ${orderNo}, product ${n}: its Size, Plate, Variant and specifications become a model you can pick in new orders. Quantity, Color and Brand are not saved.`,
-      confirmLabel: "Save model",
-    });
-    if (!ok) return;
+    const keys = ["angle", "khuta", "pulley", "stone", "belt", "shaft", "handi", "hoper"] as const;
+    // BT models keep no pulley (picked in each order); 3 Leg Mill / Fix Stone / Runner Stone keep only a size in MM
+    const model = {
+      size: item.size,
+      plate: simple ? "" : item.plate,
+      variant: simple ? "" : (item.variant ?? ""),
+      glass: !simple && bt ? (item.glass ?? null) : null,
+      millSize: simple ? item.millSize || null : null,
+      tapa: !simple && item.tapa ? [item.tapa] : [],
+      specs: Object.fromEntries(keys.map((k) => [k, simple || (bt && k === "pulley") ? [] : [item[k]]])) as ModelOption["specs"],
+    };
+    const models = await api<{ models: ModelOption[] }>("/api/v1/product-models").then((r) => r.models, () => [] as ModelOption[]);
+    const twin = sameModel(models, model);
+    if (twin) return toast(`This product is the same as model ${twin.code}. Pick it under "Select existing model" in new orders.`, "error");
+    const name = await askModelName(models, codeOfModel({ ...item, shaft: item.shaft }));
+    if (!name) return;
     run(async () => {
       try {
-        const keys = ["angle", "khuta", "pulley", "stone", "belt", "shaft", "handi", "hoper"] as const;
-        await api("/api/v1/product-models", {
-          method: "POST",
-          // BT models keep no pulley (picked in each order)
-          body: { from: "order", size: item.size, plate: item.plate, variant: item.variant ?? "", glass: bt ? (item.glass ?? null) : null, specs: Object.fromEntries(keys.map((k) => [k, bt && k === "pulley" ? [] : [item[k]]])) },
-        });
-        toast(`Model ${code} saved. Pick it under "Select existing model" in new orders.`);
+        await api("/api/v1/product-models", { method: "POST", body: { from: "order", ...model, name } });
+        toast(`Model ${name.toUpperCase()} saved from ${orderNo}, product ${n}. Pick it under "Select existing model" in new orders.`);
         router.refresh();
       } catch (e) {
         toast((e as Error).message, "error");

@@ -6,7 +6,7 @@ import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, INDEXES, type Order, type OrderItem, type OrderPerson, type User } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
 import { DATE_RE, todayIST } from "@/lib/dates";
-import { CHOICE_FIELDS, GLASS_OPTIONS, MAX_PRODUCTS, MAX_REPLACEMENTS, MAX_SPARES, NA, REASON_MAX, NA_FIELDS, QTY_MAX, SPARE_OTHER, SPARE_PARTS, VARIANT_CODES, isBT, isOpenVariant, naAllowed, replacementsText, sparesText, type ChoiceKey } from "@/lib/orders/fields";
+import { CHOICE_FIELDS, GLASS_OPTIONS, MAX_PRODUCTS, MAX_REPLACEMENTS, MAX_SPARES, MILL_SIZES, MODEL_SPEC_KEYS, NA, REASON_MAX, NA_FIELDS, QTY_MAX, SPARE_OTHER, SPARE_PARTS, VARIANT_CODES, isBT, isOpenVariant, isSimple, naAllowed, replacementsText, spareOptionOk, sparesText, tapaOk, type ChoiceKey } from "@/lib/orders/fields";
 import { logChange } from "./audit";
 import { checkPhotos, dropUnusedPhotos, photoIdsOf } from "./order-photos";
 import { checkAgainstModel } from "./product-models";
@@ -25,22 +25,28 @@ import { fillStoneWeights, stoneItems, stoneOrderInput, type StoneOrderInput } f
  * Admin / CEO can delete an order. Guards have no access.
  */
 
-/** Fixed choices accept only the listed values; Brand also accepts a typed "Other". */
+/**
+ * Fixed choices accept only the listed values; Brand also accepts a typed "Other". Each is required (checked below),
+ * except the chakki fields of 3 Leg Mill / Fix Stone / Runner Stone, which have none ("").
+ */
 const choiceShape = Object.fromEntries(
   CHOICE_FIELDS.map((f) => {
-    const base = z.string().trim().min(1, `Choose ${f.label.toLowerCase()}`).max(80, `${f.label} is too long`);
-    return [f.key, f.allowOther ? base : base.refine((v) => f.options.includes(v), `Choose one of the listed ${f.label.toLowerCase()} options`)];
+    const base = z.string().trim().max(80, `${f.label} is too long`).default("");
+    return [f.key, f.allowOther ? base : base.refine((v) => v === "" || f.options.includes(v), `Choose one of the listed ${f.label.toLowerCase()} options`)];
   }),
 ) as unknown as Record<ChoiceKey, z.ZodString>;
+/** The chakki-only fields (not on 3 Leg Mill / Fix Stone / Runner Stone). */
+const CHAKKI_FIELDS: ChoiceKey[] = ["plate", ...MODEL_SPEC_KEYS];
 
 /** One spare line: a listed part and option (or "Other", typed), the machine size it is for, and a quantity. */
 const spareShape = {
   part: z.string().refine((v) => v === SPARE_OTHER || SPARE_PARTS.some((p) => p.key === v), "Choose a listed part"),
-  value: z.string().trim().min(1, "Choose the spare").max(80, "Spare is too long"),
+  /** "" only for a part that has no options */
+  value: z.string().trim().max(80, "Spare is too long"),
   size: z.string().trim().refine((v) => v === "" || CHOICE_FIELDS.find((f) => f.key === "size")!.options.includes(v), "Choose a listed size").default(""),
   qty: z.coerce.number({ message: "Enter the spare quantity" }).int("Spare quantity must be a whole number").min(1, "Spare quantity must be at least 1").max(QTY_MAX, `Spare quantity can be at most ${QTY_MAX}`),
 };
-const listedOption = (s: { part: string; value: string }) => s.part === SPARE_OTHER || SPARE_PARTS.find((p) => p.key === s.part)!.options.includes(s.value);
+const listedOption = spareOptionOk;
 
 export const productInput = z.object({
   ...choiceShape,
@@ -79,7 +85,21 @@ export const productInput = z.object({
     .default([]),
   /** BT sizes only */
   glass: z.string().trim().nullable().optional(),
+  /** Optional Tapa (chakki products) */
+  tapa: z.string().trim().nullable().default("").transform((v) => v ?? "").refine(tapaOk, "Choose one of the listed Tapa options"),
+  /** 3 Leg Mill / Fix Stone / Runner Stone: optional size in MM */
+  millSize: z.string().trim().nullable().default("").transform((v) => v ?? "").refine((v) => v === "" || MILL_SIZES.includes(v), "Choose a listed size in MM"),
 }).superRefine((p, ctx) => {
+  for (const f of CHOICE_FIELDS) if (!p[f.key] && !(isSimple(p.size) && CHAKKI_FIELDS.includes(f.key))) ctx.addIssue({ code: "custom", path: [f.key], message: `Choose ${f.label.toLowerCase()}` });
+  if (isSimple(p.size)) {
+    // 3 Leg Mill / Fix Stone / Runner Stone: no plate, variant, glass, specifications or Tapa
+    for (const k of CHAKKI_FIELDS) if (p[k]) ctx.addIssue({ code: "custom", path: [k], message: `${p.size} has no ${k}` });
+    if (p.variant) ctx.addIssue({ code: "custom", path: ["variant"], message: `${p.size} has no variant` });
+    if (p.glass) ctx.addIssue({ code: "custom", path: ["glass"], message: `${p.size} has no glass` });
+    if (p.tapa) ctx.addIssue({ code: "custom", path: ["tapa"], message: `${p.size} has no Tapa` });
+    return;
+  }
+  if (p.millSize) ctx.addIssue({ code: "custom", path: ["millSize"], message: "Size in MM is only for 3 Leg Mill, Fix Stone and Runner Stone" });
   // BT products need Glass (40MM / 60MM); others have none. "N/A" (Angle, Khuta, Belt) is only for BT.
   if (isBT(p.size) && !GLASS_OPTIONS.includes(p.glass ?? "")) ctx.addIssue({ code: "custom", path: ["glass"], message: `Choose glass (${GLASS_OPTIONS.join(" or ")})` });
   if (!isBT(p.size) && p.glass) ctx.addIssue({ code: "custom", path: ["glass"], message: "Glass is only for BT sizes" });
@@ -116,6 +136,8 @@ async function buildItems(input: OrderInput, before: (OrderItem | null)[]): Prom
     // Special requirements belong to a chosen model; a product made from scratch is already exactly as wanted.
     specialRequirements: codes[i] ? specialRequirements || null : null,
     glass: isBT(p.size) ? p.glass || null : null,
+    tapa: p.tapa || null,
+    millSize: p.millSize || null,
     note: p.note ?? "",
   }));
 }
@@ -267,7 +289,7 @@ export async function setOrderDelivered(orderId: string, actor: Actor) {
 export const orderItemIds = z.object({ items: z.array(z.object({ id: z.string().max(20).nullable().optional() }).loose()) });
 
 /** What the activity log shows for a product's fields. */
-const ITEM_FIELDS = ["size", "variant", "glass", "plate", "angle", "color", "khuta", "pulley", "belt", "handi", "hoper", "shaft", "stone", "brand", "quantity", "expectedDelivery", "note", "specialRequirements", "modelCode", "productName", "packing"] as const;
+const ITEM_FIELDS = ["size", "millSize", "variant", "glass", "plate", "angle", "color", "khuta", "pulley", "belt", "handi", "hoper", "shaft", "stone", "tapa", "brand", "quantity", "expectedDelivery", "note", "specialRequirements", "modelCode", "productName", "packing"] as const;
 
 /**
  * Edit an order (CEO, Admin, Supervisor): address, email and every product; products can be added or removed.

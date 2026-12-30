@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Boxes, Search, X } from "lucide-react";
 import { auth } from "@/auth";
 import { listModels } from "@/lib/services/product-models";
-import { MODEL_SPEC_KEYS, fieldOf, isOpenVariant, variantLabel } from "@/lib/orders/fields";
+import { MODEL_SPEC_KEYS, fieldOf, isOpenVariant, isSimple, variantLabel } from "@/lib/orders/fields";
 import type { ProductModel } from "@/lib/schema";
 import { Badge, Card, EmptyState, field } from "@/components/ui/ui";
 import { DeleteModelButton, ModelEditorButton } from "@/components/orders/ModelEditor";
@@ -66,18 +66,21 @@ export default async function ProductModelsPage({ searchParams }: { searchParams
                     <div className="min-w-0">
                       <div className="text-lg font-extrabold tracking-tight text-ink">{m.code}</div>
                       <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-faint">
-                        <span>Size {m.size}</span>·<span>Plate {m.plate || "in each order"}</span>
+                        <span>Size {m.size}</span>·{isSimple(m.size) ? <span>{m.millSize ? `Size in MM ${m.millSize}` : "Size in MM chosen in each order"}</span> : <span>Plate {m.plate || "in each order"}</span>}
                         {m.variant && <Badge tone="blue">{variantLabel(m.variant)}</Badge>}
                         {m.glass && <><span>·</span><span>Glass {m.glass}</span></>}
                       </div>
                     </div>
                     {canManage && (
                       <div className="flex shrink-0 items-center gap-1">
-                        <ModelEditorButton model={{ id: String(m._id), size: m.size, plate: m.plate, variant: m.variant, glass: m.glass ?? null, specs: m.specs, note: m.note }} />
+                        <ModelEditorButton model={{ id: String(m._id), code: m.code, named: !!m.named, size: m.size, plate: m.plate, variant: m.variant, glass: m.glass ?? null, specs: m.specs, tapa: m.tapa ?? [], millSize: m.millSize ?? null, note: m.note }} />
                         <DeleteModelButton id={String(m._id)} code={m.code} />
                       </div>
                     )}
                   </div>
+                  {isSimple(m.size) ? (
+                    <p className="flex-1 px-5 py-4 text-sm text-ink-faint">No plate or specifications. Quantity, Color and Brand are chosen in each order.</p>
+                  ) : (
                   <dl className="grid flex-1 grid-cols-2 gap-x-5 gap-y-2.5 px-5 py-4">
                     {MODEL_SPEC_KEYS.map((k) => (
                       <div key={k} className="min-w-0">
@@ -87,7 +90,12 @@ export default async function ProductModelsPage({ searchParams }: { searchParams
                         </dd>
                       </div>
                     ))}
+                    <div className="min-w-0">
+                      <dt className="text-xs text-ink-faint">Tapa</dt>
+                      <dd className="text-sm font-semibold text-ink">{m.tapa?.length ? (m.tapa.length === 1 ? m.tapa[0] : <span className="text-brand">{m.tapa.join(" / ")}</span>) : <span className="font-normal text-ink-faint">Chosen in each order</span>}</dd>
+                    </div>
                   </dl>
+                  )}
                   <div className="border-t border-line px-5 py-2.5 text-xs text-ink-faint">
                     {SOURCE[m.source]}{m.note ? ` · ${m.note}` : ""}
                   </div>

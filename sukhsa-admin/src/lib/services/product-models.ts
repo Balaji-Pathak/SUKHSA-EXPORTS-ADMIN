@@ -4,7 +4,7 @@ import { z } from "zod";
 import { getDb } from "@/lib/mongodb";
 import { COLLECTIONS, INDEXES, type ProductModel } from "@/lib/schema";
 import { ApiError, notFound, type Actor } from "@/lib/api/errors";
-import { GLASS_OPTIONS, MODEL_SPEC_KEYS, NA, NA_FIELDS, SINGLE_VALUE_SPECS, codeOfModel, editableInOrder, isBT, isOpenVariant, naAllowed, pulleyPerOrder, VARIANT_CODES, fieldOf, type ModelSpecKey } from "@/lib/orders/fields";
+import { GLASS_OPTIONS, MILL_SIZES, MODEL_SPEC_KEYS, NA, NA_FIELDS, SINGLE_VALUE_SPECS, TAPA_OPTIONS, codeOfModel, editableInOrder, isBT, isOpenVariant, isSimple, modelCode, naAllowed, pulleyPerOrder, VARIANT_CODES, fieldOf, type ModelSpecKey } from "@/lib/orders/fields";
 import { SHEET_MODELS } from "@/lib/orders/sheet-models";
 import { logChange } from "./audit";
 
@@ -36,7 +36,19 @@ export const modelInput = z.object({
   note: z.string().trim().max(300).nullable().optional(),
   /** BT models only: 40MM / 60MM */
   glass: z.string().trim().nullable().optional(),
+  /** The model's name, typed when saving. Empty = made from Size, Plate, Variant… ("14JT 3MM E - 30MM"). */
+  name: z.string().trim().max(60, "A model name can be at most 60 characters").transform((v) => v.replace(/\s+/g, " ")).optional(),
+  /** Optional Tapa options (any Tapa can still be chosen in the order) */
+  tapa: z.array(z.string().trim().refine((v) => TAPA_OPTIONS.includes(v), "Choose a listed Tapa option")).max(20).default([]),
+  /** 3 Leg Mill / Fix Stone / Runner Stone: optional size in MM */
+  millSize: z.string().trim().refine((v) => v === "" || MILL_SIZES.includes(v), "Choose a listed size in MM").nullable().optional(),
 }).superRefine((m, ctx) => {
+  if (isSimple(m.size)) {
+    // 3 Leg Mill / Fix Stone / Runner Stone: only the size in MM
+    if (m.plate || m.variant || m.glass || m.tapa.length || MODEL_SPEC_KEYS.some((k) => m.specs[k].length)) ctx.addIssue({ code: "custom", path: ["size"], message: `${m.size} models have only a size in MM` });
+    return;
+  }
+  if (m.millSize) ctx.addIssue({ code: "custom", path: ["millSize"], message: "Size in MM is only for 3 Leg Mill, Fix Stone and Runner Stone" });
   const open = !isBT(m.size) && isOpenVariant(m.variant);
   if (open ? m.plate !== "" : !fieldOf("plate").options.includes(m.plate)) ctx.addIssue({ code: "custom", path: ["plate"], message: open ? "Frame / Jugaad models have no fixed plate" : "Choose one of the listed plate options" });
   if (open && (m.specs.belt.length !== 1 || m.specs.belt[0] !== NA)) ctx.addIssue({ code: "custom", path: ["specs", "belt"], message: "No belt is given with Frame / Jugaad (Belt is N/A)" });
@@ -78,7 +90,9 @@ async function addShaftToJtNames(c: import("mongodb").Collection<ProductModel>) 
   const taken = new Set(jt.map((m) => m.code));
   const actor = { id: "system", email: "system", name: "Model names (shaft added)", role: "super_admin" } as unknown as Actor;
   for (const m of jt) {
-    if (m.specs.shaft.length !== 1) continue;
+    if (m.specs.shaft.length !== 1 || m.named || isSimple(m.size)) continue;
+    // Only models still named the old way (no shaft); a name typed when saving is never changed
+    if (m.code !== modelCode(m.size, m.plate, m.variant, null, null)) continue;
     const code = codeOfModel(m);
     if (code === m.code) continue;
     if (taken.has(code)) {
@@ -93,6 +107,30 @@ async function addShaftToJtNames(c: import("mongodb").Collection<ProductModel>) 
   }
 }
 const clean = (specs: ModelInput["specs"]) => Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, [...new Set(specs[k])]])) as ProductModel["specs"];
+/** What makes two models the same: Size, Plate, Variant, Glass, size in MM, every specification and the Tapa options. */
+const sameAs = (a: Pick<ProductModel, "size" | "plate" | "variant" | "glass" | "millSize" | "specs" | "tapa">, b: typeof a) => {
+  const set = (x?: string[]) => [...new Set(x ?? [])].sort().join("|");
+  return a.size === b.size && (a.plate || "") === (b.plate || "") && (a.variant || "") === (b.variant || "") && (a.glass || "") === (b.glass || "") && (a.millSize || "") === (b.millSize || "") && set(a.tapa) === set(b.tapa) && MODEL_SPEC_KEYS.every((k) => set(a.specs[k]) === set(b.specs[k]));
+};
+/** The saved fields of a model from the input (name aside). */
+const fieldsOf = (input: ModelInput) => {
+  const simple = isSimple(input.size);
+  return {
+    size: input.size,
+    plate: simple ? "" : input.plate,
+    variant: simple ? "" : input.variant,
+    glass: !simple && isBT(input.size) ? input.glass || null : null,
+    millSize: simple ? input.millSize || null : null,
+    tapa: simple ? [] : [...new Set(input.tapa)],
+    specs: clean(input.specs),
+    note: input.note ?? null,
+  };
+};
+/** Refuse a model that is exactly the same as another one (by its contents, whatever its name). */
+async function refuseSame(c: import("mongodb").Collection<ProductModel>, m: ReturnType<typeof fieldsOf>, except?: import("mongodb").ObjectId) {
+  const twin = (await c.find({ size: m.size }).toArray()).find((x) => (!except || !x._id!.equals(except)) && sameAs(x, m));
+  if (twin) throw new ApiError(409, `This is the same as model ${twin.code}: pick it under "Select existing model", or change something.`);
+}
 
 /** All models, by size, then plate (numerically), then variant. */
 export async function listModels() {
@@ -110,14 +148,18 @@ export async function getModel(id: string) {
 
 /** Save a model. From the order form (source "order") or the Models page ("manual"). */
 export async function createModel(input: ModelInput, actor: Actor, source: "order" | "manual" = "manual") {
-  const code = codeOfModel(input);
+  const made = codeOfModel(input);
+  const code = (input.name || made).toUpperCase();
   const now = new Date();
-  const doc: ProductModel = { code, size: input.size, plate: input.plate, variant: input.variant, glass: isBT(input.size) ? input.glass || null : null, specs: clean(input.specs), note: input.note ?? null, source, createdBy: actor.email, createdAt: now, updatedAt: now };
+  const c = await col();
+  const f = fieldsOf(input);
+  await refuseSame(c, f);
+  const doc: ProductModel = { code, ...f, ...(code !== made ? { named: true } : {}), source, createdBy: actor.email, createdAt: now, updatedAt: now };
   try {
-    const res = await (await col()).insertOne(doc);
+    const res = await c.insertOne(doc);
     doc._id = res.insertedId;
   } catch (e) {
-    if ((e as { code?: number }).code === 11000) throw new ApiError(409, `Model ${code} already exists. Pick it from the saved models, or change Size, Plate or Variant.`);
+    if ((e as { code?: number }).code === 11000) throw new ApiError(409, `The name ${code} is already used by another model. Type another name, e.g. ${code} (2).`, [{ field: "name", message: "Name already used" }]);
     throw e;
   }
   await logChange(actor, { action: "model.create", entity: "model", entityId: code, changes: { model: { from: null, to: code } } });
@@ -127,12 +169,16 @@ export async function createModel(input: ModelInput, actor: Actor, source: "orde
 export async function updateModel(id: string, input: ModelInput, actor: Actor) {
   if (!ADMINS.has(actor.role)) throw new ApiError(403, "Only Admin or the CEO can change product models");
   const before = await getModel(id);
-  const code = codeOfModel(input);
-  const set = { code, size: input.size, plate: input.plate, variant: input.variant, glass: isBT(input.size) ? input.glass || null : null, specs: clean(input.specs), note: input.note ?? null, updatedAt: new Date() };
+  const made = codeOfModel(input);
+  const code = (input.name || made).toUpperCase();
+  const c = await col();
+  const f = fieldsOf(input);
+  await refuseSame(c, f, before._id);
+  const set = { code, ...f, named: code !== made, updatedAt: new Date() };
   try {
-    await (await col()).updateOne({ _id: before._id }, { $set: set });
+    await c.updateOne({ _id: before._id }, { $set: set });
   } catch (e) {
-    if ((e as { code?: number }).code === 11000) throw new ApiError(409, `Model ${code} already exists`);
+    if ((e as { code?: number }).code === 11000) throw new ApiError(409, `The name ${code} is already used by another model. Type another name.`, [{ field: "name", message: "Name already used" }]);
     throw e;
   }
   await logChange(actor, { action: "model.update", entity: "model", entityId: code, changes: { model: { from: before.code, to: code } } });
@@ -171,6 +217,12 @@ export async function checkAgainstModel(i: number, item: Record<string, unknown>
   if (!m) throw new ApiError(400, `Product ${i + 1}: the chosen model no longer exists. Choose another or fill it in yourself.`, [{ field: `items.${i}.modelId`, message: "Model not found" }]);
   const wrong: { field: string; message: string }[] = [];
   if (item.size !== m.size) wrong.push({ field: `items.${i}.size`, message: `Model ${m.code} is size ${m.size}` });
+  // 3 Leg Mill / Fix Stone / Runner Stone: the size and its MM size (when the model fixes one)
+  if (isSimple(m.size)) {
+    if (m.millSize && item.millSize !== m.millSize) wrong.push({ field: `items.${i}.millSize`, message: `Model ${m.code} is ${m.millSize}` });
+    if (wrong.length) throw new ApiError(400, `Product ${i + 1} doesn't match model ${m.code}`, wrong);
+    return m.code;
+  }
   if (m.plate && item.plate !== m.plate) wrong.push({ field: `items.${i}.plate`, message: `Model ${m.code} has plate ${m.plate}` });
   if ((item.glass || "") !== (m.glass || "")) wrong.push({ field: `items.${i}.glass`, message: `Model ${m.code} has glass ${m.glass || "none"}` });
   if ((item.variant ?? "") !== m.variant) wrong.push({ field: `items.${i}.variant`, message: `Model ${m.code} is variant ${m.variant || "none"}` });
@@ -190,5 +242,5 @@ export async function checkAgainstModel(i: number, item: Record<string, unknown>
 }
 
 /** Plain JSON for the browser (and the public order form). */
-export const modelView = (m: ProductModel) => ({ id: String(m._id), code: m.code, size: m.size, plate: m.plate, variant: m.variant, glass: m.glass ?? null, specs: m.specs, note: m.note ?? null, source: m.source });
+export const modelView = (m: ProductModel) => ({ id: String(m._id), code: m.code, size: m.size, plate: m.plate, variant: m.variant, glass: m.glass ?? null, specs: m.specs, tapa: m.tapa ?? [], millSize: m.millSize ?? null, named: !!m.named, note: m.note ?? null, source: m.source });
 export type ModelView = ReturnType<typeof modelView>;

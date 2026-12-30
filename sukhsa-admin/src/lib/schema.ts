@@ -46,6 +46,9 @@ export const COLLECTIONS = {
   purchaseOrders: "purchase_orders",
   /** HR › Leaves: leave requests, their approval and the yearly PL / SL balance (src/lib/leave.ts) */
   leaves: "leave_requests",
+  /** HR › Leaves & Letters: resignations and terminations, and the letters issued (src/lib/hr/letters.ts) */
+  exits: "employee_exits",
+  hrLetters: "hr_letters",
   boms: "boms",
 } as const;
 
@@ -169,6 +172,8 @@ export interface OrderOption {
   key: string;
   /** Variants only: the name */
   label?: string | null;
+  /** spareOption only: the spare part it belongs to ("tapa" or an added part's name). Its key is "<PART>|<VALUE>". */
+  part?: string | null;
   createdBy: string;
   createdAt: Date;
 }
@@ -184,6 +189,12 @@ export interface ProductModel {
   /** BT models only: 40MM / 60MM (fixed part of the model) */
   glass?: string | null;
   specs: Record<"angle" | "khuta" | "pulley" | "stone" | "belt" | "shaft" | "handi" | "hoper", string[]>;
+  /** Tapa options for this model (optional; any Tapa can still be chosen in the order). Missing on older models. */
+  tapa?: string[];
+  /** 3 Leg Mill / Fix Stone / Runner Stone models: their size in MM ("600 MM"), or none */
+  millSize?: string | null;
+  /** The name was typed when saving (not made from Size, Plate, Variant…): it is never renamed by itself */
+  named?: boolean;
   note?: string | null;
   /** "sheet" = from the product sheet, "order" = saved from the order form, "manual" = added on the Models page */
   source: "sheet" | "order" | "manual";
@@ -208,6 +219,10 @@ export interface OrderItem {
   specialRequirements?: string | null;
   /** BT products only: 40MM / 60MM */
   glass?: string | null;
+  /** Optional Tapa (chakki products); missing on older orders */
+  tapa?: string | null;
+  /** 3 Leg Mill / Fix Stone / Runner Stone: optional size in MM. These products have no plate or specs (saved as ""). */
+  millSize?: string | null;
   quantity: number;
   plate: string;
   angle: string;
@@ -364,7 +379,7 @@ export interface AuditEntry {
   at: Date;
   actor: { id: string; email: string; role: string };
   action: string; // e.g. "employee.update"
-  entity: "employee" | "attendance" | "theka" | "tea" | "advance" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock" | "production" | "worklog" | "tool" | "vendor" | "rfq" | "po" | "option" | "cycle" | "workoption" | "bom" | "settings";
+  entity: "employee" | "attendance" | "theka" | "tea" | "advance" | "user" | "payroll" | "guard" | "work" | "order" | "model" | "product" | "category" | "stock" | "production" | "worklog" | "tool" | "vendor" | "rfq" | "po" | "option" | "cycle" | "workoption" | "bom" | "settings" | "exit" | "letter";
   entityId: string;
   reason?: string;
   changes?: Record<string, { from: unknown; to: unknown }>;
@@ -1201,6 +1216,16 @@ export const VALIDATORS: Record<string, Document> = {
 };
 
 export const INDEXES: Record<string, [IndexSpecification, CreateIndexesOptions][]> = {
+  // One open exit (serving notice or left) per employee
+  [COLLECTIONS.exits]: [
+    [{ exitNo: 1 }, { unique: true, name: "exit_no" }],
+    [{ employeeId: 1 }, { unique: true, name: "one_open_exit", partialFilterExpression: { open: true } }],
+    [{ status: 1, lastDay: 1 }, { name: "status_last_day" }],
+  ],
+  [COLLECTIONS.hrLetters]: [
+    [{ letterNo: 1 }, { unique: true, name: "letter_no" }],
+    [{ employeeId: 1, createdAt: -1 }, { name: "by_employee" }],
+  ],
   [COLLECTIONS.notifications]: [
     [{ userId: 1, createdAt: -1 }, { name: "inbox" }],
     [{ userId: 1, readAt: 1 }, { name: "unread" }],
@@ -1349,4 +1374,52 @@ export async function ensureSchema(db: Db): Promise<void> {
       await db.collection(name).createIndex(spec, opts);
     }
   }
+}
+
+/** A resignation or termination (HR › Leaves & Letters › Exits). */
+export interface EmployeeExit {
+  _id?: import("mongodb").ObjectId;
+  /** e.g. "EX-0001" */
+  exitNo: string;
+  employeeId: string;
+  empCode: string;
+  employeeName: string;
+  department: string;
+  type: import("@/lib/hr/letters").ExitType;
+  /** Resignation given / termination notice, "YYYY-MM-DD" */
+  noticeDate: string;
+  noticeDays: number;
+  lastDay: string;
+  reason: string | null;
+  status: import("@/lib/hr/letters").ExitStatus;
+  /** true while serving or left (one per employee); false once withdrawn / undone */
+  open: boolean;
+  leftAt?: Date | null;
+  /** Withdrawn (resignation taken back) or undone (a Left exit entered by mistake) */
+  closed?: { how: "withdrawn" | "undone"; note: string | null; by: string; at: Date } | null;
+  createdBy: string;
+  createdByName: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** A letter issued to an employee (HR › Leaves & Letters › Letters). Its text is saved as issued. */
+export interface HrLetter {
+  _id?: import("mongodb").ObjectId;
+  /** e.g. "HR-0001" */
+  letterNo: string;
+  type: import("@/lib/hr/letters").LetterType;
+  employeeId: string;
+  empCode: string;
+  employeeName: string;
+  /** Letter date, "YYYY-MM-DD" */
+  date: string;
+  exitId: string | null;
+  /** What was typed in the form */
+  inputs: Record<string, unknown>;
+  text: import("@/lib/hr/letters").LetterText;
+  cancelled?: { reason: string; by: string; at: Date } | null;
+  createdBy: string;
+  createdByName: string;
+  createdAt: Date;
 }

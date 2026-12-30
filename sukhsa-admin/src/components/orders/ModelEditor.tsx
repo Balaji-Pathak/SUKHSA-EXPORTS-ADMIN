@@ -7,7 +7,7 @@ import { Modal, FormError } from "@/components/ui/Modal";
 import { btn, field } from "@/components/ui/ui";
 import { confirmDialog, toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
-import { GLASS_OPTIONS, MODEL_SPEC_KEYS, VARIANTS, applyExtraOptions, codeOfModel, isBT, isOpenVariant, openSpecs, optionsFor, pulleyAnyInOrder, pulleyPerOrder, singleValueSpec, fieldOf, type ExtraOption, type ModelSpecKey } from "@/lib/orders/fields";
+import { GLASS_OPTIONS, MILL_SIZES, MODEL_SPEC_KEYS, TAPA_OPTIONS, VARIANTS, applyExtraOptions, codeOfModel, isBT, isOpenVariant, isSimple, openSpecs, optionsFor, pulleyAnyInOrder, pulleyPerOrder, singleValueSpec, fieldOf, type ExtraOption, type ModelSpecKey } from "@/lib/orders/fields";
 
 export interface ModelData {
   id?: string;
@@ -16,22 +16,33 @@ export interface ModelData {
   variant: string;
   glass?: string | null;
   specs: Record<ModelSpecKey, string[]>;
+  tapa?: string[];
+  millSize?: string | null;
+  /** The saved name (the model no.) */
+  code?: string;
+  named?: boolean;
   note?: string | null;
 }
-const blank = (): ModelData => ({ size: "", plate: "", variant: "", glass: "", specs: Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, []])) as unknown as ModelData["specs"], note: "" });
+const emptySpecs = () => Object.fromEntries(MODEL_SPEC_KEYS.map((k) => [k, []])) as unknown as ModelData["specs"];
+const blank = (): ModelData => ({ size: "", plate: "", variant: "", glass: "", specs: emptySpecs(), tapa: [], millSize: "", note: "" });
 
 /** Add or edit a model: Size, Plate, Variant, and the allowed values of each specification (tick one or more). */
 export function ModelEditorButton({ model }: { model?: ModelData }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [f, setF] = useState<ModelData>(blank);
+  // The model's name: follows Size, Plate, Variant… until typed by hand
+  const [name, setName] = useState("");
+  const [typedName, setTypedName] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, run] = useTransition();
 
   const show = async () => {
     // Choices added in Product Master
     await api<{ options: ExtraOption[] }>("/api/v1/order-options").then((r) => applyExtraOptions(r.options), () => undefined);
-    setF(model ? { ...model, specs: { ...model.specs }, note: model.note ?? "" } : blank());
+    setF(model ? { ...model, specs: { ...model.specs }, tapa: model.tapa ?? [], millSize: model.millSize ?? "", note: model.note ?? "" } : blank());
+    setName(model?.code ?? "");
+    setTypedName(!!model?.named);
     setError(null);
     setOpen(true);
   };
@@ -48,13 +59,24 @@ export function ModelEditorButton({ model }: { model?: ModelData }) {
     run(async () => {
       setError(null);
       try {
-        // BT models keep no pulley (picked in each order)
-        const specs = pulleyPerOrder(f.size) ? { ...f.specs, pulley: [] } : f.specs;
-        const body = { size: f.size, plate: f.plate, variant: f.variant, glass: isBT(f.size) ? f.glass || null : null, specs, note: f.note || null };
+        // BT models keep no pulley (picked in each order); 3 Leg Mill / Fix Stone / Runner Stone keep only a size in MM
+        const simple = isSimple(f.size);
+        const specs = simple ? emptySpecs() : pulleyPerOrder(f.size) ? { ...f.specs, pulley: [] } : f.specs;
+        const body = {
+          size: f.size,
+          plate: simple ? "" : f.plate,
+          variant: simple ? "" : f.variant,
+          glass: !simple && isBT(f.size) ? f.glass || null : null,
+          millSize: simple ? f.millSize || null : null,
+          tapa: simple ? [] : (f.tapa ?? []),
+          specs,
+          name: shownName,
+          note: f.note || null,
+        };
         if (model?.id) await api(`/api/v1/product-models/${model.id}`, { method: "PATCH", body });
         else await api("/api/v1/product-models", { method: "POST", body: { ...body, from: "manual" } });
         setOpen(false);
-        toast(`Model ${codeOfModel(f)} saved`);
+        toast(`Model ${shownName.toUpperCase()} saved`);
         router.refresh();
       } catch (e) {
         setError((e as Error).message);
@@ -62,9 +84,12 @@ export function ModelEditorButton({ model }: { model?: ModelData }) {
     });
   // Frame / Jugaad: no fixed plate or shaft, and no belt
   const openModel = !isBT(f.size) && isOpenVariant(f.variant);
+  const simple = isSimple(f.size);
+  const made = f.size && (simple || f.plate || openModel) ? codeOfModel(f) : "";
+  const shownName = (typedName ? name : made).trim();
   const setSizeVariant = (size: string, variant: string) =>
     setF((x) => (!isBT(size) && isOpenVariant(variant) ? { ...x, size, variant, plate: "", glass: "", specs: openSpecs(size) } : { ...x, size, variant: isBT(size) && isOpenVariant(variant) ? "" : variant, ...(isOpenVariant(x.variant) ? { specs: blank().specs } : {}) }));
-  const ready = f.size && (openModel || f.plate) && (!isBT(f.size) || f.glass) && MODEL_SPEC_KEYS.every((k) => (k === "pulley" && pulleyPerOrder(f.size)) || f.specs[k].length > 0) && (isBT(f.size) || openModel || f.specs.shaft.length === 1);
+  const ready = simple ? !!f.size && !!shownName : f.size && shownName && (openModel || f.plate) && (!isBT(f.size) || f.glass) && MODEL_SPEC_KEYS.every((k) => (k === "pulley" && pulleyPerOrder(f.size)) || f.specs[k].length > 0) && (isBT(f.size) || openModel || f.specs.shaft.length === 1);
 
   return (
     <>
@@ -73,7 +98,7 @@ export function ModelEditorButton({ model }: { model?: ModelData }) {
       ) : (
         <button type="button" onClick={() => void show()} className={btn.primary}><Plus className="size-4" /> New model</button>
       )}
-      <Modal open={open} onClose={() => setOpen(false)} title={model ? `Edit model ${codeOfModel(model)}` : "New product model"} subtitle="Quantity, Color and Brand are chosen in each order, not saved here." size="xl">
+      <Modal open={open} onClose={() => setOpen(false)} title={model ? `Edit model ${model.code ?? codeOfModel(model)}` : "New product model"} subtitle="Quantity, Color and Brand are chosen in each order, not saved here." size="xl">
         <form onSubmit={(e) => { e.preventDefault(); save(); }} className="max-h-[75dvh] space-y-5 overflow-y-auto px-6 py-5">
           <div className="grid gap-4 sm:grid-cols-5">
             <label className="block">
@@ -83,7 +108,15 @@ export function ModelEditorButton({ model }: { model?: ModelData }) {
                 {fieldOf("size").options.map((o) => <option key={o}>{o}</option>)}
               </select>
             </label>
-            {openModel ? (
+            {simple ? (
+              <label className="block sm:col-span-3">
+                <span className={field.label}>Size in MM <span className="font-normal text-ink-faint">(optional)</span></span>
+                <select value={f.millSize ?? ""} onChange={(e) => setF((x) => ({ ...x, millSize: e.target.value }))} className={field.input}>
+                  <option value="">Chosen in each order</option>
+                  {MILL_SIZES.map((o) => <option key={o}>{o}</option>)}
+                </select>
+              </label>
+            ) : openModel ? (
               <div>
                 <span className={field.label}>Plate</span>
                 <div className="rounded-xl border border-dashed border-line bg-surface-2/60 px-3 py-2.5 text-sm text-ink-faint">In each order</div>
@@ -97,13 +130,13 @@ export function ModelEditorButton({ model }: { model?: ModelData }) {
                 </select>
               </label>
             )}
-            <label className="block">
+            {!simple && <label className="block">
               <span className={field.label}>Variant</span>
               <select value={f.variant} onChange={(e) => setSizeVariant(f.size, e.target.value)} className={field.input}>
                 <option value="">None</option>
                 {VARIANTS.filter((v) => !(isBT(f.size) && isOpenVariant(v.code))).map((v) => <option key={v.code} value={v.code}>{v.label}</option>)}
               </select>
-            </label>
+            </label>}
             {isBT(f.size) && (
               <label className="block">
                 <span className={field.label}>Glass</span>
@@ -113,11 +146,23 @@ export function ModelEditorButton({ model }: { model?: ModelData }) {
                 </select>
               </label>
             )}
-            <div>
-              <span className={field.label}>Model no.</span>
-              <div className="rounded-xl border border-dashed border-line bg-surface-2/60 px-3 py-2.5 text-sm font-bold text-ink">{f.size && (f.plate || openModel) ? codeOfModel(f) : "—"}</div>
-            </div>
+            <label className="block">
+              <span className={field.label}>Model name</span>
+              <input
+                value={typedName ? name : made}
+                onChange={(e) => { setName(e.target.value); setTypedName(true); }}
+                maxLength={60}
+                placeholder={made || "—"}
+                className={`${field.input} font-bold`}
+              />
+              {typedName && made && name.trim().toUpperCase() !== made.toUpperCase() && (
+                <button type="button" onClick={() => setTypedName(false)} className="mt-1 text-xs font-semibold text-brand hover:underline">Use {made}</button>
+              )}
+            </label>
           </div>
+          {simple ? (
+            <p className="text-xs text-ink-faint">{f.size} has no plate, variant or specifications. Quantity, Color and Brand are chosen in each order.</p>
+          ) : <>
           <p className="text-xs text-ink-faint">For each specification, tick the allowed value. Tick more than one when the customer picks (e.g. Pulley 8&quot; 2-1 H or L). Belt is always one value: other belts go in the order&apos;s Special requirements. JT models have one shaft, which is part of the model no. (e.g. 14JT 3MM E - 30MM).{pulleyAnyInOrder(f.size) ? " JT models: the pulley ticked here is filled in, but any pulley can be chosen in the order." : ""}{openModel ? " Frame / Jugaad: every option is ticked (all chosen in each order), no plate or shaft is fixed and no belt is given." : ""}</p>
           <div className="grid gap-4 md:grid-cols-2">
             {MODEL_SPEC_KEYS.map((k) => k === "pulley" && pulleyPerOrder(f.size) ? (
@@ -142,7 +187,24 @@ export function ModelEditorButton({ model }: { model?: ModelData }) {
                 </div>
               </fieldset>
             ))}
+            <fieldset className="rounded-xl border border-line p-3">
+              <legend className="px-1 text-sm font-semibold text-ink">
+                Tapa <span className="font-normal text-ink-faint">· optional · {f.tapa?.length ? f.tapa.join(", ") : "none: chosen in each order"}</span>
+              </legend>
+              <div className="flex flex-wrap gap-1.5">
+                {TAPA_OPTIONS.map((o) => {
+                  const on = !!f.tapa?.includes(o);
+                  return (
+                    <button key={o} type="button" onClick={() => setF((x) => ({ ...x, tapa: on ? (x.tapa ?? []).filter((y) => y !== o) : [...(x.tapa ?? []), o] }))} aria-pressed={on}
+                      className={`rounded-lg border px-2 py-1 text-xs font-semibold transition ${on ? "border-brand bg-brand text-on-brand" : "border-line text-ink-soft hover:border-brand/40"}`}>
+                      {o}
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
           </div>
+          </>}
           <label className="block">
             <span className={field.label}>Note <span className="font-normal text-ink-faint">(optional)</span></span>
             <input value={f.note ?? ""} onChange={(e) => setF((x) => ({ ...x, note: e.target.value }))} maxLength={300} className={field.input} />

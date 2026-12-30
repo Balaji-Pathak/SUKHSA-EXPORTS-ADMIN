@@ -18,3 +18,10 @@ export async function slipCompany(): Promise<Company> {
   const { company } = await appConfig();
   return { ...COMPANY, slip: { ...COMPANY.slip, address: company.address, email: company.email, cin: company.cin } };
 }
+
+/** Company name and address lines for letter / PO / RFQ PDFs, with phone and GST (same as companyInfo on the server). */
+export async function pdfCompany(): Promise<{ name: string; address: string[] }> {
+  const { company } = await appConfig();
+  const extra = [company.phone && `Phone: ${company.phone}`, company.gst && `GST: ${company.gst}`, company.email && `Email: ${company.email}`].filter(Boolean) as string[];
+  return { name: COMPANY.name, address: [...company.address, ...extra] };
+}
