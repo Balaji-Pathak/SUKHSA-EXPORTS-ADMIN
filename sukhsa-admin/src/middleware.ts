@@ -20,5 +20,7 @@ export default async function middleware(req: NextRequest, event: NextFetchEvent
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/ceo/:path*", "/admin/:path*", "/supervisor/:path*", "/gate/:path*", "/orders/:path*", "/inventory/:path*", "/purchase/:path*"],
+  matcher: ["/dashboard/:path*", "/ceo/:path*", "/admin/:path*", "/supervisor/:path*", "/gate/:path*", "/orders/:path*", "/inventory/:path*", "/purchase/:path*", "/store/:path*"],
+  // Node.js (not Edge), so it can read Page access from the database (Settings, CEO)
+  runtime: "nodejs",
 };

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { requireRole } from "@/lib/session";
+import { PURCHASE_PAGES } from "@/lib/page-access";
 import { listCategories } from "@/lib/services/inventory";
 import { INVENTORY_MANAGE_ROLES, PURCHASE_ROLES } from "@/lib/access";
 import { PageHeader } from "@/components/ui/ui";
@@ -14,7 +15,7 @@ export const dynamic = "force-dynamic";
 
 /** Edit an open RFQ (a chosen or cancelled one can't be changed). */
 export default async function EditRfqPage({ params }: { params: Promise<{ rfqNo: string }> }) {
-  const user = await requireRole(PURCHASE_ROLES);
+  const user = await requireRole(PURCHASE_ROLES, PURCHASE_PAGES);
   const r = await getRfq((await params).rfqNo);
   if (!r) notFound();
   if (r.status !== "open") redirect(`/purchase/rfq/${r.rfqNo}`);

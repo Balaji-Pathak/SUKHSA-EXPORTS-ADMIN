@@ -16,7 +16,7 @@ const day = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN"
 
 /** Slow and unused products: no IN or OUT for 60 days, and separately those that never moved at all. */
 export default async function NoMovementPage({ searchParams }: { searchParams: Promise<SP> }) {
-  await requireRole(INVENTORY_MANAGE_ROLES);
+  await requireRole(INVENTORY_MANAGE_ROLES, ["no-movement"]);
   const sp = await searchParams;
   const view = sp.view === "never" ? "never" : "idle";
   const list = await idleProducts({ view, q: sp.q, page: Number(sp.page) || 1 });

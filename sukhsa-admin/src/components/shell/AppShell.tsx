@@ -5,18 +5,21 @@ import { CRITICAL } from "@/lib/inventory/stock-filters";
 import { todayIST } from "@/lib/dates";
 import type { AppRole } from "@/lib/access";
 import { AppFrame } from "./AppFrame";
+import { getPageAccess } from "@/lib/services/page-access";
 
 /**
  * Server wrapper: adds live menu badges (e.g. payroll waiting for the CEO) to the shared layout.
  * The counts are not awaited here: the page renders straight away and the badges stream in when ready.
  */
-export function AppShell({ user, children }: { user: { name?: string | null; email?: string | null; role: AppRole }; children: ReactNode }) {
+export async function AppShell({ user, children }: { user: { name?: string | null; email?: string | null; role: AppRole }; children: ReactNode }) {
   const badges = loadBadges(user.role).catch((e) => {
     console.error("[menu] badge counts failed:", e);
     return {} as Record<string, number>;
   });
+  // Pages the CEO turned off or on for this role (Settings › Page access): read from memory, quick
+  const access = user.role === "admin" || user.role === "supervisor" ? await getPageAccess() : undefined;
   return (
-    <AppFrame user={{ name: user.name, email: user.email, role: user.role }} badges={badges}>
+    <AppFrame user={{ name: user.name, email: user.email, role: user.role }} badges={badges} access={access}>
       {children}
     </AppFrame>
   );

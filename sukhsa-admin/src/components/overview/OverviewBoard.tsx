@@ -11,6 +11,8 @@ import { Card } from "@/components/ui/ui";
 import { RunStatus } from "@/components/admin/RunStatus";
 import { DueBadge } from "@/components/orders/OrderUi";
 import { LineChart } from "@/components/ui/BarChart";
+import { defaultLayout, type BlockId, type LayoutItem } from "@/lib/dashboard";
+import { DashboardGrid } from "./DashboardGrid";
 
 type People = Awaited<ReturnType<typeof ceoOverview>>;
 
@@ -25,9 +27,31 @@ const compact = (v: number) => (v >= 100000 ? `₹${(v / 100000).toFixed(2)} L` 
  *   2. Needs attention: only what is wrong right now (hidden when nothing is)
  *   3. Four headline cards, one per area, each with one number, one line of context and a meter
  *   4. Four small panels with just enough detail to act on, each linking to its full page
+ * Each person can rearrange, resize and hide these blocks (Customize, src/lib/dashboard.ts).
  * Details live on the pages themselves (drill down), not here.
  */
-export function OverviewBoard({ p, b, approvals, shortShifts = 0 }: { p: People; b: BusinessOverview; approvals: boolean; shortShifts?: number }) {
+export function OverviewBoard({
+  p,
+  b,
+  approvals,
+  shortShifts = 0,
+  layout,
+  custom,
+  supervisor = false,
+}: {
+  p: People;
+  b: BusinessOverview;
+  approvals: boolean;
+  shortShifts?: number;
+  layout: LayoutItem[];
+  custom: boolean;
+  /** The Supervisor's overview: no pay figures, and links to the Supervisor's own pages */
+  supervisor?: boolean;
+}) {
+  const pay = !supervisor;
+  const to = supervisor
+    ? { work: "/supervisor/work", attendance: "/supervisor/attendance", theka: "/supervisor/theka" }
+    : { work: "/admin/work", attendance: "/admin/attendance", theka: "/admin/theka" };
   const { orders: o, production: w, products, criticalStock: stock } = b;
   const inside = p.gate.inside + p.gate.paused;
   const pendingTotal = p.pending.reduce((s, r) => s + r.total, 0);
@@ -38,13 +62,14 @@ export function OverviewBoard({ p, b, approvals, shortShifts = 0 }: { p: People;
     `${n(inside)} of ${n(p.headcount.total)} staff inside`,
     w.works ? `${n(w.works)} work${w.works === 1 ? "" : "s"} today, ${pct(w.finished, w.allotted)}% of pieces done` : "no work allotted today",
     `${n(o.open)} open order${o.open === 1 ? "" : "s"}${o.stats.overdue.orders ? `, ${n(o.stats.overdue.orders)} late` : ", none late"}`,
-    p.pending.length ? `${fmtRupees(pendingTotal)} payroll waiting approval` : `${month} payroll ${compact(p.thisMonth.total)} so far`,
-  ];
+    pay ? (p.pending.length ? `${fmtRupees(pendingTotal)} payroll waiting approval` : `${month} payroll ${compact(p.thisMonth.total)} so far`) : "",
+  ].filter(Boolean);
 
   // ---- 2. Needs attention (most urgent first)
   const alerts: { href: string; icon: LucideIcon; text: ReactNode; tone: "red" | "amber"; action?: string }[] = [];
-  for (const r of p.pending)
-    alerts.push({ href: `/admin/payroll?month=${r.month}`, icon: BadgeCheck, tone: "amber", text: <><b>{r.label}</b> payroll · {fmtRupees(r.total)} · {r.employees} staff {approvals ? "waits for your approval" : "waits for the CEO's approval"}</>, action: approvals ? "Review" : undefined });
+  if (pay)
+    for (const r of p.pending)
+      alerts.push({ href: `/admin/payroll?month=${r.month}`, icon: BadgeCheck, tone: "amber", text: <><b>{r.label}</b> payroll · {fmtRupees(r.total)} · {r.employees} staff {approvals ? "waits for your approval" : "waits for the CEO's approval"}</>, action: approvals ? "Review" : undefined });
   if (o.stats.overdue.orders) alerts.push({ href: "/orders/summary?view=overdue", icon: AlarmClock, tone: "red", text: <><b>{n(o.stats.overdue.orders)}</b> order(s) overdue · {n(o.stats.overdue.pcs)} pcs late</> });
   if (stock.count)
     alerts.push({
@@ -62,15 +87,15 @@ export function OverviewBoard({ p, b, approvals, shortShifts = 0 }: { p: People;
         </>
       ),
     });
-  if (w.earlierOpen) alerts.push({ href: "/admin/work", icon: TriangleAlert, tone: "amber", text: <><b>{n(w.earlierOpen)}</b> work(s) from earlier days not done yet</> });
-  if (p.openShifts) alerts.push({ href: "/admin/attendance?status=open", icon: TriangleAlert, tone: "red", text: <><b>{n(p.openShifts)}</b> earlier shift(s) have no Out time</> });
+  if (w.earlierOpen) alerts.push({ href: to.work, icon: TriangleAlert, tone: "amber", text: <><b>{n(w.earlierOpen)}</b> work(s) from earlier days not done yet</> });
+  if (p.openShifts) alerts.push({ href: supervisor ? to.attendance : "/admin/attendance?status=open", icon: TriangleAlert, tone: "red", text: <><b>{n(p.openShifts)}</b> earlier shift(s) have no Out time</> });
   if (shortShifts) alerts.push({ href: `/admin/attendance?month=${b.month}&status=short_shift`, icon: CalendarX, tone: "amber", text: <><b>{n(shortShifts)}</b> short shift(s) under 8 hours this month</> });
 
-  return (
-    <div className="space-y-5">
-      <p className="text-sm text-ink-soft">{line.join(" · ")}</p>
+  const blocks: Partial<Record<BlockId, ReactNode>> = {};
+  blocks.day = <p className="text-sm text-ink-soft">{line.join(" · ")}</p>;
 
-      {alerts.length > 0 && (
+  if (alerts.length > 0)
+    blocks.attention = (
         <Card className="overflow-hidden">
           <div className="border-b border-line px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-ink-faint">Needs attention · {alerts.length}</div>
           <ul className="divide-y divide-line">
@@ -85,18 +110,16 @@ export function OverviewBoard({ p, b, approvals, shortShifts = 0 }: { p: People;
             ))}
           </ul>
         </Card>
-      )}
+    );
 
-      {/* ---- 3. One headline card per area, in the sidebar's order */}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Kpi href="/gate" area="HR Management" icon={DoorOpen} value={n(inside)} label="inside now" hint={`of ${n(p.headcount.total)} active staff · ${n(p.gate.notIn)} not in`} meter={pct(inside, p.headcount.total)} />
-        <Kpi href="/admin/work" area="Production" icon={ClipboardCheck} value={w.allotted ? `${pct(w.finished, w.allotted)}%` : "—"} label="pieces done today" hint={w.allotted ? `${n(w.finished)} of ${n(w.allotted)} pcs · ${n(w.works)} works` : w.works ? `${n(w.works)} works, no piece totals` : "No work allotted today"} meter={w.allotted ? pct(w.finished, w.allotted) : undefined} />
-        <Kpi href="/orders" area="Orders" icon={Package} value={n(o.open)} label="open orders" hint={`${n(o.openPcs)} pcs to deliver · ${o.stats.overdue.orders ? `${n(o.stats.overdue.orders)} late` : "none late"}`} tone={o.stats.overdue.orders ? "red" : "brand"} />
-        <Kpi href={`/admin/payroll?month=${b.month}`} area="HR Management" icon={IndianRupee} value={compact(p.thisMonth.total)} label={`${month} payroll so far`} hint={<span className="inline-flex flex-wrap items-center gap-1.5">{n(p.thisMonth.hours)} h worked · <RunStatus status={p.thisMonth.status} /></span>} />
-      </div>
+  // ---- 3. One headline card per area, in the sidebar's order
+  blocks["kpi-gate"] = <Kpi href="/gate" area="HR Management" icon={DoorOpen} value={n(inside)} label="inside now" hint={`of ${n(p.headcount.total)} active staff · ${n(p.gate.notIn)} not in`} meter={pct(inside, p.headcount.total)} />;
+  blocks["kpi-production"] = <Kpi href={to.work} area="Production" icon={ClipboardCheck} value={w.allotted ? `${pct(w.finished, w.allotted)}%` : "—"} label="pieces done today" hint={w.allotted ? `${n(w.finished)} of ${n(w.allotted)} pcs · ${n(w.works)} works` : w.works ? `${n(w.works)} works, no piece totals` : "No work allotted today"} meter={w.allotted ? pct(w.finished, w.allotted) : undefined} />;
+  blocks["kpi-orders"] = <Kpi href="/orders" area="Orders" icon={Package} value={n(o.open)} label="open orders" hint={`${n(o.openPcs)} pcs to deliver · ${o.stats.overdue.orders ? `${n(o.stats.overdue.orders)} late` : "none late"}`} tone={o.stats.overdue.orders ? "red" : "brand"} />;
+  if (pay) blocks["kpi-payroll"] = <Kpi href={`/admin/payroll?month=${b.month}`} area="HR Management" icon={IndianRupee} value={compact(p.thisMonth.total)} label={`${month} payroll so far`} hint={<span className="inline-flex flex-wrap items-center gap-1.5">{n(p.thisMonth.hours)} h worked · <RunStatus status={p.thisMonth.status} /></span>} />;
 
-      {/* ---- 4. Just enough detail to act on, same order */}
-      <div className="grid gap-4 lg:grid-cols-2">
+  // ---- 4. Just enough detail to act on, same order
+  blocks["hr-today"] = (
         <Panel title="HR Management · today" href="/gate" link="Gate Desk">
           <div className="grid grid-cols-4 gap-2 px-5 py-4 text-center">
             {[
@@ -113,11 +136,12 @@ export function OverviewBoard({ p, b, approvals, shortShifts = 0 }: { p: People;
           </div>
           <Foot>
             {n(p.headcount.permanent)} permanent · {n(p.headcount.temporary)} temporary ·{" "}
-            <Link href="/admin/attendance" className="font-semibold text-brand hover:underline">Attendance</Link>
+            <Link href={to.attendance} className="font-semibold text-brand hover:underline">{supervisor ? "Build attendance" : "Attendance"}</Link>
           </Foot>
         </Panel>
-
-        <Panel title="Production · today" href="/admin/work" link="Work allotment">
+  );
+  blocks["production-today"] = (
+        <Panel title="Production · today" href={to.work} link="Work allotment">
           {w.works === 0 ? (
             <p className="px-5 py-4 text-sm text-ink-faint">No work allotted for today yet.</p>
           ) : (
@@ -136,10 +160,11 @@ export function OverviewBoard({ p, b, approvals, shortShifts = 0 }: { p: People;
           )}
           <Foot>
             Theka {month}: <b className="text-ink">{fmtRupees(w.theka.amount)}</b> · {n(w.theka.pieces)} pcs ·{" "}
-            <Link href={`/admin/theka?month=${b.month}`} className="font-semibold text-brand hover:underline">Theka work</Link>
+            <Link href={`${to.theka}?month=${b.month}`} className="font-semibold text-brand hover:underline">Theka work</Link>
           </Foot>
         </Panel>
-
+  );
+  blocks["orders-next"] = (
         <Panel title="Orders · next deliveries" href="/orders/summary" link="Order summary">
           {o.nextDeliveries.length === 0 ? (
             <p className="px-5 py-4 text-sm text-ink-faint">Nothing to deliver: every order is delivered.</p>
@@ -164,7 +189,8 @@ export function OverviewBoard({ p, b, approvals, shortShifts = 0 }: { p: People;
             {month}: {n(o.receivedThisMonth.orders)} new order{o.receivedThisMonth.orders === 1 ? "" : "s"} ({n(o.receivedThisMonth.pcs)} pcs) · {n(o.deliveredThisMonth.pcs)} pcs delivered
           </Foot>
         </Panel>
-
+  );
+  blocks["orders-top"] = (
         <Panel title={`Orders · most ordered, last ${products.days} days`} href={STONE_ORDERS ? "/orders" : "/orders/models"} link={STONE_ORDERS ? "Orders" : "Product models"}>
           {products.topProducts.length === 0 ? (
             <p className="px-5 py-4 text-sm text-ink-faint">No orders in the last {products.days} days.</p>
@@ -189,7 +215,8 @@ export function OverviewBoard({ p, b, approvals, shortShifts = 0 }: { p: People;
             {products.bySize.length ? <>By size: {products.bySize.map((s) => `${s.name} ${n(s.pcs)}`).join(" · ")} pcs</> : <>{n(products.models)} saved product models</>}
           </Foot>
         </Panel>
-
+  );
+  if (pay) blocks["payroll-month"] = (
         <Panel title={`Payroll · ${b.monthLabel} so far`} href={`/admin/payroll?month=${b.month}`} link="Payroll">
           <div className="grid grid-cols-2 gap-2 px-5 py-4 sm:grid-cols-4">
             {[
@@ -209,7 +236,8 @@ export function OverviewBoard({ p, b, approvals, shortShifts = 0 }: { p: People;
             {p.pending.length ? <> · <b className="text-accent">{fmtRupees(pendingTotal)}</b> waiting approval</> : null}
           </Foot>
         </Panel>
-
+  );
+  if (pay) blocks["payroll-6m"] = (
         <Panel title="Payroll, last 6 months" href="/admin/payroll" link="Payroll">
           <div className="flex h-28 items-end gap-2 px-5 pb-2 pt-4" role="img" aria-label="Monthly payroll for the last 6 months">
             {(() => {
@@ -230,9 +258,10 @@ export function OverviewBoard({ p, b, approvals, shortShifts = 0 }: { p: People;
             <Link href="/admin/sheets" className="font-semibold text-brand hover:underline">Sheets & Export</Link>
           </Foot>
         </Panel>
-
-        {/* Payroll trend: a smooth line over the same months; hover a point for its amount, click to open that month */}
-        <Panel title="Payroll trend" href="/admin/payroll" link="Payroll" className="lg:col-span-2">
+  );
+  // Payroll trend: a smooth line over the same months; hover a point for its amount, click to open that month
+  if (pay) blocks["payroll-trend"] = (
+        <Panel title="Payroll trend" href="/admin/payroll" link="Payroll">
           <div className="px-5 pb-3 pt-9">
             <LineChart
               label="Payroll trend for the last 6 months"
@@ -248,9 +277,9 @@ export function OverviewBoard({ p, b, approvals, shortShifts = 0 }: { p: People;
             />
           </div>
         </Panel>
-      </div>
-    </div>
   );
+
+  return <DashboardGrid blocks={blocks} layout={layout} custom={custom} defaults={defaultLayout(pay)} />;
 }
 
 /** A headline card: area, one big number, one line of context, an optional meter. The whole card opens the area. */

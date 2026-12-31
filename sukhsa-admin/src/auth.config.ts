@@ -1,9 +1,10 @@
 /**
- * Auth.js settings that are safe to run in middleware (no database access here).
- * The database checks live in src/auth.ts.
+ * Auth.js settings used by middleware (which runs on Node.js). The only database read here is Page access
+ * (Settings, kept in memory for a few seconds); the sign-in database checks live in src/auth.ts.
  */
 import type { NextAuthConfig } from "next-auth";
 import Google from "next-auth/providers/google";
+import { isManaged, pageRule } from "@/lib/page-access";
 import { ADMIN_ROLES, CEO_ROLES, GATE_ROLES, INVENTORY_ROLES, ORDER_ROLES, PURCHASE_ROLES, SUPERVISOR_ROLES, homeFor, type AppRole } from "@/lib/access";
 
 export default {
@@ -18,7 +19,7 @@ export default {
   session: { strategy: "jwt", maxAge: 60 * 60 * 24 * 90 },
   callbacks: {
     /** Runs in middleware for protected paths: who may open which section. */
-    authorized({ auth, request }) {
+    async authorized({ auth, request }) {
       const role = auth?.user?.role as AppRole | undefined;
       const path = request.nextUrl.pathname;
       if (!role) {
@@ -34,7 +35,10 @@ export default {
         path.startsWith("/inventory") ? INVENTORY_ROLES.includes(role) :
         path.startsWith("/purchase") ? PURCHASE_ROLES.includes(role) :
         true;
-      return allowed ? true : Response.redirect(new URL(homeFor(role), request.nextUrl));
+      // Settings › Page access (CEO): a page turned off is closed; a page turned on (Supervisor) is opened
+      const rule = isManaged(role) ? pageRule(await (await import("@/lib/services/page-access")).getPageAccess(), role, path) : null;
+      const ok = rule === "deny" ? false : rule === "grant" ? true : allowed;
+      return ok ? true : Response.redirect(new URL(homeFor(role), request.nextUrl));
     },
     /** What the app can read about the signed-in user. */
     session({ session, token }) {

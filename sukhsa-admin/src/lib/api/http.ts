@@ -4,6 +4,8 @@ import { MongoServerError } from "mongodb";
 import { auth } from "@/auth";
 import type { AppRole } from "@/lib/access";
 import { ApiError, type Actor } from "./errors";
+import { apiRule, isManaged } from "@/lib/page-access";
+import { getPageAccess } from "@/lib/services/page-access";
 
 export { ApiError, notFound, parse, type Actor } from "./errors";
 
@@ -46,7 +48,10 @@ export function withAuth<P = Record<string, string>>(
       const session = await auth();
       const u = session?.user;
       if (!u?.role || !u.id) throw new ApiError(401, "Your session has expired. Please sign in again.");
-      if (!roles.includes(u.role)) throw new ApiError(403, "Your role isn't allowed to do this");
+      // Settings › Page access (CEO): close data of pages turned off for this role, open data of pages turned on
+      const rule = isManaged(u.role) ? apiRule(await getPageAccess(), u.role, new URL(req.url).pathname) : null;
+      if (rule === "deny") throw new ApiError(403, "The CEO has turned this page off for your role");
+      if (!roles.includes(u.role) && rule !== "grant") throw new ApiError(403, "Your role isn't allowed to do this");
       // Guards have no email; the activity log shows their username instead.
       const actor: Actor = { id: u.id, email: u.email ?? `guard:${u.username ?? u.id}`, name: u.name, role: u.role };
       const out = await handler(req, { params: await ctx.params }, actor);

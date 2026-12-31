@@ -15,7 +15,7 @@ const day = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN"
 
 /** What to buy next: products below their minimum, how much, and when it would arrive if ordered today. */
 export default async function ReorderPage() {
-  await requireRole(INVENTORY_MANAGE_ROLES);
+  await requireRole(INVENTORY_MANAGE_ROLES, ["reorder"]);
   const [rows, summary] = await Promise.all([reorderList(), stockSummary()]);
   const none = <span className="text-ink-faint">—</span>;
   return (

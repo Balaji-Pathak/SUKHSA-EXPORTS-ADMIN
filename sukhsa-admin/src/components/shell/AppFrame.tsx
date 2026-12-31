@@ -55,6 +55,7 @@ import { ThemeToggle } from "./ThemeToggle";
 import { FocusOnHash } from "./FocusOnHash";
 import { countPage } from "@/lib/client/nav-history";
 import type { AppRole } from "@/lib/access";
+import { NO_CHANGES, hasPage, isManaged, pageAt, type PageAccess } from "@/lib/page-access";
 import { COMPANY, OTHER_COMPANIES, type Company } from "@/lib/company";
 import { Modal } from "@/components/ui/Modal";
 import { btn } from "@/components/ui/ui";
@@ -70,7 +71,27 @@ const isGroup = (e: Entry): e is Group => "items" in e;
  * Each role gets its own menu. Admin and CEO: pages grouped by the kind of work (HR Management, Production,
  * Products & Inventory, System), whoever does it; each role sees only its pages. Every link is the same address as before.
  */
-function navFor(role: AppRole): Section[] {
+function navFor(role: AppRole, access: PageAccess = NO_CHANGES): Section[] {
+  return withAccess(role, access, baseNav(role));
+}
+
+/** Settings › Page access (CEO): leave out pages turned off for this role, and groups left empty. */
+function withAccess(role: AppRole, access: PageAccess, sections: Section[]): Section[] {
+  if (!isManaged(role)) return sections;
+  const keep = (i: Item) => {
+    const p = pageAt(role, i.href);
+    return !p || hasPage(access, role, p);
+  };
+  const entries = (list: Entry[]): Entry[] =>
+    list.flatMap((e): Entry[] => {
+      if (!isGroup(e)) return keep(e) ? [e] : [];
+      const items = e.items.filter(keep);
+      return items.length ? [{ ...e, items }] : [];
+    });
+  return sections.map((s) => ({ ...s, items: entries(s.items) })).filter((s) => s.items.length);
+}
+
+function baseNav(role: AppRole): Section[] {
   const hr: Group = {
     id: "hr",
     label: "HR Management",
@@ -163,24 +184,27 @@ function navFor(role: AppRole): Section[] {
       { title: "Operations", items: [hr, production, orders, inventory, store, purchase] },
       { items: [system([guards, activity, settings])] },
     ];
-  // Supervisor: the same order and group names as Admin, with only their pages.
-  const pick = (hrefs: string[]) => inventory.items.filter((i) => hrefs.includes(i.href));
+  // Supervisor: the same order and group names as Admin, with only their pages. Pages the CEO can turn on for them
+  // (Gate Desk, Categories, To Reorder, No Movement, Purchase) are listed here and left out by withAccess until they are.
   return [
     {
       items: [
+        { href: "/supervisor", label: "Overview", icon: LayoutDashboard, exact: true },
+        { href: "/gate", label: "Gate Desk", short: "Gate", icon: DoorOpen },
         { href: "/supervisor/attendance", label: "Build attendance", short: "Attend.", icon: CalendarCheck, also: ["/supervisor/employees"] },
         { href: "/supervisor/leaves", label: "Leaves", icon: CalendarOff },
         {
           ...production,
           items: [
-            { href: "/supervisor", label: "Work allotment", short: "Work", icon: ClipboardCheck, exact: true },
+            { href: "/supervisor/work", label: "Work allotment", short: "Work", icon: ClipboardCheck },
             { href: "/supervisor/theka", label: "Theka work", short: "Theka", icon: Hammer },
             ...(COMPANY.productionCost ? [{ href: "/supervisor/production-cost", label: "Daily Production", short: "Daily Prod.", icon: Calculator }] : []),
           ],
         },
         orders,
-        { ...inventory, items: pick(["/inventory/products", "/inventory/product-master", "/inventory/bom", "/inventory/record", "/inventory/stock", "/inventory/movements", "/inventory/rejected"]) },
+        inventory,
         store,
+        purchase,
       ],
     },
   ];
@@ -227,7 +251,7 @@ function Collapse({ open, id, children }: { open: boolean; id?: string; children
   );
 }
 
-export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUser; badges?: Promise<Record<string, number>>; children: ReactNode }) {
+export function AppFrame({ user, badges = NO_BADGES, access, children }: { user: FrameUser; badges?: Promise<Record<string, number>>; access?: PageAccess; children: ReactNode }) {
   const path = usePathname();
   const router = useRouter();
   /**
@@ -247,7 +271,7 @@ export function AppFrame({ user, badges = NO_BADGES, children }: { user: FrameUs
   /** On this computer (localhost) the switch shows how to restart as the other company, not the live site */
   const [localSwitch, setLocalSwitch] = useState<Company | null>(null);
   const [copied, setCopied] = useState(false);
-  const sections = navFor(user.role);
+  const sections = navFor(user.role, access);
 
   useEffect(() => setOpen(false), [path]);
   useEffect(countPage, [path]); // for "Cancel" buttons: was the page before opened inside the app?

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { CalendarDays, FileCheck2, IndianRupee, PackageCheck, Plus, Search, Send } from "lucide-react";
 import { requireRole } from "@/lib/session";
+import { PURCHASE_PAGES } from "@/lib/page-access";
 import { PURCHASE_ROLES } from "@/lib/access";
 import { Badge, Card, EmptyState, PageHeader, StatCard, btn, field, table } from "@/components/ui/ui";
 import { PO_TABS, listPos, poCounts, poView, type PoTab } from "@/lib/services/purchase";
@@ -19,7 +20,7 @@ const TAB_LABEL: Record<PoTab, string> = { issued: "Issued", receive: "To receiv
 
 /** Purchase › Purchase Orders: every PO with its vendor, items, total and whether it was sent. */
 export default async function PoListPage({ searchParams }: { searchParams: Promise<{ tab?: string; q?: string }> }) {
-  await requireRole(PURCHASE_ROLES);
+  await requireRole(PURCHASE_ROLES, PURCHASE_PAGES);
   const sp = await searchParams;
   const tab: PoTab = (PO_TABS as readonly string[]).includes(sp.tab ?? "") ? (sp.tab as PoTab) : "issued";
   const q = sp.q?.trim() ?? "";

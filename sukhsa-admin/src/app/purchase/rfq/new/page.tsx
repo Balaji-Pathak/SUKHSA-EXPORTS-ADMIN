@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { requireRole } from "@/lib/session";
+import { PURCHASE_PAGES } from "@/lib/page-access";
 import { listCategories } from "@/lib/services/inventory";
 import { INVENTORY_MANAGE_ROLES, PURCHASE_ROLES } from "@/lib/access";
 import { PageHeader } from "@/components/ui/ui";
@@ -14,7 +15,7 @@ export const dynamic = "force-dynamic";
 
 /** Make a Request for Quotation: items, vendors and terms. Sharing comes next, on the RFQ's page. */
 export default async function NewRfqPage() {
-  const user = await requireRole(PURCHASE_ROLES);
+  const user = await requireRole(PURCHASE_ROLES, PURCHASE_PAGES);
   const today = todayIST();
   const [products, vendors, categories] = await Promise.all([productOptions(), listVendors(), listCategories()]);
   return (

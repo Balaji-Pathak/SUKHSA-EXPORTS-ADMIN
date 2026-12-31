@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { requireRole } from "@/lib/session";
+import { PURCHASE_PAGES } from "@/lib/page-access";
 import { PURCHASE_ROLES } from "@/lib/access";
 import { Card, PageHeader, btn } from "@/components/ui/ui";
 import { PoForm, type PoDraft } from "@/components/purchase/PoForm";
@@ -21,7 +22,7 @@ export const dynamic = "force-dynamic";
  * Without one: a direct PO, with the same item picker as the RFQ, one vendor, and the rate of each item typed in.
  */
 export default async function NewPoPage({ searchParams }: { searchParams: Promise<{ rfq?: string }> }) {
-  const user = await requireRole(PURCHASE_ROLES);
+  const user = await requireRole(PURCHASE_ROLES, PURCHASE_PAGES);
   const rfqNo = (await searchParams).rfq;
   if (!rfqNo) {
     const today = todayIST();

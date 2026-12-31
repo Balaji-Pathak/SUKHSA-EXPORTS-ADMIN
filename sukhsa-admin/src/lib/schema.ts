@@ -50,7 +50,18 @@ export const COLLECTIONS = {
   exits: "employee_exits",
   hrLetters: "hr_letters",
   boms: "boms",
+  /** Each person's own arrangement of the overview dashboard (src/lib/dashboard.ts) */
+  dashboardLayouts: "dashboard_layouts",
 } as const;
+
+export interface DashboardLayoutDoc {
+  _id?: import("mongodb").ObjectId;
+  userId: string;
+  board: "overview";
+  items: import("@/lib/dashboard").LayoutItem[];
+  updatedBy: string;
+  updatedAt: Date;
+}
 
 // ---------- Products & Inventory (rules and fixed lists: src/lib/inventory/catalog.ts) ----------
 

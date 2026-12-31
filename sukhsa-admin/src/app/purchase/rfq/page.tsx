@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { AlertTriangle, FileText, Hourglass, Inbox, Plus, Search, Send } from "lucide-react";
 import { requireRole } from "@/lib/session";
+import { PURCHASE_PAGES } from "@/lib/page-access";
 import { PURCHASE_ROLES } from "@/lib/access";
 import { Badge, Card, EmptyState, PageHeader, StatCard, btn, field, table } from "@/components/ui/ui";
 import { RFQ_TABS, listRfqs, rfqCounts, type RfqTab } from "@/lib/services/purchase";
@@ -27,7 +28,7 @@ function best(r: Rfq) {
 
 /** Purchase › Requests for Quotation: every RFQ with where it stands, its vendors and quotes, and the best quote. */
 export default async function RfqListPage({ searchParams }: { searchParams: Promise<{ tab?: string; q?: string }> }) {
-  await requireRole(PURCHASE_ROLES);
+  await requireRole(PURCHASE_ROLES, PURCHASE_PAGES);
   const sp = await searchParams;
   const tab: RfqTab = (RFQ_TABS as readonly string[]).includes(sp.tab ?? "") ? (sp.tab as RfqTab) : "open";
   const q = sp.q?.trim() ?? "";

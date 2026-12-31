@@ -127,6 +127,7 @@ export const ACTION_LABEL: Record<string, string> = {
   "bom.part_remove": "Removed a part from a BOM",
   "bom.import": "Added BOMs from the BOM sheet",
   "settings.update": "Changed Settings",
+  "settings.page_access": "Changed page access",
   "exit.create": "Recorded an exit",
   "exit.update": "Changed an exit",
   "exit.left": "Employee left (last working day passed)",

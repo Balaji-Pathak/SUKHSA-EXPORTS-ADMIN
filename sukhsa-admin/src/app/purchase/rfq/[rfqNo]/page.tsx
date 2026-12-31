@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { requireRole } from "@/lib/session";
+import { PURCHASE_PAGES } from "@/lib/page-access";
 import { PURCHASE_ROLES } from "@/lib/access";
 import { activePo, getRfq, lastPrices, listVendors, rfqView, vendorView } from "@/lib/services/purchase";
 import { RfqDetail } from "@/components/purchase/RfqDetail";
@@ -16,7 +17,7 @@ export async function generateMetadata({ params }: { params: Promise<{ rfqNo: st
 
 /** One RFQ: share it with each vendor, enter their quotes, compare and choose the vendor. */
 export default async function RfqPage({ params }: { params: Promise<{ rfqNo: string }> }) {
-  const user = await requireRole(PURCHASE_ROLES);
+  const user = await requireRole(PURCHASE_ROLES, PURCHASE_PAGES);
   const r = await getRfq((await params).rfqNo);
   if (!r) notFound();
   const [vendors, last, po, info] = await Promise.all([listVendors({ includeInactive: true }), lastPrices(r), activePo(String(r._id)), companyInfo()]);
