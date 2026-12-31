@@ -146,7 +146,22 @@ const COMPANY_FIELDS: { key: Exclude<keyof CompanyDetails, "address">; label: st
 ];
 
 /** Settings beyond the switches: logo, company details and Fill attendance times (pick lists: Product Master). */
-export function SettingsMore({ initial, hasLogo, stoneOrders, productionSetup }: { initial: AppConfig; hasLogo: boolean; stoneOrders: boolean; productionSetup: boolean }) {
+export type MorePart = "logo" | "company" | "times" | "links";
+
+/** The parts of Settings kept in app config. `show` picks which ones (each Settings tab shows its own). */
+export function SettingsMore({
+  initial,
+  hasLogo,
+  stoneOrders,
+  productionSetup,
+  show = ["logo", "company", "times", "links"],
+}: {
+  initial: AppConfig;
+  hasLogo: boolean;
+  stoneOrders: boolean;
+  productionSetup: boolean;
+  show?: MorePart[];
+}) {
   const [saved, setSaved] = useState(initial);
   const [company, setCompany] = useState(initial.company);
   const [times, setTimes] = useState({ defaultIn: initial.defaultIn, defaultOut: initial.defaultOut });
@@ -163,8 +178,9 @@ export function SettingsMore({ initial, hasLogo, stoneOrders, productionSetup }:
 
   return (
     <div className="flex max-w-3xl flex-col gap-4">
-      <LogoCard hasCustom={hasLogo} />
+      {show.includes("logo") && <LogoCard hasCustom={hasLogo} />}
 
+      {show.includes("company") && (
       <Section
         title="Company details"
         help="Printed on payslips (address, email, CIN), and on POs and RFQs (address, phone, GST). Also the default delivery place."
@@ -202,7 +218,9 @@ export function SettingsMore({ initial, hasLogo, stoneOrders, productionSetup }:
           ))}
         </div>
       </Section>
+      )}
 
+      {show.includes("times") && (
       <Section
         title="Fill attendance"
         help="The In and Out times a new day starts with (and that “Apply defaults” uses). Saved days keep their own times."
@@ -224,7 +242,9 @@ export function SettingsMore({ initial, hasLogo, stoneOrders, productionSetup }:
           </label>
         </div>
       </Section>
+      )}
 
+      {show.includes("links") && (
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
           <div>
@@ -236,8 +256,9 @@ export function SettingsMore({ initial, hasLogo, stoneOrders, productionSetup }:
           </Link>
         </div>
       </Card>
+      )}
 
-      {productionSetup && (
+      {show.includes("links") && productionSetup && (
         <Card>
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
             <div>

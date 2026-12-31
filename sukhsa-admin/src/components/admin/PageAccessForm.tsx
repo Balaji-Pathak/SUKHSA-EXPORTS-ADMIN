@@ -2,8 +2,8 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Lock } from "lucide-react";
-import { Card, btn } from "@/components/ui/ui";
+import { ChevronDown, Lock, Search } from "lucide-react";
+import { Card, btn, field } from "@/components/ui/ui";
 import { FormError } from "@/components/ui/Modal";
 import { toast } from "@/components/ui/dialogs";
 import { api } from "@/lib/client/api";
@@ -21,6 +21,9 @@ export function PageAccessForm({ initial }: { initial: PageAccess }) {
   const [value, setValue] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  const [q, setQ] = useState("");
+  /** Groups opened by hand (a search opens every group with a match) */
+  const [opened, setOpened] = useState<Set<string>>(new Set());
 
   const groups = useMemo(() => {
     const m = new Map<string, PageDef[]>();
@@ -61,9 +64,21 @@ export function PageAccessForm({ initial }: { initial: PageAccess }) {
         <div className="border-b border-line px-5 py-3">
           <h2 className="text-sm font-semibold text-ink">Page access</h2>
           <p className="mt-0.5 text-xs text-ink-soft">
-            Which pages Admin and Supervisor can open. A page switched off leaves their menu and can&apos;t be opened, even by its address. Only you (CEO) can change this, and
-            you always see every page. <Lock className="inline size-3 align-[-1px]" /> = private employee details, never for the Supervisor.
+            Which pages Admin and Supervisor can open. A page switched off leaves their menu and can&apos;t be opened, even by its address. Pages a role doesn&apos;t have today
+            start off, so you can turn them on later. Only you (CEO) can change this, and you always see every page.
           </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-2.5">
+          <label className="relative min-w-0 flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-faint" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a page, e.g. payroll" aria-label="Find a page" className={`${field.input} !py-2 pl-9`} />
+          </label>
+          <button type="button" className={btn.ghost} onClick={() => setOpened(new Set(groups.map(([g]) => g)))}>
+            Open all
+          </button>
+          <button type="button" className={btn.ghost} onClick={() => setOpened(new Set())}>
+            Close all
+          </button>
         </div>
         <div className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] items-center gap-x-2 border-b border-line bg-surface-2/40 px-5 py-2 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">
           <span>Page</span>
@@ -73,13 +88,45 @@ export function PageAccessForm({ initial }: { initial: PageAccess }) {
             </span>
           ))}
         </div>
-        {groups.map(([group, pages]) => (
+        {groups.map(([group, all]) => {
+          const term = q.trim().toLowerCase();
+          const pages = term ? all.filter((p) => p.label.toLowerCase().includes(term) || group.toLowerCase().includes(term)) : all;
+          if (!pages.length) return null;
+          const isOpen = term ? true : opened.has(group);
+          const count = (r: ManagedRole) => all.filter((p) => hasPage(value, r, p)).length;
+          const dirty = all.some((p) => MANAGED_ROLES.some((r) => hasPage(value, r, p) !== hasPage(saved, r, p)));
+          return (
           <div key={group} className="border-b border-line last:border-b-0">
-            <div className="px-5 pb-1 pt-3 text-xs font-semibold text-ink-soft">{group}</div>
-            <ul>
+            <button
+              type="button"
+              aria-expanded={isOpen}
+              onClick={() => setOpened((s) => { const n = new Set(s); if (n.has(group)) n.delete(group); else n.add(group); return n; })}
+              className="grid w-full grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] items-center gap-x-2 px-5 py-3 text-left transition-colors hover:bg-surface-2/40"
+            >
+              <span className="flex min-w-0 items-center gap-2 text-sm font-semibold text-ink">
+                <ChevronDown className={`size-4 shrink-0 text-ink-faint transition-transform duration-300 ${isOpen ? "" : "-rotate-90"}`} />
+                <span className="truncate">{group}</span>
+                {dirty && <span className="size-1.5 shrink-0 rounded-full bg-accent" title="Changed, not saved" />}
+              </span>
+              {MANAGED_ROLES.map((r) => (
+                <span key={r} className="text-center text-xs tabular-nums text-ink-faint">
+                  {count(r)} / {all.length}
+                </span>
+              ))}
+            </button>
+            {/* Opens and closes smoothly: the row grows from 0 to its full height */}
+            <div className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${isOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}>
+            <ul className="overflow-hidden" inert={!isOpen}>
               {pages.map((p) => (
-                <li key={p.key} className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] items-center gap-x-2 px-5 py-2">
-                  <span className="min-w-0 truncate text-sm text-ink">{p.label}</span>
+                <li key={p.key} className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] items-center gap-x-2 py-2 pl-11 pr-5">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="truncate text-sm text-ink">{p.label}</span>
+                    {p.private && (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-[10px] font-semibold text-accent" title="Shows pay, personal details or system settings">
+                        <Lock className="size-2.5" /> Private
+                      </span>
+                    )}
+                  </span>
                   {MANAGED_ROLES.map((r) =>
                     canHave(p, r) ? (
                       <span key={r} className="flex justify-center">
@@ -88,7 +135,7 @@ export function PageAccessForm({ initial }: { initial: PageAccess }) {
                           role="switch"
                           aria-checked={hasPage(value, r, p)}
                           aria-label={`${p.label} for ${ROLE_NAME[r]}`}
-                          title={p.on.includes(r) ? undefined : `Not given to ${ROLE_NAME[r]} by default`}
+                          title={p.on.includes(r) ? undefined : `Not given to ${ROLE_NAME[r]} today: turn on to give it`}
                           onClick={() => toggle(r, p)}
                           className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${hasPage(value, r, p) ? "bg-brand" : "bg-surface-2 ring-1 ring-line"}`}
                         >
@@ -104,8 +151,10 @@ export function PageAccessForm({ initial }: { initial: PageAccess }) {
                 </li>
               ))}
             </ul>
+            </div>
           </div>
-        ))}
+          );
+        })}
       </Card>
       {error && <FormError message={error} />}
       <div className="flex items-center justify-end gap-3">

@@ -4,9 +4,9 @@
  *
  *   - Every page starts as it is today (the "on" list below), so nothing changes until the CEO switches something.
  *   - The CEO can turn any listed page OFF for Admin or Supervisor: it leaves the menu and can't be opened.
- *   - For the Supervisor the CEO can also turn ON a few pages with no private employee details
- *     (Gate Desk, Categories, To Reorder, No Movement, Purchase). Employees, Payroll, Sheets, letters and
- *     the System pages are never offered to the Supervisor.
+ *   - The CEO can also turn ON for the Supervisor any page they don't have by default (it starts off). Pages marked
+ *     private (pay, personal details, system) show a "Private" tag on the switch so it isn't done by accident.
+ *     A page turned on opens at the Admin's address, with the Admin's view of it.
  *   - The CEO always sees everything; overviews, Approvals and Users & roles are not managed here.
  */
 import { COMPANY } from "@/lib/company";
@@ -24,25 +24,32 @@ export interface PageDef {
   on: ManagedRole[];
   /** Data addresses only this page (and pages listing the same ones) use: closed when all of them are off, opened when one is turned on */
   api?: string[];
+  /** More data the page needs, opened when it is turned on for a role that doesn't have it by default (never closed: other pages use it too) */
+  opens?: string[];
+  /** Shows pay, personal details or system settings */
+  private?: true;
 }
 
 /** The Purchase pages (one lock for the whole Purchase area). */
 export const PURCHASE_PAGES = ["rfq", "purchase-orders", "vendors"];
+/** Attendance / payroll sheets: download, import, Google Sheets */
+const SHEET_API = ["/api/v1/sheets", "/api/v1/exports", "/api/v1/imports"];
+const SETUP_API = ["/api/v1/cycle-times", "/api/v1/work-options"];
 const PURCHASE_API = ["/api/v1/rfqs", "/api/v1/purchase-orders", "/api/v1/vendors"];
 
 const ALL: (PageDef & { when?: boolean })[] = [
   { key: "gate", label: "Gate Desk", group: "HR Management", paths: { admin: ["/gate"], supervisor: ["/gate"] }, on: ["admin"] },
-  { key: "employees", label: "Employees", group: "HR Management", paths: { admin: ["/admin/employees"] }, on: ["admin"] },
+  { key: "employees", label: "Employees", group: "HR Management", paths: { admin: ["/admin/employees"], supervisor: ["/admin/employees"] }, on: ["admin"], private: true, opens: ["/api/v1/employees", "/api/v1/hr", ...SHEET_API] },
   { key: "attendance", label: "Attendance", group: "HR Management", paths: { admin: ["/admin/attendance"], supervisor: ["/supervisor/attendance", "/supervisor/employees"] }, on: ["admin", "supervisor"] },
   { key: "leaves", label: "Leaves & Letters", group: "HR Management", paths: { admin: ["/admin/leaves"], supervisor: ["/supervisor/leaves"] }, on: ["admin", "supervisor"] },
-  { key: "payroll", label: "Payroll", group: "HR Management", paths: { admin: ["/admin/payroll"] }, on: ["admin"] },
-  { key: "sheets", label: "Sheets & Export", group: "HR Management", paths: { admin: ["/admin/sheets"] }, on: ["admin"] },
+  { key: "payroll", label: "Payroll", group: "HR Management", paths: { admin: ["/admin/payroll"], supervisor: ["/admin/payroll"] }, on: ["admin"], private: true, opens: ["/api/v1/payroll", ...SHEET_API] },
+  { key: "sheets", label: "Sheets & Export", group: "HR Management", paths: { admin: ["/admin/sheets"], supervisor: ["/admin/sheets"] }, on: ["admin"], private: true, opens: SHEET_API },
 
   { key: "work", label: "Work allotment", group: "Production", paths: { admin: ["/admin/work"], supervisor: ["/supervisor/work"] }, on: ["admin", "supervisor"] },
   { key: "theka", label: "Theka work", group: "Production", paths: { admin: ["/admin/theka"], supervisor: ["/supervisor/theka"] }, on: ["admin", "supervisor"] },
   { key: "production-cost", label: "Daily Production", group: "Production", paths: { admin: ["/admin/production-cost"], supervisor: ["/supervisor/production-cost"] }, on: ["admin", "supervisor"], when: !!COMPANY.productionCost },
-  { key: "work-management", label: "Daily Production", group: "Production", paths: { admin: ["/admin/work-management"] }, on: ["admin"], when: !!COMPANY.workManagement },
-  { key: "production-setup", label: "Production Setup", group: "Production", paths: { admin: ["/admin/production-setup"] }, on: ["admin"], when: !!COMPANY.workManagement },
+  { key: "work-management", label: "Daily Production", group: "Production", paths: { admin: ["/admin/work-management"], supervisor: ["/admin/work-management"] }, on: ["admin"], when: !!COMPANY.workManagement, opens: ["/api/v1/work-log", ...SETUP_API] },
+  { key: "production-setup", label: "Production Setup", group: "Production", paths: { admin: ["/admin/production-setup"], supervisor: ["/admin/production-setup"] }, on: ["admin"], when: !!COMPANY.workManagement, opens: SETUP_API },
 
   { key: "orders", label: "Orders", group: "Orders", paths: { admin: ["/orders"], supervisor: ["/orders"] }, on: ["admin", "supervisor"] },
 
@@ -64,9 +71,9 @@ const ALL: (PageDef & { when?: boolean })[] = [
   { key: "purchase-orders", label: "Purchase Orders", group: "Purchase", paths: { admin: ["/purchase/orders"], supervisor: ["/purchase/orders"] }, on: ["admin"], api: PURCHASE_API },
   { key: "vendors", label: "Vendors", group: "Purchase", paths: { admin: ["/purchase/vendors"], supervisor: ["/purchase/vendors"] }, on: ["admin"], api: PURCHASE_API },
 
-  { key: "guards", label: "Guards", group: "System", paths: { admin: ["/admin/guards"] }, on: ["admin"], api: ["/api/v1/guards"] },
-  { key: "activity", label: "Activity log", group: "System", paths: { admin: ["/admin/activity"] }, on: ["admin"] },
-  { key: "settings", label: "Settings", group: "System", paths: { admin: ["/admin/settings"] }, on: ["admin"] },
+  { key: "guards", label: "Guards", group: "System", paths: { admin: ["/admin/guards"], supervisor: ["/admin/guards"] }, on: ["admin"], private: true, api: ["/api/v1/guards"] },
+  { key: "activity", label: "Activity log", group: "System", paths: { admin: ["/admin/activity"], supervisor: ["/admin/activity"] }, on: ["admin"], private: true, opens: ["/api/v1/audit"] },
+  { key: "settings", label: "Settings", group: "System", paths: { admin: ["/admin/settings"], supervisor: ["/admin/settings"] }, on: ["admin"], private: true, opens: ["/api/v1/settings"] },
 ];
 
 export const PAGES: PageDef[] = ALL.filter((p) => p.when !== false).map(({ when: _w, ...p }) => p);
@@ -81,7 +88,7 @@ export interface PageAccess {
 export const NO_CHANGES: PageAccess = { off: { admin: [], supervisor: [] }, on: { admin: [], supervisor: [] } };
 
 export const isManaged = (role: string): role is ManagedRole => role === "admin" || role === "supervisor";
-/** The Supervisor can be given a page only if it has an address for them; the Admin already has every page it can have. */
+/** Every page has an address for both roles; the Admin already has every page by default. */
 export const canHave = (p: PageDef, role: ManagedRole) => !!p.paths[role]?.length;
 export const grantable = (p: PageDef, role: ManagedRole) => canHave(p, role) && !p.on.includes(role);
 
@@ -113,14 +120,20 @@ export function pageRule(access: PageAccess, role: ManagedRole, path: string): "
   return p.on.includes(role) ? null : "grant";
 }
 
-/** For a data address (API): closed when every page using it is off, opened when one using it is turned on. */
+/**
+ * For a data address (API): "deny" when every page that alone uses it (api) is off for this role,
+ * "grant" when a page that needs it (api or opens) is turned on for a role that doesn't have that page by default.
+ * The caller grants only up to the Admin's level (never CEO-only data).
+ */
 export function apiRule(access: PageAccess, role: ManagedRole, path: string): "deny" | "grant" | null {
-  const users = PAGES.filter((p) => canHave(p, role) && p.api?.some((a) => under(path, a)));
-  if (!users.length) return null;
-  const any = users.some((p) => hasPage(access, role, p));
-  if (!any) return users.some((p) => p.on.includes(role)) ? "deny" : null;
-  return users.some((p) => p.on.includes(role)) ? null : "grant";
+  const own = PAGES.filter((p) => canHave(p, role) && p.api?.some((a) => under(path, a)));
+  if (own.length && !own.some((p) => hasPage(access, role, p)) && own.some((p) => p.on.includes(role))) return "deny";
+  const needs = PAGES.filter((p) => canHave(p, role) && [...(p.api ?? []), ...(p.opens ?? [])].some((a) => under(path, a)));
+  return needs.some((p) => !p.on.includes(role) && hasPage(access, role, p)) ? "grant" : null;
 }
+
+/** The Admin area pages (/admin/…): its layout lets a Supervisor in when one of them is turned on (each page is still checked on its own). */
+export const ADMIN_AREA_PAGES = PAGES.filter((p) => p.paths.supervisor?.some((x) => x.startsWith("/admin/"))).map((p) => p.key);
 
 /** For pages and layouts that check a role list: let a Supervisor in when the CEO turned one of these pages on. */
 export const grantedAny = (access: PageAccess, role: string, keys: string[]) =>

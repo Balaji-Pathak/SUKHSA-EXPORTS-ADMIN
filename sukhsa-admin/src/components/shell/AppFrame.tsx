@@ -184,8 +184,9 @@ function baseNav(role: AppRole): Section[] {
       { title: "Operations", items: [hr, production, orders, inventory, store, purchase] },
       { items: [system([guards, activity, settings])] },
     ];
-  // Supervisor: the same order and group names as Admin, with only their pages. Pages the CEO can turn on for them
-  // (Gate Desk, Categories, To Reorder, No Movement, Purchase) are listed here and left out by withAccess until they are.
+  // Supervisor: the same order and group names as Admin, with only their pages. Every page the CEO can turn on for them
+  // (Settings › Page access) is listed here too, and left out by withAccess until it is.
+  const adminOnly = (list: Item[], hrefs: string[]) => list.filter((i) => hrefs.includes(i.href));
   return [
     {
       items: [
@@ -193,12 +194,14 @@ function baseNav(role: AppRole): Section[] {
         { href: "/gate", label: "Gate Desk", short: "Gate", icon: DoorOpen },
         { href: "/supervisor/attendance", label: "Build attendance", short: "Attend.", icon: CalendarCheck, also: ["/supervisor/employees"] },
         { href: "/supervisor/leaves", label: "Leaves", icon: CalendarOff },
+        ...adminOnly(hr.items, ["/admin/employees", "/admin/payroll", "/admin/sheets"]),
         {
           ...production,
           items: [
             { href: "/supervisor/work", label: "Work allotment", short: "Work", icon: ClipboardCheck },
             { href: "/supervisor/theka", label: "Theka work", short: "Theka", icon: Hammer },
             ...(COMPANY.productionCost ? [{ href: "/supervisor/production-cost", label: "Daily Production", short: "Daily Prod.", icon: Calculator }] : []),
+            ...adminOnly(production.items, ["/admin/work-management", "/admin/production-setup"]),
           ],
         },
         orders,
@@ -207,6 +210,7 @@ function baseNav(role: AppRole): Section[] {
         purchase,
       ],
     },
+    { items: [system([guards, activity, settings])] },
   ];
 }
 

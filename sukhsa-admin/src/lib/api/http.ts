@@ -51,7 +51,8 @@ export function withAuth<P = Record<string, string>>(
       // Settings › Page access (CEO): close data of pages turned off for this role, open data of pages turned on
       const rule = isManaged(u.role) ? apiRule(await getPageAccess(), u.role, new URL(req.url).pathname) : null;
       if (rule === "deny") throw new ApiError(403, "The CEO has turned this page off for your role");
-      if (!roles.includes(u.role) && rule !== "grant") throw new ApiError(403, "Your role isn't allowed to do this");
+      // A page turned on lifts the Supervisor to the Admin's level for its data, never to CEO-only data
+      if (!roles.includes(u.role) && !(rule === "grant" && roles.includes("admin"))) throw new ApiError(403, "Your role isn't allowed to do this");
       // Guards have no email; the activity log shows their username instead.
       const actor: Actor = { id: u.id, email: u.email ?? `guard:${u.username ?? u.id}`, name: u.name, role: u.role };
       const out = await handler(req, { params: await ctx.params }, actor);
